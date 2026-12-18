@@ -14,7 +14,7 @@ struct DiscoverView: View {
             let size = proxy.size
             ZStack(alignment: .top) {
                 // Full-bleed hero art with scrim
-                ZStack {
+                ZStack(alignment: .top) {
                     Color(hex: 0x0D0C14)
                     RexArt(name: currentHero.art, contentMode: .fill)
                         .frame(width: size.width, height: size.height)
@@ -38,7 +38,7 @@ struct DiscoverView: View {
                         endRadius: size.height * 0.7
                     )
                 }
-                .ignoresSafeArea()
+                .frame(width: size.width, height: size.height)
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
@@ -59,7 +59,6 @@ struct DiscoverView: View {
                         Spacer().frame(height: 120)
                     }
                 }
-                .ignoresSafeArea(edges: .top)
                 .gesture(
                     DragGesture(minimumDistance: 30)
                         .onEnded { value in
@@ -80,8 +79,9 @@ struct DiscoverView: View {
                         .transition(.opacity)
                 }
             }
-            .ignoresSafeArea()
+            .frame(width: size.width, height: size.height)
         }
+        .ignoresSafeArea()
         .onAppear { startAutoRotate() }
     }
 

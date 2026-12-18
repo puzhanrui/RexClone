@@ -64,6 +64,7 @@ struct RootView: View {
             }
         }
         .environmentObject(router)
+        .preferredColorScheme(router.route == nil && router.tab == .discover ? .dark : .light)
     }
 
     private var accessorySymbol: String {
