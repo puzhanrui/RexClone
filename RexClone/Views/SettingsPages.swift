@@ -806,7 +806,7 @@ struct ModulesSettingsView: View {
     }
 
     private func handleFile(_ result: Result<URL, Error>) {
-        guard let url = result.get() else { return }
+        guard let url = try? result.get() else { return }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let content = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
