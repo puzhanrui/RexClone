@@ -16,6 +16,12 @@ enum RexRoute: Equatable {
     case calendar
     case history
     case watchlist
+    case environment
+    case addResource
+    case explore
+    case audioVideo
+    case controls
+    case aiSubtitles
 }
 
 final class RexRouter: ObservableObject {
@@ -76,7 +82,7 @@ struct RootView: View {
         case .me:
             router.push(.calendar)
         case .library:
-            router.push(.modulesSettings)
+            router.push(.addResource)
         case .settings:
             router.push(.about)
         }
@@ -129,6 +135,18 @@ struct RootView: View {
             HistoryView()
         case .watchlist:
             WatchlistView()
+        case .environment:
+            EnvironmentView()
+        case .addResource:
+            AddResourceView()
+        case .explore:
+            ExploreView()
+        case .audioVideo:
+            AudioVideoSettingsView()
+        case .controls:
+            ControlsSettingsView()
+        case .aiSubtitles:
+            AISubtitlesView()
         }
     }
 }

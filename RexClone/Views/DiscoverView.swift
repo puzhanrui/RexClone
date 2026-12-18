@@ -80,6 +80,7 @@ struct DiscoverView: View {
                         .transition(.opacity)
                 }
             }
+            .ignoresSafeArea()
         }
         .onAppear { startAutoRotate() }
     }
@@ -207,6 +208,17 @@ struct DiscoverView: View {
                     .font(.system(size: 21, weight: .bold))
                     .foregroundColor(.white)
                 Spacer()
+                Button {
+                    router.push(.explore)
+                } label: {
+                    Text("探索")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 30)
+                        .background(Capsule().fill(Color.white.opacity(0.18)))
+                }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 22)
 

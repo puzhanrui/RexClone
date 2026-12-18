@@ -511,6 +511,121 @@ enum RexCatalog {
             cast: ["郭富城", "梁家辉", "周润发"],
             director: "梁乐民",
             region: "香港（中国）/中国"
+        ),
+        MediaItem(
+            id: "fanren",
+            title: "凡人修仙传",
+            originalTitle: "凡人修仙传",
+            year: 2020,
+            dateLine: "2020-07-25",
+            genres: ["动画", "奇幻", "冒险"],
+            overview: "「凡人修仙传」出身贫寒的普通少年韩立，偶然之下进入到一个江湖小门派，虽然资质平庸，但依靠自身努力和合理算计最后修炼成仙。",
+            art: "art-46.jpg",
+            poster: "poster-onboarding-frieren.jpg",
+            ratings: [
+                MediaRating(source: "IMDb", value: "8.2"),
+                MediaRating(source: "TMDB", value: "8.4"),
+                MediaRating(source: "豆瓣", value: "8.7")
+            ],
+            episodeCount: 136,
+            runtimeMinutes: 24,
+            progress: nil,
+            progressText: nil,
+            cast: ["钱文青", "杨默", "杨天翔"],
+            director: "王裕仁",
+            region: "中国"
+        ),
+        MediaItem(
+            id: "wanderingearth2",
+            title: "流浪地球2",
+            originalTitle: "The Wandering Earth II",
+            year: 2023,
+            dateLine: "2023-01-22",
+            genres: ["科幻", "灾难", "冒险"],
+            overview: "「流浪地球2」太阳即将毁灭，人类在地球表面建造出巨大的推进器，寻找新的家园。然而宇宙之路危机四伏，为了拯救地球，流浪地球时代的年轻人再次挺身而出。",
+            art: "art-47.jpg",
+            poster: "poster-interstellar.jpg",
+            ratings: [
+                MediaRating(source: "IMDb", value: "7.9"),
+                MediaRating(source: "TMDB", value: "8.3"),
+                MediaRating(source: "豆瓣", value: "8.3")
+            ],
+            episodeCount: 1,
+            runtimeMinutes: 173,
+            progress: nil,
+            progressText: nil,
+            cast: ["吴京", "刘德华", "李雪健"],
+            director: "郭帆",
+            region: "中国"
+        ),
+        MediaItem(
+            id: "thbody",
+            title: "三体",
+            originalTitle: "Three-Body",
+            year: 2023,
+            dateLine: "2023-01-15",
+            genres: ["科幻", "悬疑", "剧情"],
+            overview: "「三体」纳米材料专家史强与物理学家汪淼联手调查一系列科学家异常死亡事件，逐渐揭开三体文明与地球文明之间跨越时空的博弈。",
+            art: "art-48.jpg",
+            poster: "poster-matrix.jpg",
+            ratings: [
+                MediaRating(source: "IMDb", value: "8.7"),
+                MediaRating(source: "TMDB", value: "8.5"),
+                MediaRating(source: "豆瓣", value: "8.7")
+            ],
+            episodeCount: 30,
+            runtimeMinutes: 45,
+            progress: nil,
+            progressText: nil,
+            cast: ["张鲁一", "于和伟", "陈瑾"],
+            director: "杨磊",
+            region: "中国"
+        ),
+        MediaItem(
+            id: "qingyu",
+            title: "庆余年",
+            originalTitle: "Joy of Life",
+            year: 2019,
+            dateLine: "2019-11-26",
+            genres: ["古装", "剧情", "喜剧"],
+            overview: "「庆余年」范闲自海边小城初出茅庐，历经家族、江湖、庙堂的种种考验与锤炼，书写了一段不同寻常又酣畅淋漓的人生传奇。",
+            art: "art-49.jpg",
+            poster: "poster-poster-569094.jpg",
+            ratings: [
+                MediaRating(source: "IMDb", value: "8.0"),
+                MediaRating(source: "TMDB", value: "8.2"),
+                MediaRating(source: "豆瓣", value: "7.9")
+            ],
+            episodeCount: 46,
+            runtimeMinutes: 45,
+            progress: nil,
+            progressText: nil,
+            cast: ["张若昀", "李沁", "陈道明"],
+            director: "孙皓",
+            region: "中国"
+        ),
+        MediaItem(
+            id: "guimie",
+            title: "鬼灭之刃",
+            originalTitle: "Demon Slayer",
+            year: 2019,
+            dateLine: "2019-04-06",
+            genres: ["动画", "动作", "奇幻"],
+            overview: "「鬼灭之刃」卖炭少年炭治郎的家人被鬼惨杀，唯一幸存的妹妹祢豆子也变成了鬼。为了让妹妹变回人类，炭治郎踏上了斩鬼之旅。",
+            art: "art-50.jpg",
+            poster: "poster-poster-346698.jpg",
+            ratings: [
+                MediaRating(source: "IMDb", value: "8.7"),
+                MediaRating(source: "TMDB", value: "8.6"),
+                MediaRating(source: "豆瓣", value: "9.1")
+            ],
+            episodeCount: 26,
+            runtimeMinutes: 24,
+            progress: nil,
+            progressText: nil,
+            cast: ["花江夏树", "鬼头明里", "下野纮"],
+            director: "外崎春雄",
+            region: "日本"
         )
     ]
 

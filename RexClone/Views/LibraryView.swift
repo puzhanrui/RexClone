@@ -41,6 +41,16 @@ struct LibraryView: View {
                 .foregroundColor(RexTheme.textPrimary)
             Spacer()
             Button {
+                router.push(.addResource)
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Color.white.opacity(0.7)))
+            }
+            .buttonStyle(.plain)
+            Button {
                 withAnimation(.easeInOut(duration: 0.2)) { editing.toggle() }
             } label: {
                 Text(editing ? "完成" : "编辑")
@@ -55,23 +65,74 @@ struct LibraryView: View {
     }
 
     private var moduleGrid: some View {
-        LazyVGrid(columns: columns, spacing: 12) {
-            ForEach(RexCatalog.modules) { module in
-                Button {
-                    if editing {
-                        withAnimation {
-                            // Module ordering editor is a demo: show a hint toast.
+        VStack(alignment: .leading, spacing: 12) {
+            addResourceCard
+
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(RexCatalog.modules) { module in
+                    Button {
+                        if editing {
+                            withAnimation {
+                                // Module ordering editor is a demo: show a hint toast.
+                            }
+                            showToast("编辑模式：长按拖拽调整模块顺序")
+                        } else {
+                            router.push(.module(module.id))
                         }
-                        showToast("编辑模式：长按拖拽调整模块顺序")
-                    } else {
-                        router.push(.module(module.id))
+                    } label: {
+                        ModuleCard(module: module, editing: editing)
                     }
-                } label: {
-                    ModuleCard(module: module, editing: editing)
+                    .buttonStyle(RexPressStyle())
                 }
-                .buttonStyle(RexPressStyle())
             }
         }
+    }
+
+    @ObservedObject private var resourceStore = RexResourceStore.shared
+
+    private var addResourceCard: some View {
+        Button {
+            router.push(.addResource)
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(RexTheme.accent.opacity(0.14))
+                    Image(systemName: "plus")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(RexTheme.accent)
+                }
+                .frame(width: 42, height: 42)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("添加资源")
+                        .font(.rex(15, .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                    Text(resourceStore.resources.isEmpty
+                         ? "连接 WebDAV、SMB、Emby、Jellyfin 或本地媒体"
+                         : "已添加 \(resourceStore.resources.count) 个资源 · 点击管理")
+                        .font(.rex(11.5, .regular))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color.white.opacity(0.72))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color.white.opacity(0.75), lineWidth: 1)
+            )
+        }
+        .buttonStyle(RexPressStyle())
     }
 
     private func showToast(_ text: String) {

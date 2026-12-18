@@ -45,6 +45,7 @@ struct SettingsView: View {
 
                     settingsGroup(title: "使用偏好", rows: [
                         SettingsRowModel(symbol: "internaldrive", title: "数据与资源", detail: "12.9 MB", route: .dataResources),
+                        SettingsRowModel(symbol: "externaldrive.connected.to.line.below", title: "资源库来源", detail: "\(RexResourceStore.shared.resources.count)", route: .addResource),
                         SettingsRowModel(symbol: "square.grid.2x2", title: "模块", detail: "8", route: .modulesSettings),
                         SettingsRowModel(symbol: "paintpalette", title: "外观与交互", detail: nil, route: .appearance)
                     ])
@@ -56,7 +57,7 @@ struct SettingsView: View {
 
                     settingsGroup(title: "应用", rows: [
                         SettingsRowModel(symbol: "bubble.left.and.bubble.right", title: "反馈与改进", detail: nil, route: .feedback),
-                        SettingsRowModel(symbol: "info.circle", title: "关于 Rex", detail: "v1.0.2", route: .about)
+                        SettingsRowModel(symbol: "info.circle", title: "关于 Rex", detail: "v1.0.4", route: .about)
                     ])
 
                     Spacer(minLength: 120)
@@ -164,10 +165,10 @@ struct SettingsView: View {
                 .foregroundColor(RexTheme.textPrimary)
 
             HStack(spacing: 10) {
-                playbackTile(symbol: "play.rectangle.fill", title: "播放", tint: Color(hex: 0x5B8DFF))
-                playbackTile(symbol: "waveform", title: "音画", tint: Color(hex: 0xE8889C))
-                playbackTile(symbol: "hand.tap.fill", title: "操控", tint: Color(hex: 0xE8A56B))
-                playbackTile(symbol: "captions.bubble.fill", title: "AI 字幕", tint: Color(hex: 0x8B7BE8))
+                playbackTile(symbol: "play.rectangle.fill", title: "播放", tint: Color(hex: 0x5B8DFF), route: .playbackSettings)
+                playbackTile(symbol: "waveform", title: "音画", tint: Color(hex: 0xE8889C), route: .audioVideo)
+                playbackTile(symbol: "hand.tap.fill", title: "操控", tint: Color(hex: 0xE8A56B), route: .controls)
+                playbackTile(symbol: "captions.bubble.fill", title: "AI 字幕", tint: Color(hex: 0x8B7BE8), route: .aiSubtitles)
             }
         }
         .padding(16)
@@ -177,9 +178,9 @@ struct SettingsView: View {
         )
     }
 
-    private func playbackTile(symbol: String, title: String, tint: Color) -> some View {
+    private func playbackTile(symbol: String, title: String, tint: Color, route: RexRoute) -> some View {
         Button {
-            router.push(.playbackSettings)
+            router.push(route)
         } label: {
             VStack(spacing: 7) {
                 ZStack {

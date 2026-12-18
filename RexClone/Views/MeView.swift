@@ -40,31 +40,38 @@ struct MeView: View {
 
     private var profileHeader: some View {
         HStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(Color(hex: 0x2F6BFF))
-                RexDinoBadge(asset: "RexDinoIcon-blue-medium-light.png", size: 36)
-            }
-            .frame(width: 38, height: 38)
+            Button {
+                router.push(.environment)
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(Color(hex: 0x2F6BFF))
+                        RexDinoBadge(asset: "RexDinoIcon-blue-medium-light.png", size: 36)
+                    }
+                    .frame(width: 38, height: 38)
 
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Text("默认环境")
-                        .font(.rex(16, .bold))
-                        .foregroundColor(RexTheme.textPrimary)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(RexTheme.textSecondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 4) {
+                            Text("默认环境")
+                                .font(.rex(16, .bold))
+                                .foregroundColor(RexTheme.textPrimary)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(RexTheme.textSecondary)
+                        }
+                        Text("本地模式")
+                            .font(.rex(11, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                    }
                 }
-                Text("本地模式")
-                    .font(.rex(11, .medium))
-                    .foregroundColor(RexTheme.textSecondary)
             }
+            .buttonStyle(.plain)
 
             Spacer()
 
             Button {
-                router.push(.appearance)
+                router.push(.environment)
             } label: {
                 Text("编辑")
                     .font(.rex(14, .medium))

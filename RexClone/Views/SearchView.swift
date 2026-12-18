@@ -7,7 +7,7 @@ struct SearchView: View {
     @State private var typeFilter = "不限"
     @State private var genreFilter = "不限"
     @State private var yearFilter = "不限"
-    @State private var recentIDs: [String] = ["doupo", "avengers5", "dune2", "interstellar"]
+    @State private var recentIDs: [String] = ["fanren", "doupo", "avengers5", "dune2", "interstellar"]
     @FocusState private var searchFocused: Bool
 
     private let typeOptions = ["不限", "电影", "剧集"]
@@ -100,11 +100,36 @@ struct SearchView: View {
                             recentSection
                         }
                         if !trimmedQuery.isEmpty && movies.isEmpty && series.isEmpty && matchedPeople.isEmpty {
-                            Text("没有搜索到相关内容")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundColor(RexTheme.textSecondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 30)
+                            VStack(spacing: 14) {
+                                Text("没有搜索到相关内容")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundColor(RexTheme.textSecondary)
+                                    .frame(maxWidth: .infinity)
+                                Text("试试这些")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(RexTheme.textTertiary)
+                                    .frame(maxWidth: .infinity)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(["凡人修仙传", "斗破苍穹", "复仇者联盟", "沙丘"], id: \.self) { word in
+                                            Button {
+                                                query = word
+                                            } label: {
+                                                Text(word)
+                                                    .font(.system(size: 13, weight: .medium))
+                                                    .foregroundColor(RexTheme.textPrimary)
+                                                    .padding(.horizontal, 14)
+                                                    .frame(height: 34)
+                                                    .background(Capsule().fill(Color.white.opacity(0.6)))
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                    .padding(.horizontal, 18)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 30)
                         }
                         Spacer(minLength: 120)
                     }

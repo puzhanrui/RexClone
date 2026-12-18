@@ -157,8 +157,16 @@ struct AppearanceView: View {
 // MARK: - Data & resources
 
 struct DataResourcesView: View {
+    @EnvironmentObject private var router: RexRouter
     @State private var autoClean = true
     @State private var toast: String?
+    @State private var metadataLanguage = 0
+    @State private var posterLanguage = 0
+    @State private var logoLanguage = 0
+    @State private var aggregateLibraries = true
+    @State private var keepAggregated = true
+    @State private var preferCurrent = false
+    @State private var showSourcePicker = false
 
     var body: some View {
         ZStack {
@@ -200,6 +208,73 @@ struct DataResourcesView: View {
                     .padding(.vertical, 4)
                     .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
 
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("语言")
+                            .font(.rex(13, .semibold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .padding(.leading, 6)
+
+                        resourceGroup {
+                            languageRow(title: "元数据语言偏好", selection: $metadataLanguage)
+                            RexDivider()
+                            languageRow(title: "海报语言", selection: $posterLanguage)
+                            RexDivider()
+                            languageRow(title: "Logo 语言", selection: $logoLanguage)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("资源聚合")
+                            .font(.rex(13, .semibold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .padding(.leading, 6)
+
+                        resourceGroup {
+                            RexToggleRow(title: "聚合有效资源库", subtitle: "将多个资源库的影片合并展示", isOn: $aggregateLibraries)
+                            RexDivider()
+                            RexToggleRow(title: "打开资源库后保持聚合", subtitle: "进入资源库后仍显示聚合结果", isOn: $keepAggregated)
+                            RexDivider()
+                            RexToggleRow(title: "浏览资源库时优先当前库", subtitle: "优先展示当前资源库的条目与海报", isOn: $preferCurrent)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("数据来源")
+                            .font(.rex(13, .semibold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .padding(.leading, 6)
+
+                        resourceGroup {
+                            Button {
+                                router.push(.addResource)
+                            } label: {
+                                RexInfoRow(symbol: "square.stack.3d.up", title: "资源聚合（详情）", detail: "0/0")
+                            }
+                            .buttonStyle(.plain)
+                            RexDivider()
+                            Button {
+                                showSourcePicker = true
+                            } label: {
+                                RexInfoRow(symbol: "magnifyingglass", title: "搜索来源", detail: "8/8")
+                            }
+                            .buttonStyle(.plain)
+                            RexDivider()
+                            Button {
+                                showToast("观看记录来源（演示）")
+                            } label: {
+                                RexInfoRow(symbol: "clock.arrow.circlepath", title: "观看记录来源", detail: "1/1")
+                            }
+                            .buttonStyle(.plain)
+                            RexDivider()
+                            Button {
+                                showToast("影片信息来源（演示）")
+                            } label: {
+                                RexInfoRow(symbol: "film", title: "影片信息来源", detail: "1/1")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
                     Spacer(minLength: 60)
                 }
                 .padding(.horizontal, 18)
@@ -209,6 +284,41 @@ struct DataResourcesView: View {
             if let toast = toast {
                 VStack { Spacer(); RexToast(text: toast).padding(.bottom, 48) }
             }
+        }
+        .sheet(isPresented: $showSourcePicker) {
+            SearchSourcePickerView()
+        }
+    }
+
+    private func languageRow(title: String, selection: Binding<Int>) -> some View {
+        HStack {
+            Text(title)
+                .font(.rex(15, .medium))
+                .foregroundColor(RexTheme.textPrimary)
+            Spacer()
+            Picker(title, selection: selection) {
+                Text("跟随元数据语言").tag(0)
+                Text("影片原语言").tag(1)
+                Text("简体中文").tag(2)
+                Text("English").tag(3)
+            }
+            .pickerStyle(.menu)
+            .accentColor(RexTheme.accent)
+        }
+        .padding(.vertical, 10)
+    }
+
+    private func resourceGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            withAnimation { if toast == text { toast = nil } }
         }
     }
 
@@ -239,13 +349,46 @@ struct DataResourcesView: View {
 struct ModulesSettingsView: View {
     @EnvironmentObject private var router: RexRouter
     @State private var enabled: Set<String> = Set(RexCatalog.modules.map { $0.id })
+    @State private var homeEnabled: Set<String> = Set([
+        "日历", "观看概览", "历史观看", "待看", "收藏", "在看",
+        "订阅", "下载", "本月观看", "类型分布", "分类走势"
+    ])
+
+    private let homeModules = [
+        "日历", "观看概览", "历史观看", "待看", "收藏", "在看",
+        "订阅", "下载", "本月观看", "类型分布", "分类走势"
+    ]
 
     var body: some View {
         ZStack {
             RexPageBackground()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "模块")
+                    RexNavHeader(title: "管理模块")
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("首页模块")
+                            .font(.rex(13, .semibold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .padding(.leading, 6)
+
+                        VStack(spacing: 0) {
+                            ForEach(Array(homeModules.enumerated()), id: \.offset) { idx, name in
+                                Toggle(isOn: homeBinding(name)) {
+                                    Text(name)
+                                        .font(.rex(14.5, .medium))
+                                        .foregroundColor(RexTheme.textPrimary)
+                                }
+                                .toggleStyle(SwitchToggleStyle(tint: RexTheme.accent))
+                                .padding(.vertical, 7)
+                                if idx < homeModules.count - 1 {
+                                    RexDivider()
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+                    }
 
                     VStack(spacing: 0) {
                         ForEach(RexCatalog.modules) { module in
@@ -304,6 +447,19 @@ struct ModulesSettingsView: View {
                 .padding(.top, 8)
             }
         }
+    }
+
+    private func homeBinding(_ name: String) -> Binding<Bool> {
+        Binding(
+            get: { homeEnabled.contains(name) },
+            set: { isOn in
+                if isOn {
+                    homeEnabled.insert(name)
+                } else {
+                    homeEnabled.remove(name)
+                }
+            }
+        )
     }
 }
 
@@ -423,7 +579,7 @@ struct AboutView: View {
                             .font(.rex(24, .bold))
                             .foregroundColor(RexTheme.textPrimary)
 
-                        Text("版本 1.0.2 (3)")
+                        Text("版本 1.0.4 (5)")
                             .font(.rex(12.5, .medium))
                             .foregroundColor(RexTheme.textSecondary)
 
