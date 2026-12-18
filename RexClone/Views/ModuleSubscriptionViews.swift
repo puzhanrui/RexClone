@@ -318,7 +318,12 @@ struct ModuleSubscriptionDetailView: View {
     private func widgetRow(_ widget: RexSubscriptionWidget) -> some View {
         HStack(spacing: 10) {
             Button {
-                router.push(.widgetDetail(widget.url))
+                let title = widget.title.isEmpty ? widget.id : widget.title
+                if let resource = CatSourceResolver.catSourceResource(forURL: widget.url, title: title) {
+                    router.push(.catSourceDetail(resource))
+                } else {
+                    router.push(.widgetDetail(widget.url))
+                }
             } label: {
                 HStack(spacing: 12) {
                     RexWidgetIcon(widget: widget)
@@ -569,6 +574,23 @@ struct ModuleWidgetDetailView: View {
                     .background(Capsule().fill(Color.white.opacity(0.7)))
             }
             .buttonStyle(.plain)
+
+            if let widget = widget, CatSourceResolver.looksLikeCatSourceURL(widget.url) {
+                Button {
+                    let title = widget.title.isEmpty ? widget.id : widget.title
+                    if let resource = CatSourceResolver.catSourceResource(forURL: widget.url, title: title) {
+                        router.push(.catSourceDetail(resource))
+                    }
+                } label: {
+                    Text("进入猫源详情")
+                        .font(.rex(13.5, .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 18)
+                        .frame(height: 34)
+                        .background(Capsule().fill(RexTheme.accent))
+                }
+                .buttonStyle(.plain)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 30)

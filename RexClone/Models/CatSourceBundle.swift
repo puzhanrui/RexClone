@@ -56,6 +56,16 @@ struct CatSourceSite: Identifiable, Hashable {
     let name: String
     let type: Int
     let category: CatSourceSiteCategory
+    /// 猫源配置中心里该站点的设置类型：domain / cookie / domain-cookie / account / tg ...
+    let configType: String?
+
+    init(id: String, name: String, type: Int, category: CatSourceSiteCategory, configType: String? = nil) {
+        self.id = id
+        self.name = name
+        self.type = type
+        self.category = category
+        self.configType = configType
+    }
 }
 
 struct CatSourcePanEntry: Identifiable, Hashable {
@@ -162,7 +172,11 @@ extension CatSourceBundle {
         PanSpec(id: "woniu4k", title: "蜗牛影视",
                 loginPatterns: [],
                 detectTokens: ["woniu4k"],
-                fallbackURL: nil)
+                fallbackURL: nil),
+        PanSpec(id: "ali", title: "阿里云盘",
+                loginPatterns: [],
+                detectTokens: ["aliyundrive.com", "alipan.com"],
+                fallbackURL: "https://www.alipan.com/")
     ]
 
     static func parse(js: String) -> CatSourceBundle {
@@ -189,6 +203,14 @@ extension CatSourceBundle {
                 type: meta.type,
                 category: classify(name: meta.name, key: meta.key)
             ))
+        }
+
+        // 1.1) 豆儿等猫源：站源由配置中心里的 nodejs_* 设置项动态生成（meta 里只有极少数）
+        if sites.count < 5 {
+            let nodeSites = parseNodeSiteConfigs(text)
+            if nodeSites.count >= 5 {
+                sites = nodeSites
+            }
         }
 
         // 2) 配置中心卡片 / 页签
@@ -301,6 +323,54 @@ extension CatSourceBundle {
             out.append((key, name, type))
         }
         return out
+    }
+
+    /// 豆儿 bundle 的配置中心里有一张 nodejs_* 站点表，形如
+    /// `{key:"nodejs_muou",api:"/muou/urls"}` / `{key:"nodejs_guanying",api:"/guanying/config",type:"domain-cookie"}`
+    private static func parseNodeSiteConfigs(_ text: String) -> [CatSourceSite] {
+        let normalized = text.replacingOccurrences(of: "\\\"", with: "\"")
+        guard normalized.contains("nodejs_baseset") else { return [] }
+        let pattern = "\\{\\s*key\\s*:\\s*\"nodejs_([A-Za-z0-9_-]+)\"\\s*,\\s*api\\s*:\\s*\"[^\"]*\"(?:\\s*,\\s*type\\s*:\\s*\"([a-z-]+)\")?"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = normalized as NSString
+        var out: [CatSourceSite] = []
+        var seen = Set<String>()
+        for m in regex.matches(in: normalized, range: NSRange(location: 0, length: ns.length)) {
+            let rawKey = ns.substring(with: m.range(at: 1))
+            guard seen.insert(rawKey).inserted else { continue }
+            var configType: String? = nil
+            if m.range(at: 2).location != NSNotFound {
+                configType = ns.substring(with: m.range(at: 2))
+            }
+            let name = nodeSiteName(rawKey)
+            let key = "nodejs_\(rawKey)"
+            out.append(CatSourceSite(
+                id: key,
+                name: name,
+                type: 3,
+                category: classify(name: name, key: key),
+                configType: configType
+            ))
+        }
+        return out
+    }
+
+    private static func nodeSiteName(_ rawKey: String) -> String {
+        let names: [String: String] = [
+            "baseset": "配置中心", "muou": "木偶", "huajuan": "花卷", "libvio": "立播",
+            "wanou": "玩偶", "shandian": "闪电", "zhizhen": "指南", "duoduo": "多多",
+            "erxiao": "二小", "huban": "虎斑", "labi": "蜡笔", "ouge": "欧歌",
+            "xiaoban": "小伴", "4kzn": "4K指南", "tgchannel": "TG频道", "tgsou": "TG搜",
+            "tgfilebot": "TG文件", "pinglian": "盘链", "miniyingshi": "迷你影视",
+            "woniu": "蜗牛", "guanying": "观影", "bdjuhe": "百度聚合", "jutoushe": "剧透社",
+            "rrdyw": "人人电影", "pomo": "Pomo", "cloudseekr": "CLOSEDSEEK", "gimy": "Gimy",
+            "wbbb": "汪汪", "xifan": "喜番", "xifannext": "喜番Next", "ppnix": "片片",
+            "jinpai": "金牌", "dbku": "豆瓣库", "girigiri": "Girigiri", "ciyuancheng": "次元城",
+            "anime1": "Anime1", "kafei": "咖啡", "czzy": "厂长资源", "doubi": "逗比",
+            "123ypzysq": "123影视", "live2vod": "直播点播", "emby": "Emby 服务器",
+            "alist-video": "Alist 服务器", "fenxiang": "分享"
+        ]
+        return names[rawKey] ?? rawKey
     }
 
     private static func parseCards(_ text: String) -> [Card] {

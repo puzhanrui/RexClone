@@ -1,7 +1,31 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 猫源详情（站源 / 网盘登录 / 设置 / 直播站点）
+// MARK: - 猫源详情（设置 / 账号 Cookie / 站源设置 / 直播站点）
+
+private enum CatSourceSheet: Identifiable {
+    case credential(CatSourceProviderSpec)
+    case sites
+    case playback
+    case liveToVod
+    case panOrder
+    case emby
+    case backup
+    case site(CatSourceSite)
+
+    var id: String {
+        switch self {
+        case .credential(let spec): return "credential-\(spec.id)"
+        case .sites: return "sites"
+        case .playback: return "playback"
+        case .liveToVod: return "livetovod"
+        case .panOrder: return "panOrder"
+        case .emby: return "emby"
+        case .backup: return "backup"
+        case .site(let site): return "site-\(site.id)"
+        }
+    }
+}
 
 struct CatSourceDetailView: View {
     let resource: RexResource
@@ -10,6 +34,12 @@ struct CatSourceDetailView: View {
     @State private var isLoading = true
     @State private var loadFailed = false
     @State private var toast: String?
+    @State private var sheet: CatSourceSheet?
+    @State private var config = CatSourceConfig()
+
+    private var sourceKey: String {
+        CatSourceConfigStore.key(forAddress: resource.address)
+    }
 
     var body: some View {
         ZStack {
@@ -24,12 +54,7 @@ struct CatSourceDetailView: View {
                     if isLoading {
                         loadingCard
                     } else if let bundle = bundle {
-                        if !bundle.panEntries.isEmpty {
-                            panSection(bundle)
-                        }
-                        if !bundle.settingEntries.isEmpty || !bundle.configTabs.isEmpty {
-                            settingsSection(bundle)
-                        }
+                        settingsSection(bundle)
                         if !bundle.liveSites.isEmpty {
                             liveSection(bundle)
                         }
@@ -55,6 +80,41 @@ struct CatSourceDetailView: View {
         }
         .task(id: resource.address) {
             await load()
+        }
+        .onAppear {
+            reloadConfig()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .catSourceConfigDidChange)) { _ in
+            reloadConfig()
+        }
+        .sheet(item: $sheet, onDismiss: { reloadConfig() }) { item in
+            sheetContent(item)
+        }
+    }
+
+    @ViewBuilder
+    private func sheetContent(_ item: CatSourceSheet) -> some View {
+        switch item {
+        case .credential(let spec):
+            CatSourceCredentialEditorView(sourceKey: sourceKey, provider: spec)
+        case .sites:
+            CatSourceSitesSettingsView(
+                sourceKey: sourceKey,
+                sourceName: resource.name,
+                sites: orderedSites()
+            )
+        case .playback:
+            CatSourcePlaybackOptionsView(sourceKey: sourceKey)
+        case .liveToVod:
+            CatSourceLiveToVodView(sourceKey: sourceKey)
+        case .panOrder:
+            CatSourcePanOrderView(sourceKey: sourceKey, providers: providerSpecs())
+        case .emby:
+            CatSourceEmbyEditorView(sourceKey: sourceKey)
+        case .backup:
+            CatSourceBackupView(sourceKey: sourceKey)
+        case .site(let site):
+            CatSourceSiteEditorView(sourceKey: sourceKey, site: site)
         }
     }
 
@@ -98,8 +158,8 @@ struct CatSourceDetailView: View {
             if let bundle = bundle {
                 HStack(spacing: 8) {
                     statPill("\(bundle.sites.count)", "站源")
-                    statPill("\(bundle.liveSites.count)", "直播站点")
-                    statPill("\(bundle.panEntries.count)", "网盘登录")
+                    statPill("\(bundle.liveSites.count)", "直播")
+                    statPill("\(configuredProviderCount(bundle))", "已配置账号")
                     Spacer(minLength: 0)
                 }
             }
@@ -191,41 +251,71 @@ struct CatSourceDetailView: View {
         }
     }
 
-    // MARK: - 网盘登录
+    private func groupTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.rex(12.5, .semibold))
+            .foregroundColor(RexTheme.textSecondary)
+            .padding(.leading, 4)
+            .padding(.top, 2)
+    }
 
-    private func panSection(_ bundle: CatSourceBundle) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("网盘登录", subtitle: "来自猫源配置中心 · 点击打开登录页")
-            RexSettingsGroup {
-                ForEach(bundle.panEntries) { entry in
+    // MARK: - 设置
+
+    private func settingsSection(_ bundle: CatSourceBundle) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionHeader("设置", subtitle: bundle.hasConfigCenter ? "点击站点填写 Cookie / 配置" : "点击填写 Cookie / 配置")
+
+            // 账号与 Cookie
+            if !providerSpecs().isEmpty {
+                groupTitle("网盘账号与 Cookie")
+                RexSettingsGroup {
+                    ForEach(providerSpecs()) { spec in
+                        Button {
+                            sheet = .credential(spec)
+                        } label: {
+                            providerRow(spec)
+                        }
+                        .buttonStyle(.plain)
+                        if spec.id != providerSpecs().last?.id {
+                            RexDivider()
+                        }
+                    }
+                }
+            }
+
+            // 站源设置
+            if !bundle.sites.isEmpty {
+                groupTitle("站源")
+                RexSettingsGroup {
                     Button {
-                        openPan(entry)
+                        sheet = .sites
                     } label: {
                         HStack(spacing: 12) {
                             ZStack {
                                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(Color(hex: 0x4E9BF0).opacity(0.14))
-                                Image(systemName: "cloud.fill")
+                                    .fill(Color(hex: 0x3BA66B).opacity(0.14))
+                                Image(systemName: "list.bullet")
                                     .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(Color(hex: 0x4E9BF0))
+                                    .foregroundColor(Color(hex: 0x3BA66B))
                             }
                             .frame(width: 32, height: 32)
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.title)
+                                Text("站源设置")
                                     .font(.rex(15, .medium))
                                     .foregroundColor(RexTheme.textPrimary)
-                                    .lineLimit(1)
-                                Text(panDetail(entry))
+                                Text("已启用 \(enabledSiteCount(bundle)) / \(bundle.sites.count) 个站源 · 开关、排序、填写 Cookie")
                                     .font(.rex(10.5, .regular))
                                     .foregroundColor(RexTheme.textTertiary)
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 0)
-                            Text(entry.loginURL == nil ? "未提供" : "登录")
-                                .font(.rex(12.5, .semibold))
-                                .foregroundColor(entry.loginURL == nil ? RexTheme.textTertiary : RexTheme.accent)
-                            Image(systemName: entry.loginURL == nil ? "minus" : "arrow.up.right")
+                            Image(systemName: "pencil")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(RexTheme.accent)
+                                .frame(width: 28, height: 28)
+                                .background(Circle().fill(RexTheme.accent.opacity(0.10)))
+                            Image(systemName: "chevron.right")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundColor(RexTheme.textTertiary)
                         }
@@ -233,85 +323,94 @@ struct CatSourceDetailView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    if entry.id != bundle.panEntries.last?.id {
-                        RexDivider()
+                }
+            }
+
+            // 其他设置项
+            if !otherSettingEntries(bundle).isEmpty {
+                groupTitle("综合设置")
+                RexSettingsGroup {
+                    ForEach(otherSettingEntries(bundle)) { entry in
+                        Button {
+                            openSettingEntry(entry)
+                        } label: {
+                            settingRow(entry)
+                        }
+                        .buttonStyle(.plain)
+                        if entry.id != otherSettingEntries(bundle).last?.id {
+                            RexDivider()
+                        }
                     }
                 }
             }
         }
     }
 
-    private func panDetail(_ entry: CatSourcePanEntry) -> String {
-        guard let link = entry.loginURL, !link.isEmpty else { return "需在猫源配置中心登录" }
-        return link
-    }
-
-    private func openPan(_ entry: CatSourcePanEntry) {
-        guard let link = entry.loginURL, let url = URL(string: link) else {
-            showToast("该网盘需在猫源配置中心登录")
-            return
-        }
-        UIApplication.shared.open(url)
-    }
-
-    // MARK: - 设置
-
-    private func settingsSection(_ bundle: CatSourceBundle) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("设置", subtitle: bundle.hasConfigCenter ? "来自猫源配置中心" : nil)
-            RexSettingsGroup {
-                if !bundle.configTabs.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(bundle.configTabs) { tab in
-                                HStack(spacing: 5) {
-                                    Image(systemName: "slider.horizontal.3")
-                                        .font(.system(size: 10, weight: .semibold))
-                                        .foregroundColor(RexTheme.accent)
-                                    Text(tab.title)
-                                        .font(.rex(12, .semibold))
-                                        .foregroundColor(RexTheme.textPrimary)
-                                }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Capsule().fill(RexTheme.accent.opacity(0.10)))
-                            }
-                        }
-                        .padding(.vertical, 10)
-                    }
-                    if !bundle.settingEntries.isEmpty {
-                        RexDivider()
-                    }
-                }
-                ForEach(bundle.settingEntries) { entry in
-                    HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(Color(hex: 0x8B8798).opacity(0.14))
-                            Image(systemName: settingSymbol(entry.id))
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(Color(hex: 0x6E6A7C))
-                        }
-                        .frame(width: 32, height: 32)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.title)
-                                .font(.rex(15, .medium))
-                                .foregroundColor(RexTheme.textPrimary)
-                            Text(entry.detail)
-                                .font(.rex(10.5, .regular))
-                                .foregroundColor(RexTheme.textTertiary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 10)
-                    if entry.id != bundle.settingEntries.last?.id {
-                        RexDivider()
-                    }
-                }
+    private func providerRow(_ spec: CatSourceProviderSpec) -> some View {
+        let configured = isConfigured(spec.id)
+        return HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color(hex: spec.tintHex).opacity(0.14))
+                Image(systemName: spec.symbol)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Color(hex: spec.tintHex))
             }
+            .frame(width: 32, height: 32)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(spec.title)
+                    .font(.rex(15, .medium))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(1)
+                Text(configured ? "已配置 · 点击修改" : "未配置 · 点击填写 Cookie")
+                    .font(.rex(10.5, .regular))
+                    .foregroundColor(configured ? Color(hex: 0x3BA66B) : RexTheme.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if configured {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Color(hex: 0x3BA66B))
+            }
+            Image(systemName: "pencil")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundColor(RexTheme.accent)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(RexTheme.accent.opacity(0.10)))
         }
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+
+    private func settingRow(_ entry: CatSourceSettingEntry) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color(hex: 0x8B8798).opacity(0.14))
+                Image(systemName: settingSymbol(entry.id))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Color(hex: 0x6E6A7C))
+            }
+            .frame(width: 32, height: 32)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.title)
+                    .font(.rex(15, .medium))
+                    .foregroundColor(RexTheme.textPrimary)
+                Text(entry.detail)
+                    .font(.rex(10.5, .regular))
+                    .foregroundColor(RexTheme.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(RexTheme.textTertiary)
+        }
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
     }
 
     private func settingSymbol(_ id: String) -> String {
@@ -328,6 +427,32 @@ struct CatSourceDetailView: View {
         }
     }
 
+    private func otherSettingEntries(_ bundle: CatSourceBundle) -> [CatSourceSettingEntry] {
+        bundle.settingEntries.filter { entry in
+            if entry.id == "sites" || entry.title.contains("站源") { return false }
+            if entry.id == "general" || entry.id == "website" { return false }
+            return true
+        }
+    }
+
+    private func openSettingEntry(_ entry: CatSourceSettingEntry) {
+        let id = entry.id.lowercased()
+        let title = entry.title
+        if id == "settings" || title.contains("播放") || id == "danmu" || title.contains("弹幕") {
+            sheet = .playback
+        } else if id == "livetovod" || title.contains("直播") {
+            sheet = .liveToVod
+        } else if id == "order" || title.contains("排序") {
+            sheet = .panOrder
+        } else if id == "emby" || title.lowercased().contains("emby") {
+            sheet = .emby
+        } else if id == "backup" || title.contains("备份") {
+            sheet = .backup
+        } else {
+            showToast("「\(title)」请在猫源客户端中配置")
+        }
+    }
+
     // MARK: - 直播站点
 
     private func liveSection(_ bundle: CatSourceBundle) -> some View {
@@ -336,7 +461,7 @@ struct CatSourceDetailView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(bundle.liveSites) { site in
                     Button {
-                        showToast("\(site.name) · 猫源站源")
+                        sheet = .site(site)
                     } label: {
                         HStack(spacing: 8) {
                             ZStack {
@@ -373,10 +498,11 @@ struct CatSourceDetailView: View {
     // MARK: - 全部站源
 
     private func sitesSection(_ bundle: CatSourceBundle) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionHeader("全部站源", subtitle: "共 \(bundle.sites.count) 个")
+        let ordered = orderedSites()
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("全部站源", subtitle: "共 \(bundle.sites.count) 个 · 点击站点设置 Cookie")
             VStack(alignment: .leading, spacing: 14) {
-                ForEach(bundle.groupedSites) { group in
+                ForEach(groupedSites(ordered)) { group in
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 6) {
                             Image(systemName: group.category.symbol)
@@ -392,15 +518,30 @@ struct CatSourceDetailView: View {
                         }
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)], spacing: 8) {
                             ForEach(group.sites) { site in
-                                Text(site.name)
-                                    .font(.rex(12, .medium))
-                                    .foregroundColor(RexTheme.textPrimary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
+                                Button {
+                                    sheet = .site(site)
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Text(site.name)
+                                            .font(.rex(12, .medium))
+                                            .foregroundColor(siteEnabled(site) ? RexTheme.textPrimary : RexTheme.textTertiary)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.75)
+                                        if siteConfigured(site) {
+                                            Image(systemName: "pencil.circle.fill")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundColor(RexTheme.accent)
+                                        }
+                                    }
                                     .padding(.horizontal, 6)
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 32)
-                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.62)))
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(Color.white.opacity(siteEnabled(site) ? 0.62 : 0.32))
+                                    )
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -411,6 +552,64 @@ struct CatSourceDetailView: View {
         }
     }
 
+    // MARK: - 配置读取辅助
+
+    private func reloadConfig() {
+        config = CatSourceConfigStore.shared.config(forKey: sourceKey)
+    }
+
+    private func providerSpecs() -> [CatSourceProviderSpec] {
+        var result: [CatSourceProviderSpec] = []
+        var seen = Set<String>()
+        if let bundle = bundle {
+            for entry in bundle.panEntries {
+                let spec = CatSourceProviderSpec.spec(for: entry.id, fallbackTitle: entry.title)
+                if seen.insert(spec.id).inserted { result.append(spec) }
+            }
+        }
+        if result.isEmpty {
+            for spec in CatSourceProviderSpec.all where seen.insert(spec.id).inserted {
+                result.append(spec)
+            }
+        }
+        return result
+    }
+
+    private func isConfigured(_ providerID: String) -> Bool {
+        let id = CatSourceProviderSpec.normalizeID(providerID)
+        guard let bucket = config.credentials[id] else { return false }
+        return bucket.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    private func configuredProviderCount(_ bundle: CatSourceBundle) -> Int {
+        providerSpecs().filter { isConfigured($0.id) }.count
+    }
+
+    private func orderedSites() -> [CatSourceSite] {
+        guard let bundle = bundle else { return [] }
+        return CatSourceConfigStore.shared.orderedSites(bundle.sites, forKey: sourceKey)
+    }
+
+    private func groupedSites(_ sites: [CatSourceSite]) -> [CatSourceSiteGroup] {
+        let order: [CatSourceSiteCategory] = [.live, .sports, .video, .pan, .search, .anime, .shortDrama, .audio, .config, .other]
+        return order.compactMap { category in
+            let list = sites.filter { $0.category == category }
+            return list.isEmpty ? nil : CatSourceSiteGroup(category: category, sites: list)
+        }
+    }
+
+    private func enabledSiteCount(_ bundle: CatSourceBundle) -> Int {
+        bundle.sites.filter { siteEnabled($0) }.count
+    }
+
+    private func siteEnabled(_ site: CatSourceSite) -> Bool {
+        config.sites[site.id]?.enabled ?? true
+    }
+
+    private func siteConfigured(_ site: CatSourceSite) -> Bool {
+        config.sites[site.id]?.hasContent ?? false
+    }
+
     // MARK: - 逻辑
 
     private func load() async {
@@ -418,6 +617,7 @@ struct CatSourceDetailView: View {
             isLoading = true
             loadFailed = false
         }
+        reloadConfig()
         let result = await CatSourceService.shared.bundle(for: resource)
         await MainActor.run {
             isLoading = false

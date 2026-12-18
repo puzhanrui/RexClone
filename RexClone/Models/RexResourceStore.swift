@@ -162,8 +162,7 @@ enum CatSourceResolver {
         return (url, header)
     }
 
-    private static func fetch(_ url: URL, auth: String?) async throws -> Data {
-        var request = URLRequest(url: url)
+    private static func fetch(_ url: URL, auth: String?) async throws -> Data {        var request = URLRequest(url: url)
         request.timeoutInterval = 30
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         if let auth = auth {
@@ -206,6 +205,49 @@ enum CatSourceResolver {
         } catch {
             return CatSourceCheckResult(jsURL: jsURLString, md5: nil, status: .unreachable)
         }
+    }
+
+    /// 去掉地址里的账号密码与 .md5 后缀，便于比较同一个猫源。
+    static func normalizedAddress(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let scheme = s.range(of: "://") {
+            let rest = s[scheme.upperBound...]
+            if let at = rest.firstIndex(of: "@") {
+                s = String(s[..<scheme.upperBound]) + String(rest[rest.index(after: at)...])
+            }
+        }
+        if s.hasSuffix(".md5") { s = String(s.dropLast(4)) }
+        return s
+    }
+
+    /// 模块页里的条目地址是否是猫源 bundle（index.js / index.js.md5 / 已知猫源预设）。
+    static func looksLikeCatSourceURL(_ raw: String) -> Bool {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return false }
+        if presets.contains(where: { $0.url == s }) { return true }
+        let norm = normalizedAddress(s).lowercased()
+        if norm.hasSuffix("/index.js") || norm.hasSuffix(".js.md5") { return true }
+        if norm.contains("catpaw.") || norm.contains("kstore.space") { return true }
+        return false
+    }
+
+    /// 在模块页点击唐三 / 豆儿等猫源条目时，转换成猫源详情页需要的资源。
+    static func catSourceResource(forURL url: String, title: String) -> RexResource? {
+        guard looksLikeCatSourceURL(url) else { return nil }
+        let norm = normalizedAddress(url)
+        if let existing = RexResourceStore.shared.resources.first(where: {
+            $0.kind == .catSource && normalizedAddress($0.address) == norm
+        }) {
+            return existing
+        }
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return RexResource(
+            id: UUID(),
+            name: name.isEmpty ? "猫源" : name,
+            kind: .catSource,
+            address: url,
+            createdAt: Date()
+        )
     }
 }
 

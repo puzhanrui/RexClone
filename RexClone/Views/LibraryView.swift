@@ -69,7 +69,7 @@ struct LibraryView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(enabledWidgets) { widget in
                     Button {
-                        router.push(.widgetDetail(widget.url))
+                        openModuleEntry(widget)
                     } label: {
                         HStack(spacing: 10) {
                             RexWidgetIcon(widget: widget)
@@ -99,9 +99,20 @@ struct LibraryView: View {
     }
 
     private func widgetSubtitle(_ widget: RexSubscriptionWidget) -> String {
+        if CatSourceResolver.looksLikeCatSourceURL(widget.url) { return "猫源 · 点击进入设置" }
         if !widget.summary.isEmpty { return widget.summary }
         if !widget.version.isEmpty { return "v\(widget.version)" }
         return widget.author
+    }
+
+    /// 模块卡片：猫源条目（唐三 / 豆儿）直接进入猫源详情页，其余进入模块详情页。
+    private func openModuleEntry(_ widget: RexSubscriptionWidget) {
+        let title = widget.title.isEmpty ? widget.id : widget.title
+        if let resource = CatSourceResolver.catSourceResource(forURL: widget.url, title: title) {
+            router.push(.catSourceDetail(resource))
+        } else {
+            router.push(.widgetDetail(widget.url))
+        }
     }
 
     private var header: some View {
