@@ -107,6 +107,30 @@ struct PlaybackSettingsView: View {
     @State private var audioLanguage = 0
     @State private var sdrToHdr = false
     @State private var hdrToSdr = false
+    @State private var prebufferLocal = false
+    @State private var wifiBuffer = 0
+    @State private var cellularBuffer = 0
+    @State private var clearOnClose = false
+    @State private var nextPreload = 0
+    @State private var detailPreload = false
+    @State private var playFromStart = false
+    @State private var preciseSeek = false
+    @State private var seekStep = 1
+    @State private var showRemaining = 0
+    @State private var showSourceInfo = false
+    @State private var progressPreview = false
+    @State private var serverPreprocess = false
+    @State private var skipMethod = 0
+    @State private var skipReminder = 1
+    @State private var keepSkipButton = false
+    @State private var filterEmbyChapters = false
+    @State private var screenKeywords = false
+    @State private var backgroundAudio = false
+    @State private var autoResume = false
+    @State private var autoPiP = false
+    @State private var subtitleLanguage = 0
+    @State private var subtitleHdr = false
+    @State private var ignoreAssStyle = false
 
     private let kernels: [(String, String)] = [
         ("内核 1.0", "使用 App 自带播放内核，支持音轨 AI 识别字幕，字幕、弹幕、画质增强和播放控制更完整，推荐默认使用。"),
@@ -165,6 +189,86 @@ struct PlaybackSettingsView: View {
                     }
 
                     RexSettingsNote(text: "仅 HDR 屏幕的 iPhone / iPad 生效。转换可能增加耗电。")
+
+                    RexSettingsSectionTitle(text: "播放")
+
+                    RexSettingsGroup {
+                        RexToggleRow(title: "预缓冲到本地文件", subtitle: "Beta", isOn: $prebufferLocal)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "Wi-Fi 缓冲上限", options: ["1 GB", "2 GB", "4 GB"], selection: $wifiBuffer)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "蜂窝网络缓冲上限", options: ["512 MB", "1 GB", "2 GB"], selection: $cellularBuffer)
+                        RexDivider()
+                        RexToggleRow(title: "关闭播放器时清空视频缓存", isOn: $clearOnClose)
+                    }
+
+                    RexSettingsNote(text: "上限是播放时预先缓冲的数据量，不是视频缓存的总大小。已播放的内容会保留，便于回看，存储空间不足时自动清理；也可开启“关闭播放器时清空视频缓存”。高码率影片频繁卡顿时，可适当提高上限。")
+
+                    RexSettingsGroup {
+                        RexSettingsPickerRow(title: "下一集预加载", options: ["提前准备下一集", "始终开启"], selection: $nextPreload)
+                        RexDivider()
+                        RexToggleRow(title: "进入详情后预加载", isOn: $detailPreload)
+                    }
+
+                    RexSettingsNote(text: "本集缓冲完成后，提前加载下一集的部分内容，减少切换时的等待。在详情页选定资源后，先加载少量视频数据，减少起播等待。需要服务器支持。")
+
+                    RexSettingsSectionTitle(text: "播放习惯")
+
+                    RexSettingsGroup {
+                        RexToggleRow(title: "每次从头播放", isOn: $playFromStart)
+                        RexDivider()
+                        RexToggleRow(title: "精确定位进度", subtitle: "更准确地跳转到指定位置，跳转时可能需要多等片刻。", isOn: $preciseSeek)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "显示剩余时长", options: ["关闭", "动态"], selection: $showRemaining)
+                        RexDivider()
+                        RexToggleRow(title: "起播时显示片源规格", subtitle: "开始播放后在左上角显示分辨率、范围、编码与音频。", isOn: $showSourceInfo)
+                        RexDivider()
+                        RexToggleRow(title: "进度预览", subtitle: "拖动时预览画面。", isOn: $progressPreview)
+                    }
+
+                    RexSettingsGroup {
+                        RexToggleRow(title: "服务器预处理", subtitle: "开启后，会优先使用服务器预先处理好的缩略图进行展示。", isOn: $serverPreprocess)
+                    }
+
+                    RexSettingsSectionTitle(text: "来源")
+
+                    RexSettingsGroup {
+                        RexSettingsPickerRow(title: "默认跳过方式", options: ["自动", "询问", "手动"], selection: $skipMethod)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "跳过提醒", options: ["关闭", "10 秒前", "5 秒前"], selection: $skipReminder)
+                        RexDivider()
+                        RexToggleRow(title: "取消自动跳过后保留跳过按钮", isOn: $keepSkipButton)
+                        RexDivider()
+                        RexToggleRow(title: "智能过滤 Emby 章节", isOn: $filterEmbyChapters)
+                        RexDivider()
+                        RexToggleRow(title: "画面关键词智能识别", subtitle: "将在画面上检测设定的关键词，并跳过对应时间段。", isOn: $screenKeywords)
+                    }
+
+                    RexSettingsNote(text: "自动跳过片段时，按所选时间显示提醒。")
+
+                    RexSettingsSectionTitle(text: "后台播放")
+
+                    RexSettingsGroup {
+                        RexToggleRow(title: "后台继续播放音频", isOn: $backgroundAudio)
+                        RexDivider()
+                        RexToggleRow(title: "后台恢复时自动播放", isOn: $autoResume)
+                        RexDivider()
+                        RexToggleRow(title: "自动开启画中画", isOn: $autoPiP)
+                    }
+
+                    RexSettingsNote(text: "系统设置中开启自动画中画后，向上轻扫返回桌面将以画中画模式继续。")
+
+                    RexSettingsSectionTitle(text: "字幕")
+
+                    RexSettingsGroup {
+                        RexSettingsPickerRow(title: "字幕首选语言", options: ["跟随系统", "简体中文", "English", "日本語"], selection: $subtitleLanguage)
+                        RexDivider()
+                        RexToggleRow(title: "启用字幕 HDR 效果", isOn: $subtitleHdr)
+                        RexDivider()
+                        RexToggleRow(title: "忽略特效字幕样式", isOn: $ignoreAssStyle)
+                    }
+
+                    RexSettingsNote(text: "普通字幕默认使用 App 样式，ASS 特效字幕默认保留原始效果。打开后特效字幕也会使用 App 样式。")
 
                     Spacer(minLength: 60)
                 }
