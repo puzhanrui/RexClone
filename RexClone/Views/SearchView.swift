@@ -270,7 +270,12 @@ struct SearchView: View {
         RexLog.info(.search, "搜索 \"\(q)\" 首批: 豆瓣 \(douban?.count ?? 0) · 猫源 \(cats.count) · \(firstMs)ms")
 
         isSearchingModules = true
-        let modules = await RexSubscriptionStore.shared.search(q)
+        // 模块并行搜索，每完成一个模块就把累计结果刷到界面，不必等最慢的模块
+        let modules = await RexSubscriptionStore.shared.search(q) { partial in
+            if !Task.isCancelled {
+                widgetHits = partial
+            }
+        }
         if Task.isCancelled { return }
         widgetHits = modules
         isSearchingModules = false

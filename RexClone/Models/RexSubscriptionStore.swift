@@ -243,47 +243,133 @@ final class RexSubscriptionStore: ObservableObject {
 
     // MARK: - 搜索
 
-    func search(_ keyword: String, timeout: TimeInterval = 12) async -> [RexWidgetSearchHit] {
+    private struct ModuleSearchOutcome: @unchecked Sendable {
+        let widget: RexSubscriptionWidget
+        let items: [RexWidgetItem]
+        let error: String?
+        let cancelled: Bool
+        let elapsedMs: Int
+    }
+
+    /// 影视/网盘类模块优先执行，AV/短剧类靠后；同一优先级保持订阅顺序。
+    private func searchPriority(_ widget: RexSubscriptionWidget) -> Int {
+        let title = widget.title
+        if title.contains("影视") { return 0 }
+        if title.contains("网盘") || title.contains("搜索") { return 1 }
+        if title.contains("短剧") { return 3 }
+        return 2
+    }
+
+    private func searchOne(
+        _ widget: RexSubscriptionWidget,
+        keyword: String,
+        timeout: TimeInterval,
+        deadline: Date
+    ) async -> ModuleSearchOutcome {
+        let started = Date()
+        func elapsed() -> Int { Int(Date().timeIntervalSince(started) * 1000) }
+        do {
+            if Task.isCancelled { throw CancellationError() }
+            if deadline.timeIntervalSinceNow < 0.5 { throw RexModuleEngine.EngineError.timeout }
+            let meta = try await metadata(for: widget)
+            if Task.isCancelled { throw CancellationError() }
+            let src = try await source(for: widget)
+            if Task.isCancelled { throw CancellationError() }
+            let fnName = meta.search?.functionName ?? "search"
+            var params = paramDictionary(for: meta.search?.params ?? [], widget: widget, meta: meta)
+            params["keyword"] = keyword
+            params["wd"] = keyword
+            let stepTimeout = max(1.5, min(timeout, deadline.timeIntervalSinceNow))
+            let items = try await RexModuleEngine.shared.runItems(
+                source: src, functionName: fnName, params: params, timeout: stepTimeout
+            )
+            return ModuleSearchOutcome(widget: widget, items: items, error: nil, cancelled: false, elapsedMs: elapsed())
+        } catch {
+            if error is CancellationError || Task.isCancelled {
+                return ModuleSearchOutcome(widget: widget, items: [], error: nil, cancelled: true, elapsedMs: elapsed())
+            }
+            return ModuleSearchOutcome(widget: widget, items: [], error: error.localizedDescription, cancelled: false, elapsedMs: elapsed())
+        }
+    }
+
+    /// 并行搜索全部启用模块：慢模块（站点超时）只占自己的 worker，不再拖住整轮搜索；
+    /// 每完成一个模块就通过 onUpdate 把当前累计结果推给界面。
+    func search(
+        _ keyword: String,
+        timeout: TimeInterval = 12,
+        totalLimit: TimeInterval = 25,
+        onUpdate: (([RexWidgetSearchHit]) -> Void)? = nil
+    ) async -> [RexWidgetSearchHit] {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        var hits: [RexWidgetSearchHit] = []
-        // 模块搜索要逐个跑 JS 并访问各自站点，可能很慢：设总时限 + 单模块超时，
-        // 并响应 Task 取消，避免切换搜索词时旧任务把整个搜索拖住。
-        let deadline = Date().addingTimeInterval(20)
+        let started = Date()
+        let deadline = started.addingTimeInterval(totalLimit)
         let enabled = allWidgets.filter { isEnabled($0.widget) }
-        RexLog.info(.module, "模块搜索 \"\(trimmed)\": \(enabled.count) 个启用模块")
-        for pair in enabled {
-            if Task.isCancelled { break }
-            if deadline.timeIntervalSinceNow < 1.5 {
-                RexLog.warn(.module, "模块搜索达到总时限，提前结束")
-                break
+        let ordered = enabled.enumerated().sorted { a, b in
+            let pa = searchPriority(a.element.widget)
+            let pb = searchPriority(b.element.widget)
+            if pa != pb { return pa < pb }
+            return a.offset < b.offset
+        }.map { $0.element.widget }
+        let concurrency = RexModuleEngine.maxConcurrentWorkers
+        RexLog.info(.module, "模块搜索 \"\(trimmed)\": \(ordered.count) 个启用模块 · 并发 \(concurrency) · 单模块 \(Int(timeout))s")
+
+        var hits: [RexWidgetSearchHit] = []
+        var okCount = 0
+        var failCount = 0
+        var cancelCount = 0
+        var failedTitles: [String] = []
+
+        await withTaskGroup(of: ModuleSearchOutcome.self) { group in
+            var nextIndex = 0
+            let initial = min(concurrency, ordered.count)
+            while nextIndex < initial {
+                let widget = ordered[nextIndex]
+                nextIndex += 1
+                group.addTask { await self.searchOne(widget, keyword: trimmed, timeout: timeout, deadline: deadline) }
             }
-            let widget = pair.widget
-            let started = Date()
-            do {
-                let meta = try await metadata(for: widget)
-                if Task.isCancelled || deadline.timeIntervalSinceNow < 1.5 { break }
-                let src = try await source(for: widget)
-                if Task.isCancelled || deadline.timeIntervalSinceNow < 1.5 { break }
-                let fnName = meta.search?.functionName ?? "search"
-                var params = paramDictionary(for: meta.search?.params ?? [], widget: widget, meta: meta)
-                params["keyword"] = trimmed
-                params["wd"] = trimmed
-                let stepTimeout = min(timeout, max(2, deadline.timeIntervalSinceNow))
-                let items = try await RexModuleEngine.shared.runItems(source: src, functionName: fnName, params: params, timeout: stepTimeout)
-                let elapsed = Int(Date().timeIntervalSince(started) * 1000)
-                RexLog.debug(.module, "\(widget.title): \(items.count) 条 (\(elapsed)ms)")
-                for item in items.prefix(20) {
-                    hits.append(RexWidgetSearchHit(id: widget.url + "|" + item.id, widgetURL: widget.url, widgetTitle: widget.title, item: item))
+            while let outcome = await group.next() {
+                if outcome.cancelled {
+                    cancelCount += 1
+                } else if let err = outcome.error {
+                    failCount += 1
+                    if failedTitles.count < 10 { failedTitles.append("\(outcome.widget.title)(\(err.prefix(30)))") }
+                    RexLog.warn(.module, "\(outcome.widget.title) 搜索失败 (\(outcome.elapsedMs)ms): \(err)")
+                } else {
+                    okCount += 1
+                    RexLog.debug(.module, "\(outcome.widget.title): \(outcome.items.count) 条 (\(outcome.elapsedMs)ms)")
+                    if !outcome.items.isEmpty {
+                        for item in outcome.items.prefix(20) {
+                            hits.append(RexWidgetSearchHit(
+                                id: outcome.widget.url + "|" + item.id,
+                                widgetURL: outcome.widget.url,
+                                widgetTitle: outcome.widget.title,
+                                item: item
+                            ))
+                        }
+                        onUpdate?(hits)
+                    }
                 }
-            } catch {
                 if Task.isCancelled { break }
-                let elapsed = Int(Date().timeIntervalSince(started) * 1000)
-                RexLog.warn(.module, "\(widget.title) 搜索失败 (\(elapsed)ms): \(error.localizedDescription)")
-                continue
+                if nextIndex < ordered.count {
+                    if Date() < deadline {
+                        let widget = ordered[nextIndex]
+                        nextIndex += 1
+                        group.addTask { await self.searchOne(widget, keyword: trimmed, timeout: timeout, deadline: deadline) }
+                    }
+                }
+            }
+            if Task.isCancelled || Date() >= deadline {
+                group.cancelAll()
             }
         }
-        RexLog.info(.module, "模块搜索 \"\(trimmed)\" 完成: \(hits.count) 条")
+
+        let totalMs = Int(Date().timeIntervalSince(started) * 1000)
+        let skipped = max(0, ordered.count - okCount - failCount - cancelCount)
+        RexLog.info(.module, "模块搜索 \"\(trimmed)\" 完成: \(hits.count) 条 · 成功 \(okCount) · 失败 \(failCount) · 超时/跳过 \(skipped + cancelCount) · \(totalMs)ms")
+        if !failedTitles.isEmpty {
+            RexLog.info(.module, "未成功模块: \(failedTitles.joined(separator: "、"))")
+        }
         return hits
     }
 

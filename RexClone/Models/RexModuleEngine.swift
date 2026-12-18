@@ -25,9 +25,6 @@ final class RexModuleEngine {
         }
     }
 
-    private let queue = DispatchQueue(label: "rex.module.engine", qos: .userInitiated)
-    private var context: JSContext?
-
     /// 供 Swift Task 取消时打断正在轮询的 JS 执行。
     private final class CancelToken: @unchecked Sendable {
         private let lock = NSLock()
@@ -36,8 +33,65 @@ final class RexModuleEngine {
         var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
     }
 
-    /// 只在 engine queue 线程读写。
-    private var currentToken: CancelToken?
+    /// 并发 worker：每个 worker 持有独立的 JSVirtualMachine / JSContext 与串行队列，
+    /// 多个模块可以同时等待网络请求，慢模块（超时站点）不会阻塞其他模块。
+    private final class Worker: @unchecked Sendable {
+        let index: Int
+        let queue: DispatchQueue
+        var vm: JSVirtualMachine?
+        var context: JSContext?
+        /// 只在 queue 线程读写
+        var token: CancelToken?
+        var deadline: Date?
+
+        init(index: Int) {
+            self.index = index
+            self.queue = DispatchQueue(label: "rex.module.engine.\(index)", qos: .userInitiated)
+        }
+    }
+
+    private final class WorkerPool: @unchecked Sendable {
+        private let lock = NSLock()
+        private var idle: [Worker]
+        private var waiters: [CheckedContinuation<Worker, Never>] = []
+
+        init(_ workers: [Worker]) { self.idle = workers }
+
+        func acquire() async -> Worker {
+            await withCheckedContinuation { cont in
+                lock.lock()
+                if !idle.isEmpty {
+                    let worker = idle.removeLast()
+                    lock.unlock()
+                    cont.resume(returning: worker)
+                } else {
+                    waiters.append(cont)
+                    lock.unlock()
+                }
+            }
+        }
+
+        func release(_ worker: Worker) {
+            lock.lock()
+            if !waiters.isEmpty {
+                let cont = waiters.removeFirst()
+                lock.unlock()
+                cont.resume(returning: worker)
+            } else {
+                idle.append(worker)
+                lock.unlock()
+            }
+        }
+    }
+
+    /// 同时执行的模块数量（每个占用一个独立 JS 虚拟机）。
+    static let maxConcurrentWorkers = 4
+    private let pool: WorkerPool
+
+    private init() {
+        let workers = (0..<RexModuleEngine.maxConcurrentWorkers).map { Worker(index: $0) }
+        pool = WorkerPool(workers)
+    }
 
     private static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
@@ -45,13 +99,13 @@ final class RexModuleEngine {
 
     /// 预加载运行时（可选）。
     func warmUp() async {
-        _ = try? await perform { _ in true }
+        _ = try? await perform { _, _ in true }
     }
 
     func metadata(source: String, timeout: TimeInterval = 30) async throws -> RexWidgetMetadata {
-        let json = try await perform { ctx in
+        let json = try await perform { ctx, worker in
             ctx.setObject(source as NSString, forKeyedSubscript: "__rexSrc" as NSString)
-            return try self.runLocked(ctx, script: "__rex.metadata(__rexSrc)", timeout: timeout)
+            return try self.runLocked(ctx, worker: worker, script: "__rex.metadata(__rexSrc)", timeout: timeout)
         }
         guard let data = json.data(using: .utf8) else { throw EngineError.badResult }
         do {
@@ -66,10 +120,10 @@ final class RexModuleEngine {
         let fn = Self.safeIdentifier(functionName)
         guard !fn.isEmpty else { throw EngineError.js("模块函数名无效") }
         let paramsJSON = Self.jsonString(Self.sanitize(params))
-        return try await perform { ctx in
+        return try await perform { ctx, worker in
             ctx.setObject(source as NSString, forKeyedSubscript: "__rexSrc" as NSString)
             ctx.setObject(paramsJSON as NSString, forKeyedSubscript: "__rexParams" as NSString)
-            return try self.runLocked(ctx, script: "__rex.run(__rexSrc, '\(fn)', __rexParams)", timeout: timeout)
+            return try self.runLocked(ctx, worker: worker, script: "__rex.run(__rexSrc, '\(fn)', __rexParams)", timeout: timeout)
         }
     }
 
@@ -85,10 +139,10 @@ final class RexModuleEngine {
 
     func runDetail(source: String, link: String, timeout: TimeInterval = 45) async throws -> RexWidgetItem? {
         let argsJSON = Self.jsonString([link])
-        let json = try await perform { ctx in
+        let json = try await perform { ctx, worker in
             ctx.setObject(source as NSString, forKeyedSubscript: "__rexSrc" as NSString)
             ctx.setObject(argsJSON as NSString, forKeyedSubscript: "__rexArgs" as NSString)
-            return try self.runLocked(ctx, script: "__rex.runArgs(__rexSrc, 'loadDetail', __rexArgs)", timeout: timeout)
+            return try self.runLocked(ctx, worker: worker, script: "__rex.runArgs(__rexSrc, 'loadDetail', __rexArgs)", timeout: timeout)
         }
         return Self.decodeItem(json)
     }
@@ -98,10 +152,10 @@ final class RexModuleEngine {
         let act = Self.safeIdentifier(action)
         guard !act.isEmpty else { throw EngineError.js("爬虫动作无效") }
         let argsJSON = Self.jsonString(Self.sanitize(args))
-        return try await perform { ctx in
+        return try await perform { ctx, worker in
             ctx.setObject(source as NSString, forKeyedSubscript: "__rexSrc" as NSString)
             ctx.setObject(argsJSON as NSString, forKeyedSubscript: "__rexArgs" as NSString)
-            return try self.runLocked(ctx, script: "__rex.catvod(__rexSrc, '\(act)', __rexArgs)", timeout: timeout)
+            return try self.runLocked(ctx, worker: worker, script: "__rex.catvod(__rexSrc, '\(act)', __rexArgs)", timeout: timeout)
         }
     }
 
@@ -165,21 +219,28 @@ final class RexModuleEngine {
 
     // MARK: - 执行
 
-    private func perform<T>(_ work: @escaping (JSContext) throws -> T) async throws -> T {
+    private func perform<T>(_ work: @escaping (JSContext, Worker) throws -> T) async throws -> T {
+        if Task.isCancelled { throw CancellationError() }
+        let worker = await pool.acquire()
+        defer { pool.release(worker) }
         if Task.isCancelled { throw CancellationError() }
         let token = CancelToken()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
-                queue.async {
+                worker.queue.async {
                     if token.isCancelled {
                         cont.resume(throwing: CancellationError())
                         return
                     }
-                    self.currentToken = token
-                    defer { self.currentToken = nil }
+                    worker.token = token
+                    worker.deadline = nil
+                    defer {
+                        worker.token = nil
+                        worker.deadline = nil
+                    }
                     do {
-                        let ctx = try self.contextLocked()
-                        cont.resume(returning: try work(ctx))
+                        let ctx = try self.contextLocked(for: worker)
+                        cont.resume(returning: try work(ctx, worker))
                     } catch {
                         cont.resume(throwing: error)
                     }
@@ -190,20 +251,22 @@ final class RexModuleEngine {
         }
     }
 
-    private func contextLocked() throws -> JSContext {
-        if let ctx = context { return ctx }
-        guard let ctx = JSContext() else { throw EngineError.contextUnavailable }
+    private func contextLocked(for worker: Worker) throws -> JSContext {
+        if let ctx = worker.context { return ctx }
+        let vm = JSVirtualMachine()
+        guard let ctx = JSContext(virtualMachine: vm) else { throw EngineError.contextUnavailable }
         ctx.exceptionHandler = { _, exception in
             if let exception = exception {
                 NSLog("[RexModuleEngine] JS exception: %@", exception.toString() ?? "")
             }
         }
-        installBridges(ctx)
+        installBridges(ctx, worker: worker)
         let runtime = try loadScript("RexRuntime")
         ctx.evaluateScript(runtime, withSourceURL: URL(string: "rex://RexRuntime.js"))
         let catvod = try loadScript("RexCatVodShim")
         ctx.evaluateScript(catvod, withSourceURL: URL(string: "rex://RexCatVodShim.js"))
-        context = ctx
+        worker.vm = vm
+        worker.context = ctx
         return ctx
     }
 
@@ -215,7 +278,10 @@ final class RexModuleEngine {
         return text
     }
 
-    private func runLocked(_ ctx: JSContext, script: String, timeout: TimeInterval) throws -> String {
+    private func runLocked(_ ctx: JSContext, worker: Worker, script: String, timeout: TimeInterval) throws -> String {
+        let deadline = Date().addingTimeInterval(timeout)
+        worker.deadline = deadline
+        defer { worker.deadline = nil }
         ctx.evaluateScript("__rex.state.done = false; __rex.state.result = ''; __rex.state.error = '';")
         ctx.exception = nil
         ctx.evaluateScript(script)
@@ -225,9 +291,8 @@ final class RexModuleEngine {
             RexLog.error(.module, "JS 异常: \(message)")
             throw EngineError.js(message)
         }
-        let deadline = Date().addingTimeInterval(timeout)
         while true {
-            if currentToken?.isCancelled == true {
+            if worker.token?.isCancelled == true {
                 ctx.evaluateScript("__rex.state.done = true; __rex.state.error = 'cancelled';")
                 throw CancellationError()
             }
@@ -250,14 +315,17 @@ final class RexModuleEngine {
 
     // MARK: - 原生桥
 
-    private func installBridges(_ ctx: JSContext) {
+    private func installBridges(_ ctx: JSContext, worker: Worker) {
         let log: @convention(block) (String) -> Void = { msg in
             RexLog.debug(.js, msg)
         }
         setBridge(ctx, name: "__nativeLog", block: log)
 
         let request: @convention(block) (String, String, String, String, String) -> String = { method, url, headers, body, timeout in
-            return RexModuleEngine.syncRequest(method: method, url: url, headersJSON: headers, body: body, timeout: timeout)
+            return RexModuleEngine.syncRequest(
+                method: method, url: url, headersJSON: headers, body: body, timeout: timeout,
+                token: worker.token, deadline: worker.deadline
+            )
         }
         setBridge(ctx, name: "__nativeRequest", block: request)
 
@@ -323,14 +391,19 @@ final class RexModuleEngine {
         var error: String?
     }
 
-    static func syncRequest(method: String, url: String, headersJSON: String, body: String, timeout: String) -> String {
+    static func syncRequest(method: String, url: String, headersJSON: String, body: String, timeout: String, token: CancelToken? = nil, deadline: Date? = nil) -> String {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let u = URL(string: trimmed) else {
             RexLog.warn(.network, "请求地址无效: \(url)")
             return errorJSON("bad url")
         }
-        let t = min(max(Double(timeout) ?? 20, 1), 120)
         let started = Date()
+        var t = min(max(Double(timeout) ?? 20, 1), 120)
+        // 模块整体执行时限更紧时，请求也跟着提前截止，避免慢站点长时间占住 worker
+        if let deadline = deadline {
+            t = max(0.3, min(t, deadline.timeIntervalSinceNow))
+        }
+        let hardDeadline = started.addingTimeInterval(t)
         var req = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: t + 3)
         let verb = method.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         req.httpMethod = verb.isEmpty ? "GET" : verb
@@ -368,10 +441,18 @@ final class RexModuleEngine {
             }
         }
         task.resume()
-        if sem.wait(timeout: .now() + t + 5) == .timedOut {
-            task.cancel()
-            RexLog.warn(.network, "请求超时 \(req.httpMethod ?? "GET") \(trimmed) \(Int(t))s")
-            return errorJSON("timeout")
+        while true {
+            if sem.wait(timeout: .now() + 0.1) != .timedOut { break }
+            if token?.isCancelled == true {
+                task.cancel()
+                RexLog.debug(.network, "请求已取消 \(req.httpMethod ?? "GET") \(trimmed)")
+                return errorJSON("cancelled")
+            }
+            if Date() >= hardDeadline {
+                task.cancel()
+                RexLog.warn(.network, "请求超时 \(req.httpMethod ?? "GET") \(trimmed) \(String(format: "%.1f", t))s")
+                return errorJSON("timeout")
+            }
         }
         let elapsed = Int(Date().timeIntervalSince(started) * 1000)
         if let err = box.error {
