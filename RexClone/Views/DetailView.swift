@@ -9,6 +9,8 @@ struct DetailView: View {
     @State private var liked = false
     @State private var inWatchlist = false
     @State private var toast: String?
+    @State private var catHits: [CatSourceHit] = []
+    @State private var catLoading = false
 
     private var seasons: [MediaSeason] { RexCatalog.seasons(for: item) }
     private var relatedItems: [RelatedTitle] { RexCatalog.related(for: item) }
@@ -56,6 +58,17 @@ struct DetailView: View {
                 }
             }
         }
+        .task(id: item.id) {
+            await loadCatResources()
+        }
+    }
+
+    private func loadCatResources() async {
+        catLoading = true
+        let hits = await CatSourceService.shared.hits(forTitle: item.title)
+        if Task.isCancelled { return }
+        catHits = hits
+        catLoading = false
     }
 
     // MARK: - Hero
@@ -136,11 +149,13 @@ struct DetailView: View {
             if item.isSeries {
                 seasonSection
                 episodeSection
-                emptyState
+                catSourceSection
+                if catHits.isEmpty { emptyState }
                 providerRow
             } else {
                 relatedSection
-                emptyState
+                catSourceSection
+                if catHits.isEmpty { emptyState }
                 providerRow
             }
 
@@ -156,9 +171,13 @@ struct DetailView: View {
     private var actionRow: some View {
         HStack(spacing: 10) {
             Button {
-                showToast("暂无可用资源")
+                if let first = catHits.first {
+                    router.push(.catDetail(first))
+                } else {
+                    showToast(catLoading ? "正在加载资源…" : "暂无可用资源")
+                }
             } label: {
-                Text("未加载到相关资源")
+                Text(catHits.isEmpty ? (catLoading ? "正在加载资源…" : "未加载到相关资源") : "立即播放")
                     .font(.system(size: 17, weight: .bold))
                     .foregroundColor(RexTheme.textPrimary)
                     .padding(.horizontal, 18)
@@ -193,6 +212,25 @@ struct DetailView: View {
                 .background(Circle().fill(Color.white.opacity(0.55)))
         }
         .buttonStyle(RexPressStyle())
+    }
+
+    @ViewBuilder
+    private var catSourceSection: some View {
+        if !catHits.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("相关资源")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                ForEach(catHits.prefix(6)) { hit in
+                    Button {
+                        router.push(.catDetail(hit))
+                    } label: {
+                        CatSourceRow(hit: hit)
+                    }
+                    .buttonStyle(RexPressStyle())
+                }
+            }
+        }
     }
 
     private var ratingsRow: some View {

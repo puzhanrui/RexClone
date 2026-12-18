@@ -102,6 +102,7 @@ struct SearchView: View {
     @State private var yearFilter = "不限"
     @State private var recentIDs: [String] = ["fanren", "doupo", "avengers5", "dune2", "interstellar"]
     @State private var remoteHits: [DoubanHit] = []
+    @State private var catHits: [CatSourceHit] = []
     @State private var isSearching = false
     @State private var searchError: String?
     @FocusState private var searchFocused: Bool
@@ -192,7 +193,7 @@ struct SearchView: View {
     }
 
     private var showsNoResult: Bool {
-        isRemoteSearch && !isSearching && searchError == nil && remoteHits.isEmpty
+        isRemoteSearch && !isSearching && searchError == nil && remoteHits.isEmpty && catHits.isEmpty
     }
 
     var body: some View {
@@ -240,6 +241,7 @@ struct SearchView: View {
         let q = trimmedQuery
         if q.isEmpty {
             remoteHits = []
+            catHits = []
             isSearching = false
             searchError = nil
             return
@@ -248,16 +250,26 @@ struct SearchView: View {
         searchError = nil
         try? await Task.sleep(nanoseconds: 350_000_000)
         if Task.isCancelled { return }
-        do {
-            let hits = try await DoubanSearchService.suggest(q)
-            if Task.isCancelled { return }
-            remoteHits = hits
-        } catch {
-            if Task.isCancelled { return }
-            remoteHits = []
+        async let doubanTask = Self.fetchDouban(q)
+        async let catTask = CatSourceService.shared.search(q)
+        let (douban, cats) = await (doubanTask, catTask)
+        if Task.isCancelled { return }
+        remoteHits = douban ?? []
+        catHits = cats
+        if douban == nil && cats.isEmpty {
             searchError = "搜索失败，请检查网络后重试"
+        } else {
+            searchError = nil
         }
         isSearching = false
+    }
+
+    private static func fetchDouban(_ q: String) async -> [DoubanHit]? {
+        do {
+            return try await DoubanSearchService.suggest(q)
+        } catch {
+            return nil
+        }
     }
 
     @ViewBuilder
@@ -322,6 +334,9 @@ struct SearchView: View {
             .frame(maxWidth: .infinity)
             .padding(.top, 30)
         } else {
+            if !catHits.isEmpty {
+                catSection
+            }
             remotePeopleSection
             if !remoteMovies.isEmpty {
                 remoteMediaSection(title: "电影", hits: remoteMovies)
@@ -329,7 +344,7 @@ struct SearchView: View {
             if !remoteSeries.isEmpty {
                 remoteMediaSection(title: "电视剧", hits: remoteSeries)
             }
-            if remoteHits.count > 0 && remoteMovies.isEmpty && remoteSeries.isEmpty && remotePeople.isEmpty {
+            if remoteHits.count > 0 && remoteMovies.isEmpty && remoteSeries.isEmpty && remotePeople.isEmpty && catHits.isEmpty {
                 Text("当前筛选条件下没有结果")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(RexTheme.textSecondary)
@@ -400,6 +415,35 @@ struct SearchView: View {
                             router.push(.remoteDetail(hit))
                         } label: {
                             DoubanResultCard(hit: hit)
+                        }
+                        .buttonStyle(RexPressStyle())
+                    }
+                }
+                .padding(.horizontal, 18)
+            }
+        }
+    }
+
+    private var catSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text("猫源")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Text("\(catHits.count)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(RexTheme.textSecondary)
+                Spacer()
+            }
+            .padding(.horizontal, 18)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(catHits) { hit in
+                        Button {
+                            router.push(.catDetail(hit))
+                        } label: {
+                            CatSourceCard(hit: hit)
                         }
                         .buttonStyle(RexPressStyle())
                     }
@@ -684,6 +728,7 @@ struct DoubanResultCard: View {
 struct RemoteDetailView: View {
     let hit: DoubanHit
     @EnvironmentObject private var router: RexRouter
+    @State private var catHits: [CatSourceHit] = []
 
     var body: some View {
         ZStack {
@@ -723,6 +768,36 @@ struct RemoteDetailView: View {
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.7)))
 
+                    if let first = catHits.first {
+                        Button {
+                            router.push(.catDetail(first))
+                        } label: {
+                            Text("立即播放")
+                                .font(.rex(15, .semibold))
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 48)
+                                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.accent))
+                        }
+                        .buttonStyle(RexPressStyle())
+                    }
+
+                    if !catHits.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("猫源资源")
+                                .font(.rex(19, .bold))
+                                .foregroundColor(RexTheme.textPrimary)
+                            ForEach(catHits.prefix(6)) { cat in
+                                Button {
+                                    router.push(.catDetail(cat))
+                                } label: {
+                                    CatSourceRow(hit: cat)
+                                }
+                                .buttonStyle(RexPressStyle())
+                            }
+                        }
+                    }
+
                     Button {
                         openDouban()
                     } label: {
@@ -740,6 +815,11 @@ struct RemoteDetailView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
             }
+        }
+        .task(id: hit.id) {
+            let hits = await CatSourceService.shared.hits(forTitle: hit.title)
+            if Task.isCancelled { return }
+            catHits = hits
         }
     }
 

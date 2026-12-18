@@ -27,6 +27,8 @@ enum RexRoute: Equatable {
     case privacy
     case terms
     case remoteDetail(DoubanHit)
+    case catDetail(CatSourceHit)
+    case player(url: String, title: String)
 }
 
 final class RexRouter: ObservableObject {
@@ -159,6 +161,10 @@ struct RootView: View {
             TextPageView(title: "使用条款", text: RexLegalText.terms)
         case .remoteDetail(let hit):
             RemoteDetailView(hit: hit)
+        case .catDetail(let hit):
+            CatDetailView(hit: hit)
+        case .player(let url, let title):
+            PlayerView(urlString: url, title: title)
         }
     }
 }

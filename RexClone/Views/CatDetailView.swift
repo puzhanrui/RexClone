@@ -1,0 +1,244 @@
+import SwiftUI
+import AVKit
+
+// MARK: - 猫源资源详情
+
+struct CatDetailView: View {
+    let hit: CatSourceHit
+    @EnvironmentObject private var router: RexRouter
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    RexNavHeader(title: hit.title)
+
+                    HStack(alignment: .top, spacing: 14) {
+                        RexRemoteImage(urlString: hit.pic)
+                            .frame(width: 110, height: 156)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(hit.title)
+                                .font(.rex(20, .bold))
+                                .foregroundColor(RexTheme.textPrimary)
+                                .lineLimit(2)
+                            if !hit.metaLine.isEmpty {
+                                Text(hit.metaLine)
+                                    .font(.rex(13, .medium))
+                                    .foregroundColor(RexTheme.textSecondary)
+                                    .lineLimit(2)
+                            }
+                            Text("来源：\(hit.sourceName)")
+                                .font(.rex(12.5, .medium))
+                                .foregroundColor(RexTheme.textSecondary)
+                            if hit.episodeCount > 0 {
+                                Text("共 \(hit.episodeCount) 个播放地址")
+                                    .font(.rex(12.5, .medium))
+                                    .foregroundColor(RexTheme.textSecondary)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(16)
+                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.7)))
+
+                    if !hit.episodes.isEmpty {
+                        episodeGrid
+                    } else {
+                        Text("该资源暂无播放地址")
+                            .font(.rex(13.5, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.top, 10)
+                    }
+
+                    if !hit.content.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("简介")
+                                .font(.rex(19, .bold))
+                                .foregroundColor(RexTheme.textPrimary)
+                            Text(hit.content)
+                                .font(.rex(13.5, .regular))
+                                .foregroundColor(RexTheme.textPrimary.opacity(0.86))
+                                .lineSpacing(5)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
+                    Spacer(minLength: 60)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+            }
+        }
+    }
+
+    private var episodeGrid: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(hit.episodes.count > 1 ? "选集" : "播放")
+                .font(.rex(19, .bold))
+                .foregroundColor(RexTheme.textPrimary)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
+                ForEach(hit.episodes) { ep in
+                    Button {
+                        router.push(.player(url: ep.url, title: "\(hit.title) \(ep.name)"))
+                    } label: {
+                        Text(ep.name)
+                            .font(.rex(13, .medium))
+                            .foregroundColor(RexTheme.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 36)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.62)))
+                    }
+                    .buttonStyle(RexPressStyle())
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 猫源卡片（搜索结果）
+
+struct CatSourceCard: View {
+    let hit: CatSourceHit
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            RexRemoteImage(urlString: hit.pic)
+                .frame(width: 76, height: 108)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(hit.title)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(1)
+                Text("猫源 · \(hit.sourceName)")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(RexTheme.accent)
+                    .lineLimit(1)
+                if !hit.metaLine.isEmpty {
+                    Text(hit.metaLine)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .lineLimit(2)
+                }
+                if hit.episodeCount > 0 {
+                    Text("\(hit.episodeCount) 个播放地址")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(RexTheme.textSecondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(11)
+        .frame(width: 292, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.66)))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(RexTheme.stroke, lineWidth: 1))
+    }
+}
+
+// MARK: - 猫源资源行（详情页）
+
+struct CatSourceRow: View {
+    let hit: CatSourceHit
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "cat")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(RexTheme.accent)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Color.white.opacity(0.7)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(hit.sourceName)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Text(rowDetail)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(RexTheme.textTertiary)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.55)))
+    }
+
+    private var rowDetail: String {
+        var parts: [String] = []
+        if !hit.remarks.isEmpty { parts.append(hit.remarks) }
+        if hit.episodeCount > 0 { parts.append("\(hit.episodeCount) 个播放地址") }
+        return parts.isEmpty ? "点击查看播放地址" : parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - 播放器
+
+struct PlayerView: View {
+    let urlString: String
+    let title: String
+    @EnvironmentObject private var router: RexRouter
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            if let player = player {
+                VideoPlayer(player: player)
+                    .ignoresSafeArea()
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 28))
+                        .foregroundColor(.white.opacity(0.7))
+                    Text("无法播放该地址")
+                        .font(.rex(14, .medium))
+                        .foregroundColor(.white.opacity(0.85))
+                }
+            }
+
+            VStack {
+                HStack(spacing: 10) {
+                    Button {
+                        router.pop()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(Color.black.opacity(0.45)))
+                    }
+                    .buttonStyle(.plain)
+                    Text(title)
+                        .font(.rex(15, .semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 44)
+                Spacer()
+            }
+        }
+        .onAppear { setup() }
+        .onDisappear { player?.pause() }
+    }
+
+    private func setup() {
+        guard let url = URL(string: urlString) else { return }
+        let p = AVPlayer(url: url)
+        player = p
+        p.play()
+    }
+}

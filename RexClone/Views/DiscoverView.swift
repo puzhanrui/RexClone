@@ -42,10 +42,19 @@ struct DiscoverView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
-                        Spacer().frame(height: size.height * 0.36)
+                        Color.clear
+                            .frame(height: size.height * 0.36)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                router.push(.detail(currentHero.id))
+                            }
 
                         heroInfo
                             .padding(.horizontal, 22)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                router.push(.detail(currentHero.id))
+                            }
 
                         pageDots
                             .padding(.top, 18)
