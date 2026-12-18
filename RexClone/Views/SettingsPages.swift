@@ -423,7 +423,7 @@ struct AboutView: View {
                             .font(.rex(24, .bold))
                             .foregroundColor(RexTheme.textPrimary)
 
-                        Text("版本 1.0.1 (2)")
+                        Text("版本 1.0.2 (3)")
                             .font(.rex(12.5, .medium))
                             .foregroundColor(RexTheme.textSecondary)
 

@@ -8,6 +8,41 @@ struct MediaRating: Identifiable, Hashable {
     let value: String
 }
 
+struct CastCredit: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let role: String
+    let art: String?
+}
+
+struct MediaEpisode: Identifiable, Hashable {
+    let id: String
+    let number: Int
+    let title: String
+    let overview: String
+    let dateLine: String
+    let durationMinutes: Int
+    let art: String
+    let hasResource: Bool
+}
+
+struct MediaSeason: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let episodes: [MediaEpisode]
+    let hasResource: Bool
+}
+
+struct RelatedTitle: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let dateLine: String
+    let overview: String
+    let art: String
+    let progressText: String?
+    let progress: Double?
+}
+
 struct MediaItem: Identifiable {
     let id: String
     let title: String
@@ -26,6 +61,36 @@ struct MediaItem: Identifiable {
     let cast: [String]
     let director: String
     let region: String
+
+    var seasons: [MediaSeason] = []
+    var credits: [CastCredit] = []
+    var related: [RelatedTitle] = []
+    var providerName: String = "腾讯视频"
+
+    var isSeries: Bool { episodeCount > 1 }
+
+    var chineseDateText: String {
+        let parts = dateLine.split(separator: "-")
+        guard parts.count == 3,
+              let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]) else {
+            return dateLine
+        }
+        return "\(y)年\(m)月\(d)日"
+    }
+
+    var runtimeLabel: String {
+        let h = runtimeMinutes / 60
+        let m = runtimeMinutes % 60
+        if h > 0 {
+            return m > 0 ? "\(h)小时\(m)分钟" : "\(h)小时"
+        }
+        return "\(m)分钟"
+    }
+
+    var detailMetaLine: String {
+        let tail = isSeries ? "\(episodeCount)集" : runtimeLabel
+        return "\(chineseDateText) · \(region) · \(tail)"
+    }
 
     var genreLine: String {
         genres.prefix(2).joined(separator: " ")
@@ -381,7 +446,75 @@ enum RexCatalog {
         )
     ]
 
-    static let all: [MediaItem] = heroItems + trending
+    static let extras: [MediaItem] = [
+        MediaItem(
+            id: "doupo",
+            title: "斗破苍穹",
+            originalTitle: "斗破苍穹",
+            year: 2017,
+            dateLine: "2017-01-07",
+            genres: ["动画", "奇幻"],
+            overview: "「斗破苍穹」萧炎曾是家族里公认的斗气天才，年仅11岁便已经抵达了常人穷尽一生都无法修炼到的境界。可12岁那年，一场意外却让他实力尽失。三年之约后，萧炎终于在迦南学院见到了薰儿，此后他广交挚友并成立磐门；为继续提升实力以三上云岚宗为父复仇…",
+            art: "art-44.jpg",
+            poster: "poster-poster-119051.jpg",
+            ratings: [
+                MediaRating(source: "IMDb", value: "8.5"),
+                MediaRating(source: "TMDB", value: "8.2"),
+                MediaRating(source: "豆瓣", value: "7.9")
+            ],
+            episodeCount: 219,
+            runtimeMinutes: 21,
+            progress: nil,
+            progressText: nil,
+            cast: ["不一", "刘雨轩", "陈奕雯"],
+            director: "顾振华",
+            region: "中国"
+        ),
+        MediaItem(
+            id: "douponianfan",
+            title: "斗破苍穹年番",
+            originalTitle: "斗破苍穹年番",
+            year: 2022,
+            dateLine: "2022-07-31",
+            genres: ["动画", "奇幻"],
+            overview: "「斗破苍穹年番」三年之约后，萧炎终于在迦南学院见到了薰儿，此后他广交挚友并成立磐门；为继续提升实力以三上云岚宗为父复仇…",
+            art: "art-45.jpg",
+            poster: "poster-poster-119051.jpg",
+            ratings: [],
+            episodeCount: 1,
+            runtimeMinutes: 24,
+            progress: nil,
+            progressText: nil,
+            cast: ["不一", "刘雨轩"],
+            director: "顾振华",
+            region: "中国"
+        ),
+        MediaItem(
+            id: "coldwar1994",
+            title: "寒战1994",
+            originalTitle: "Cold War 1994",
+            year: 2026,
+            dateLine: "2026-05-01",
+            genres: ["动作", "犯罪"],
+            overview: "「寒战1994」2017年，李文彬突然失踪，与此同时，蔡元祺在英国遭到暗杀。为了查明两起事件背后的关联，刘杰辉向简奥伟…",
+            art: "art-33.jpg",
+            poster: "poster-darkknight.jpg",
+            ratings: [
+                MediaRating(source: "IMDb", value: "6.5"),
+                MediaRating(source: "TMDB", value: "6.3"),
+                MediaRating(source: "豆瓣", value: "6.8")
+            ],
+            episodeCount: 1,
+            runtimeMinutes: 117,
+            progress: 0.38,
+            progressText: "看到 06:18",
+            cast: ["郭富城", "梁家辉", "周润发"],
+            director: "梁乐民",
+            region: "香港（中国）/中国"
+        )
+    ]
+
+    static let all: [MediaItem] = heroItems + trending + extras
 
     static func item(id: String) -> MediaItem {
         all.first(where: { $0.id == id }) ?? heroItems[0]
@@ -404,4 +537,84 @@ enum RexCatalog {
         LibraryModule(id: "bangumi", name: "二次元全境聚合", subtitle: "Bangumi 追番日历 · Bilibili", version: "v2.5.0", badgeCount: 8, symbol: "sparkles", tintHex: 0xE86E9A, detail: "聚合 Bangumi 追番日历与 Bilibili 相关数据。"),
         LibraryModule(id: "allin", name: "全球影视平台 ALL IN", subtitle: "全网热播发现", version: "v1.2.5", badgeCount: 1, symbol: "globe", tintHex: 0x4C9D7E, detail: "聚合全网热播影视内容，一站发现热门片单。")
     ]
+
+    // MARK: - Detail page helpers
+
+    static var people: [CastCredit] {
+        var seen = Set<String>()
+        var result: [CastCredit] = []
+        for item in all {
+            for credit in credits(for: item) where !seen.contains(credit.name) {
+                seen.insert(credit.name)
+                result.append(credit)
+            }
+        }
+        return result
+    }
+
+    static func credits(for item: MediaItem) -> [CastCredit] {
+        if !item.credits.isEmpty { return item.credits }
+        var result: [CastCredit] = [
+            CastCredit(id: "director-\(item.id)", name: item.director, role: "导演", art: nil)
+        ]
+        for (idx, name) in item.cast.enumerated() {
+            result.append(CastCredit(id: "cast-\(item.id)-\(idx)", name: name, role: "演员", art: nil))
+        }
+        return result
+    }
+
+    static func seasons(for item: MediaItem) -> [MediaSeason] {
+        if !item.seasons.isEmpty { return item.seasons }
+        guard item.episodeCount > 1 else { return [] }
+        let total = item.episodeCount
+        let seasonCount = min(5, max(1, (total + 29) / 30))
+        let titles = ["悔婚", "药老", "对杀", "神秘的魂殿", "黑印拍卖会", "决意"]
+        var result: [MediaSeason] = []
+        var remaining = total
+        for s in 1...seasonCount {
+            let count = s == seasonCount ? remaining : max(1, total / seasonCount)
+            remaining -= count
+            var episodes: [MediaEpisode] = []
+            if count > 0 {
+                for i in 1...count {
+                    let title = titles[(i - 1) % titles.count]
+                    let shortOverview = String(item.overview.prefix(46))
+                    episodes.append(MediaEpisode(
+                        id: "\(item.id)-s\(s)-e\(i)",
+                        number: i,
+                        title: title,
+                        overview: "\(item.title) · 第\(s)季第\(i)集：\(shortOverview)",
+                        dateLine: item.dateLine,
+                        durationMinutes: item.runtimeMinutes,
+                        art: item.art,
+                        hasResource: false
+                    ))
+                }
+            }
+            result.append(MediaSeason(
+                id: "\(item.id)-s\(s)",
+                name: "第\(s)季",
+                episodes: episodes,
+                hasResource: false
+            ))
+        }
+        return result
+    }
+
+    static func related(for item: MediaItem) -> [RelatedTitle] {
+        if !item.related.isEmpty { return item.related }
+        guard item.episodeCount == 1 else { return [] }
+        let pool = Array(all.filter { $0.id != item.id && $0.episodeCount == 1 }.prefix(4))
+        return pool.enumerated().map { idx, m in
+            RelatedTitle(
+                id: m.id,
+                title: m.title,
+                dateLine: m.dateLine,
+                overview: m.overview,
+                art: m.art,
+                progressText: idx == 0 ? "看到 06:18" : nil,
+                progress: idx == 0 ? 0.38 : nil
+            )
+        }
+    }
 }

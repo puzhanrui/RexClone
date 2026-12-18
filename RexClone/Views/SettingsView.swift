@@ -56,7 +56,7 @@ struct SettingsView: View {
 
                     settingsGroup(title: "应用", rows: [
                         SettingsRowModel(symbol: "bubble.left.and.bubble.right", title: "反馈与改进", detail: nil, route: .feedback),
-                        SettingsRowModel(symbol: "info.circle", title: "关于 Rex", detail: "v1.0.1", route: .about)
+                        SettingsRowModel(symbol: "info.circle", title: "关于 Rex", detail: "v1.0.2", route: .about)
                     ])
 
                     Spacer(minLength: 120)

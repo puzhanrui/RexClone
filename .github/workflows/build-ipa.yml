@@ -1,5 +1,8 @@
 name: build-ipa
 
+permissions:
+  contents: write
+
 on:
   push:
     branches: [ main ]

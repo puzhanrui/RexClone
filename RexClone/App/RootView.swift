@@ -58,7 +58,6 @@ struct RootView: View {
             }
         }
         .environmentObject(router)
-        .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 
     private var accessorySymbol: String {

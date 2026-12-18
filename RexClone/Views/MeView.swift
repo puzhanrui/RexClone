@@ -28,7 +28,11 @@ struct MeView: View {
         }
         .onAppear {
             calendar = CalendarDay.week(offset: 0)
-            selectedDay = Calendar.current.component(.weekday, from: Date()) - 1
+            if let idx = calendar.firstIndex(where: { $0.isToday }) {
+                selectedDay = idx
+            } else {
+                selectedDay = 0
+            }
         }
     }
 
@@ -87,20 +91,20 @@ struct MeView: View {
                     VStack(spacing: 4) {
                         Text(weekdayLabel(day.weekday))
                             .font(.rex(11, .medium))
-                            .foregroundColor(day.isToday ? Color(hex: 0xE85C6A) : RexTheme.textSecondary)
+                            .foregroundColor(idx == selectedDay ? Color(hex: 0xE85C6A) : RexTheme.textSecondary)
                         Text("\(day.dayNumber)")
                             .font(.rex(15, .bold))
-                            .foregroundColor(day.isToday ? Color(hex: 0xE85C6A) : RexTheme.textPrimary)
+                            .foregroundColor(idx == selectedDay ? Color(hex: 0xE85C6A) : RexTheme.textPrimary)
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
                     .background(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(day.isToday ? Color.white : Color.white.opacity(0.34))
+                            .fill(idx == selectedDay ? Color.white : Color.white.opacity(0.34))
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(day.isToday ? Color.white : Color.clear, lineWidth: 1.2)
+                            .stroke(idx == selectedDay ? Color.white : Color.clear, lineWidth: 1.2)
                     )
                 }
                 .buttonStyle(.plain)
