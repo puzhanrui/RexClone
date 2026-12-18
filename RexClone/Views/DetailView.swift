@@ -63,6 +63,7 @@ struct DetailView: View {
         }
     }
 
+    @MainActor
     private func loadCatResources() async {
         catLoading = true
         let hits = await CatSourceService.shared.hits(forTitle: item.title)

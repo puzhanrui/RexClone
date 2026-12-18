@@ -130,7 +130,9 @@ final class CatSourceService {
     func search(_ query: String) async -> [CatSourceHit] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
-        let cats = RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+        let cats: [RexResource] = await MainActor.run {
+            RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+        }
         guard !cats.isEmpty else { return [] }
         var hits: [CatSourceHit] = []
         for resource in cats {
