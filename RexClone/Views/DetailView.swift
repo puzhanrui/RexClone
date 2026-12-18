@@ -42,8 +42,11 @@ struct DetailView: View {
                     main
                 }
             }
+            .ignoresSafeArea(edges: .top)
 
             topBar
+                .padding(.top, 44)
+                .ignoresSafeArea(edges: .top)
 
             if let toast = toast {
                 VStack {
