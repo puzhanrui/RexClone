@@ -17,6 +17,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Resolve version
+        id: version
+        run: |
+          set -e
+          VERSION=$(grep -E 'CFBundleShortVersionString' project.yml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          BUILD=$(grep -E 'CFBundleVersion' project.yml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VERSION="${GITHUB_REF#refs/tags/v}"
+            if [[ "${TAG_VERSION}" != "${VERSION}" ]]; then
+              echo "::warning::tag v${TAG_VERSION} 与 project.yml 版本 ${VERSION} 不一致，文件名以 tag 为准"
+            fi
+            VERSION="${TAG_VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build=${BUILD}" >> "$GITHUB_OUTPUT"
+          echo "Version: v${VERSION} (${BUILD})"
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -40,24 +57,29 @@ jobs:
             archive
 
       - name: Package unsigned IPA
+        id: package
         run: |
           set -e
+          VERSION="${{ steps.version.outputs.version }}"
+          BUILD="${{ steps.version.outputs.build }}"
+          IPA_NAME="RexClone-v${VERSION}-b${BUILD}-unsigned.ipa"
           APP=$(find "$RUNNER_TEMP/RexClone.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -n 1)
           echo "APP=$APP"
           rm -rf "$RUNNER_TEMP/Payload"
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -R "$APP" "$RUNNER_TEMP/Payload/"
           cd "$RUNNER_TEMP"
-          zip -qry RexClone-unsigned.ipa Payload
+          zip -qry "$IPA_NAME" Payload
           mkdir -p "$GITHUB_WORKSPACE/build"
-          cp RexClone-unsigned.ipa "$GITHUB_WORKSPACE/build/RexClone-unsigned.ipa"
-          ls -lh "$GITHUB_WORKSPACE/build/RexClone-unsigned.ipa"
+          cp "$IPA_NAME" "$GITHUB_WORKSPACE/build/$IPA_NAME"
+          echo "ipa_name=${IPA_NAME}" >> "$GITHUB_OUTPUT"
+          ls -lh "$GITHUB_WORKSPACE/build/$IPA_NAME"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: RexClone-unsigned-ipa
-          path: build/RexClone-unsigned.ipa
+          name: RexClone-v${{ steps.version.outputs.version }}-b${{ steps.version.outputs.build }}-unsigned-ipa
+          path: build/${{ steps.package.outputs.ipa_name }}
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -66,6 +88,5 @@ jobs:
         with:
           name: RexClone ${{ github.ref_name }}
           files: |
-            build/RexClone-unsigned.ipa
-          asset_name: RexClone-${{ github.ref_name }}-unsigned.ipa
+            build/${{ steps.package.outputs.ipa_name }}
           generate_release_notes: true
