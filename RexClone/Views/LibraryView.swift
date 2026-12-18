@@ -23,7 +23,16 @@ struct LibraryView: View {
                     } else {
                         VStack(spacing: 12) {
                             ForEach(resourceStore.resources) { resource in
-                                resourceRow(resource)
+                                if resource.kind == .catSource && !isEditing {
+                                    Button {
+                                        router.push(.catSourceDetail(resource))
+                                    } label: {
+                                        resourceRow(resource)
+                                    }
+                                    .buttonStyle(RexPressStyle())
+                                } else {
+                                    resourceRow(resource)
+                                }
                             }
                         }
                     }
@@ -177,6 +186,11 @@ struct LibraryView: View {
                 }
             }
             Spacer(minLength: 0)
+            if resource.kind == .catSource && !isEditing {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))

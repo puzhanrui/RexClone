@@ -39,6 +39,7 @@ final class CatSourceService {
 
     private var endpointCache: [String: [String]] = [:]
     private var jsSourceCache: [String: String] = [:]
+    private var bundleCache: [String: CatSourceBundle] = [:]
     private let lock = NSLock()
 
     private static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -122,6 +123,30 @@ final class CatSourceService {
         endpointCache[jsString] = found
         lock.unlock()
         return found
+    }
+
+    // MARK: - 猫源内容解析（站源 / 网盘登录 / 设置 / 直播站点）
+
+    func bundle(for resource: RexResource) async -> CatSourceBundle? {
+        await bundle(forRaw: resource.address)
+    }
+
+    func bundle(forRaw raw: String) async -> CatSourceBundle? {
+        guard let jsString = Self.jsURLString(from: raw) else { return nil }
+        lock.lock()
+        if let cached = bundleCache[jsString] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        guard let text = await jsSource(forRaw: raw) else { return nil }
+        let parsed = await Task.detached(priority: .userInitiated) {
+            CatSourceBundle.parse(js: text)
+        }.value
+        lock.lock()
+        bundleCache[jsString] = parsed
+        lock.unlock()
+        return parsed
     }
 
     // MARK: - TVBox / CatVod JS 猫源

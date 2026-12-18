@@ -28,6 +28,7 @@ enum RexRoute: Equatable {
     case terms
     case remoteDetail(DoubanHit)
     case catDetail(CatSourceHit)
+    case catSourceDetail(RexResource)
     case player(url: String, title: String)
     case subscriptions
     case subscriptionDetail(String)
@@ -168,6 +169,8 @@ struct RootView: View {
             RemoteDetailView(hit: hit)
         case .catDetail(let hit):
             CatDetailView(hit: hit)
+        case .catSourceDetail(let resource):
+            CatSourceDetailView(resource: resource)
         case .player(let url, let title):
             PlayerView(urlString: url, title: title)
         case .subscriptions:

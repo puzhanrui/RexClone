@@ -1,0 +1,437 @@
+import Foundation
+
+/// 猫源（CatPaw bundle）里除了 MacCMS 采集接口，还打包了一整套站源与配置中心：
+/// - 站源 meta 列表（影视 / 直播 / 体育 / 网盘 / 搜索 / 动漫 / 短剧 / 听书 / 配置中心 ...）
+/// - 配置中心「网盘登录」的网盘列表及对应登录页链接
+/// - 配置中心「设置」项（站源设置、播放选项、直播 DIY、网盘排序、备份等）
+/// 这里对 JS 文本做静态解析，把上述内容还原成结构化数据供界面展示。
+
+enum CatSourceSiteCategory: String, CaseIterable, Identifiable {
+    case live = "直播"
+    case sports = "体育"
+    case video = "影视"
+    case pan = "网盘"
+    case search = "搜索"
+    case anime = "动漫"
+    case shortDrama = "短剧"
+    case audio = "听书电台"
+    case config = "配置"
+    case other = "其他"
+
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .live: return "tv.fill"
+        case .sports: return "sportscourt.fill"
+        case .video: return "play.rectangle.fill"
+        case .pan: return "externaldrive.fill"
+        case .search: return "magnifyingglass"
+        case .anime: return "sparkles"
+        case .shortDrama: return "film.fill"
+        case .audio: return "headphones"
+        case .config: return "gearshape.fill"
+        case .other: return "square.grid.2x2.fill"
+        }
+    }
+
+    var tintHex: UInt32 {
+        switch self {
+        case .live: return 0xE8687A
+        case .sports: return 0x3BA66B
+        case .video: return 0x7A5CF0
+        case .pan: return 0x4E9BF0
+        case .search: return 0xE8875A
+        case .anime: return 0xFF5CA8
+        case .shortDrama: return 0xE8B85A
+        case .audio: return 0x49D3B4
+        case .config: return 0x8B8798
+        case .other: return 0x8B8798
+        }
+    }
+}
+
+struct CatSourceSite: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let type: Int
+    let category: CatSourceSiteCategory
+}
+
+struct CatSourcePanEntry: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let loginURL: String?
+}
+
+struct CatSourceSettingEntry: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let detail: String
+}
+
+struct CatSourceSiteGroup: Identifiable {
+    let category: CatSourceSiteCategory
+    let sites: [CatSourceSite]
+    var id: String { category.rawValue }
+}
+
+struct CatSourceBundle {
+    let sites: [CatSourceSite]
+    let panEntries: [CatSourcePanEntry]
+    let configTabs: [CatSourceSettingEntry]
+    let settingEntries: [CatSourceSettingEntry]
+    let hasConfigCenter: Bool
+    let version: String?
+
+    var liveSites: [CatSourceSite] {
+        sites.filter { $0.category == .live || $0.category == .sports }
+    }
+
+    var groupedSites: [CatSourceSiteGroup] {
+        let order: [CatSourceSiteCategory] = [.live, .sports, .video, .pan, .search, .anime, .shortDrama, .audio, .config, .other]
+        return order.compactMap { category in
+            let list = sites.filter { $0.category == category }
+            return list.isEmpty ? nil : CatSourceSiteGroup(category: category, sites: list)
+        }
+    }
+}
+
+// MARK: - 静态解析
+
+extension CatSourceBundle {
+    private struct Card {
+        let id: String
+        let tab: String
+        let title: String
+    }
+
+    private struct PanSpec {
+        let id: String
+        let title: String
+        let loginPatterns: [String]
+        let detectTokens: [String]
+        let fallbackURL: String?
+    }
+
+    private static let panSpecs: [PanSpec] = [
+        PanSpec(id: "quark", title: "夸克网盘",
+                loginPatterns: ["https://pan.quark.cn/desktop/account/login"],
+                detectTokens: ["pan.quark.cn"],
+                fallbackURL: "https://pan.quark.cn/"),
+        PanSpec(id: "baidu", title: "百度网盘",
+                loginPatterns: ["https://passport.baidu.com/v3/login/api/auth/"],
+                detectTokens: ["pan.baidu.com", "passport.baidu.com"],
+                fallbackURL: "https://pan.baidu.com/"),
+        PanSpec(id: "uc", title: "UC 网盘",
+                loginPatterns: ["https://drive.uc.cn/desktop/account/login"],
+                detectTokens: ["drive.uc.cn"],
+                fallbackURL: "https://drive.uc.cn/"),
+        PanSpec(id: "thunder", title: "迅雷网盘",
+                loginPatterns: [],
+                detectTokens: ["pan.xunlei.com"],
+                fallbackURL: "https://pan.xunlei.com/"),
+        PanSpec(id: "pan123", title: "123 网盘",
+                loginPatterns: ["https://login.123pan.com/centerlogin"],
+                detectTokens: ["123pan.com"],
+                fallbackURL: "https://www.123pan.com/"),
+        PanSpec(id: "pan115", title: "115 网盘",
+                loginPatterns: [],
+                detectTokens: ["115.com"],
+                fallbackURL: "https://115.com/"),
+        PanSpec(id: "guangya", title: "光鸭网盘",
+                loginPatterns: [],
+                detectTokens: ["guangyapan.com"],
+                fallbackURL: "https://www.guangyapan.com/"),
+        PanSpec(id: "pan189", title: "天翼网盘",
+                loginPatterns: ["https://cloud.189.cn/api/portal/loginUrl.action"],
+                detectTokens: ["cloud.189.cn"],
+                fallbackURL: "https://cloud.189.cn/"),
+        PanSpec(id: "new139", title: "移动云盘",
+                loginPatterns: [],
+                detectTokens: ["yun.139.com"],
+                fallbackURL: "https://yun.139.com/"),
+        PanSpec(id: "bili", title: "Bili Cookie",
+                loginPatterns: [],
+                detectTokens: ["passport.bilibili.com", "bilibili.com"],
+                fallbackURL: "https://passport.bilibili.com/login"),
+        PanSpec(id: "pan123ziyuan", title: "123分享社区",
+                loginPatterns: [],
+                detectTokens: ["123684.com"],
+                fallbackURL: "https://www.123684.com/"),
+        PanSpec(id: "woniu4k", title: "蜗牛影视",
+                loginPatterns: [],
+                detectTokens: ["woniu4k"],
+                fallbackURL: nil)
+    ]
+
+    static func parse(js: String) -> CatSourceBundle {
+        let text = decodeEscapes(js)
+
+        // 1) 站源 meta
+        var sites: [CatSourceSite] = []
+        var seenKeys = Set<String>()
+        var version: String? = nil
+        for meta in parseMetas(text) {
+            if meta.name.contains("日期:") || meta.name.contains("日期：") {
+                if version == nil {
+                    let parts = meta.name.components(separatedBy: CharacterSet(charactersIn: ":："))
+                    let value = parts.last?.trimmingCharacters(in: .whitespaces) ?? ""
+                    if !value.isEmpty { version = value }
+                }
+                continue
+            }
+            guard meta.type != 4, meta.key != "webpage" else { continue }
+            guard seenKeys.insert(meta.key).inserted else { continue }
+            sites.append(CatSourceSite(
+                id: meta.key,
+                name: meta.name,
+                type: meta.type,
+                category: classify(name: meta.name, key: meta.key)
+            ))
+        }
+
+        // 2) 配置中心卡片 / 页签
+        let cards = parseCards(text)
+        let tabs = parseConfigTabs(text)
+        let hasConfig = text.contains("/website") || text.contains("wexfnwconfig")
+
+        // 3) 网盘登录
+        let panCards = cards.filter { $0.tab == "pan" }
+        var panEntries: [CatSourcePanEntry] = []
+        if !panCards.isEmpty {
+            for card in panCards {
+                let spec = panSpecs.first(where: { $0.id == card.id })
+                let login = spec.flatMap { extractLoginURL(spec: $0, text: text) } ?? spec?.fallbackURL
+                panEntries.append(CatSourcePanEntry(id: card.id, title: card.title, loginURL: login))
+            }
+        } else {
+            for spec in panSpecs where spec.detectTokens.contains(where: { text.contains($0) }) {
+                let login = extractLoginURL(spec: spec, text: text) ?? spec.fallbackURL
+                panEntries.append(CatSourcePanEntry(id: spec.id, title: spec.title, loginURL: login))
+            }
+        }
+
+        // 4) 设置项
+        let details: [String: String] = [
+            "sites": "启用、停用与调整站源顺序",
+            "emby": "Emby 服务器配置",
+            "livetovod": "直播 DIY · 支持 TXT 和 M3U",
+            "settings": "播放选项 · 极速线路 / 自动弹幕 / 多线程",
+            "order": "网盘排序",
+            "quarkLog": "夸克播放链路日志",
+            "backup": "本地导入导出与 WebDAV 云备份"
+        ]
+        var settingEntries: [CatSourceSettingEntry] = []
+        for card in cards where card.tab == "sites" || card.tab == "settings" || card.tab == "data" {
+            settingEntries.append(CatSourceSettingEntry(
+                id: card.id,
+                title: card.title,
+                detail: details[card.id] ?? "猫源配置中心设置项"
+            ))
+        }
+        if settingEntries.isEmpty {
+            if text.contains("通用配置") {
+                settingEntries.append(CatSourceSettingEntry(
+                    id: "general",
+                    title: "通用配置",
+                    detail: "网盘登录、站源设置、综合设置、备份数据"
+                ))
+            }
+            if text.contains("弹幕服务") {
+                settingEntries.append(CatSourceSettingEntry(
+                    id: "danmu",
+                    title: "弹幕服务",
+                    detail: "内置弹幕接口配置"
+                ))
+            }
+            if settingEntries.isEmpty && hasConfig {
+                settingEntries.append(CatSourceSettingEntry(
+                    id: "website",
+                    title: "配置中心",
+                    detail: "网盘登录、站源设置、综合设置、备份数据"
+                ))
+            }
+        }
+
+        return CatSourceBundle(
+            sites: sites,
+            panEntries: panEntries,
+            configTabs: tabs,
+            settingEntries: settingEntries,
+            hasConfigCenter: hasConfig,
+            version: version
+        )
+    }
+
+    static func classify(name: String, key: String) -> CatSourceSiteCategory {
+        if name.contains("直播") { return .live }
+        if name.contains("体育") { return .sports }
+        if name.contains("动漫") || name.contains("漫剧") { return .anime }
+        if name.contains("短剧") || name.contains("短漫") { return .shortDrama }
+        if name.contains("听书") || name.contains("电台") || name.contains("舞曲") { return .audio }
+        if name.contains("搜索") { return .search }
+        if name.contains("网盘") || name.contains("分享") { return .pan }
+        if name.contains("配置") { return .config }
+        if name.contains("4K") || name.contains("秒播") || name.contains("采集")
+            || name.contains("首页") || name.contains("影视") || name.contains("剧") || name.contains("推荐") {
+            return .video
+        }
+        if name.contains("「盘」") { return .pan }
+        if name.contains("「设」") { return .config }
+        if name.contains("「直」") || name.contains("「荐」") { return .video }
+        if key == "baseset" { return .config }
+        return .other
+    }
+
+    // MARK: 正则提取
+
+    private static func parseMetas(_ text: String) -> [(key: String, name: String, type: Int)] {
+        let pattern = "meta\\s*:\\s*\\{\\s*key\\s*:\\s*[\"']([^\"']+)[\"']\\s*,\\s*name\\s*:\\s*[\"']([^\"']+)[\"']\\s*(?:,\\s*type\\s*:\\s*(\\d+))?"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = text as NSString
+        var out: [(key: String, name: String, type: Int)] = []
+        for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let key = ns.substring(with: m.range(at: 1))
+            let name = ns.substring(with: m.range(at: 2))
+            var type = 0
+            if m.range(at: 3).location != NSNotFound, let n = Int(ns.substring(with: m.range(at: 3))) {
+                type = n
+            }
+            out.append((key, name, type))
+        }
+        return out
+    }
+
+    private static func parseCards(_ text: String) -> [Card] {
+        let pattern = "\\{\\s*id\\s*:\\s*[\"']([^\"']+)[\"']\\s*,\\s*tab\\s*:\\s*[\"']([^\"']+)[\"']\\s*,\\s*title\\s*:\\s*[\"']([^\"']+)[\"'](?:\\s*,\\s*provider\\s*:\\s*[\"']([^\"']+)[\"'])?\\s*\\}"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = text as NSString
+        var out: [Card] = []
+        for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            // 配置中心 HTML 里被 // 注释掉的卡片（如 光鸭臻影 / 盘链账号）不算有效入口
+            if isCommented(ns: ns, at: m.range.location) { continue }
+            let id = ns.substring(with: m.range(at: 1))
+            let tab = ns.substring(with: m.range(at: 2))
+            let title = ns.substring(with: m.range(at: 3))
+            out.append(Card(id: id, tab: tab, title: title))
+        }
+        return out
+    }
+
+    private static func parseConfigTabs(_ text: String) -> [CatSourceSettingEntry] {
+        let pattern = "\\[\\s*[\"'](pan|sites|settings|data)[\"']\\s*,\\s*[\"']([^\"']+)[\"']\\s*,\\s*[\"']([^\"']+)[\"']\\s*\\]"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = text as NSString
+        var out: [CatSourceSettingEntry] = []
+        for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let id = ns.substring(with: m.range(at: 1))
+            let title = ns.substring(with: m.range(at: 2))
+            let hint = ns.substring(with: m.range(at: 3))
+            out.append(CatSourceSettingEntry(id: id, title: title, detail: hint))
+        }
+        return out
+    }
+
+    private static func isCommented(ns: NSString, at location: Int) -> Bool {
+        var i = location - 1
+        while i >= 0 {
+            let ch = ns.character(at: i)
+            if ch == 32 || ch == 9 || ch == 10 || ch == 13 {
+                i -= 1
+                continue
+            }
+            if ch == 47, i - 1 >= 0, ns.character(at: i - 1) == 47 {
+                return true
+            }
+            return false
+        }
+        return false
+    }
+
+    private static func extractLoginURL(spec: PanSpec, text: String) -> String? {
+        for pattern in spec.loginPatterns {
+            guard let range = text.range(of: pattern) else { continue }
+            let tail = text[range.lowerBound...]
+            var end = tail.endIndex
+            var idx = tail.startIndex
+            while idx < tail.endIndex {
+                let ch = tail[idx]
+                if ch == "\"" || ch == "'" || ch == "`" || ch == "\\" || ch == " "
+                    || ch == "\n" || ch == "\r" || ch == ")" || ch == ">" || ch == "<"
+                    || ch == "}" || ch == "{" || ch == "$" {
+                    end = idx
+                    break
+                }
+                idx = tail.index(after: idx)
+            }
+            var raw = String(tail[..<end])
+            raw = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:'\"`)]}> "))
+            // 被模板插值截断的尾部参数（如 &st= / &browserId=）直接丢掉
+            if raw.hasSuffix("=") || raw.hasSuffix("&") || raw.hasSuffix("?") {
+                while let last = raw.last, last == "=" || last == "&" || last == "?" {
+                    raw.removeLast()
+                }
+                if let q = raw.range(of: "?") {
+                    let query = raw[q.upperBound...]
+                    if let amp = query.range(of: "&", options: .backwards) {
+                        let lastParam = query[amp.upperBound...]
+                        if !lastParam.contains("=") {
+                            raw = String(raw[..<amp.lowerBound])
+                        }
+                    } else if !query.contains("=") {
+                        raw = String(raw[..<q.lowerBound])
+                    }
+                }
+            }
+            if raw.hasPrefix("http") { return raw }
+        }
+        return nil
+    }
+
+    // MARK: 转义解码
+
+    /// 猫源 bundle 里中文以 \uXXXX 形式存在，解析前统一还原（同时处理 \/）。
+    private static func decodeEscapes(_ s: String) -> String {
+        let units = Array(s.utf16)
+        var out = [UInt16]()
+        out.reserveCapacity(units.count)
+        var i = 0
+        let n = units.count
+        while i < n {
+            let u = units[i]
+            if u == 92 && i + 1 < n {
+                let next = units[i + 1]
+                if next == 117, i + 5 < n, let v = hex4(units, i + 2) {
+                    out.append(v)
+                    i += 6
+                    continue
+                }
+                if next == 47 {
+                    out.append(47)
+                    i += 2
+                    continue
+                }
+            }
+            out.append(u)
+            i += 1
+        }
+        return String(decoding: out, as: UTF16.self)
+    }
+
+    private static func hex4(_ units: [UInt16], _ start: Int) -> UInt16? {
+        var value: UInt16 = 0
+        for k in 0..<4 {
+            let c = units[start + k]
+            let d: UInt16
+            switch c {
+            case 48...57: d = c - 48
+            case 65...70: d = c - 55
+            case 97...102: d = c - 87
+            default: return nil
+            }
+            value = (value << 4) | d
+        }
+        return value
+    }
+}

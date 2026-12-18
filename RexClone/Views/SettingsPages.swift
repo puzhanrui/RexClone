@@ -705,7 +705,7 @@ struct ModulesSettingsView: View {
                     VStack(spacing: 10) {
                         ForEach(visibleSources) { source in
                             SwipeToDeleteCard(onDelete: { deleteSource(source) }) {
-                                sourceRow(source)
+                                sourceCard(source)
                             }
                         }
 
@@ -827,10 +827,49 @@ struct ModulesSettingsView: View {
                 }
             }
             Spacer(minLength: 0)
+            if isCatSource(source) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func isCatSource(_ source: ModuleSourceItem) -> Bool {
+        source.description.contains("猫源") || source.url.hasSuffix(".js.md5") || source.url.hasSuffix(".js")
+    }
+
+    @ViewBuilder
+    private func sourceCard(_ source: ModuleSourceItem) -> some View {
+        if isCatSource(source) {
+            Button {
+                openCatSource(source)
+            } label: {
+                sourceRow(source)
+            }
+            .buttonStyle(.plain)
+        } else {
+            sourceRow(source)
+        }
+    }
+
+    private func openCatSource(_ source: ModuleSourceItem) {
+        let store = RexResourceStore.shared
+        if let existing = store.resources.first(where: { $0.address == source.url }) {
+            router.push(.catSourceDetail(existing))
+        } else {
+            let temp = RexResource(
+                id: UUID(),
+                name: source.name,
+                kind: .catSource,
+                address: source.url,
+                createdAt: Date()
+            )
+            router.push(.catSourceDetail(temp))
+        }
     }
 
     private func customRow(_ module: CustomModuleItem) -> some View {
