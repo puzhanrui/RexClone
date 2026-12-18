@@ -1,10 +1,12 @@
 import Foundation
 import Combine
+import CryptoKit
 
 enum RexResourceCategory: String, CaseIterable, Identifiable {
     case cloud = "网盘与 NAS"
     case mediaServer = "媒体服务器"
     case music = "音乐"
+    case cat = "猫源"
     case device = "当前设备"
 
     var id: String { rawValue }
@@ -37,6 +39,9 @@ enum RexResourceKind: String, CaseIterable, Codable, Identifiable {
     case appleMusic = "Apple Music"
     case audiobookshelf = "Audiobookshelf"
 
+    // 猫源
+    case catSource = "猫源"
+
     // 当前设备
     case local = "当前设备"
 
@@ -50,6 +55,8 @@ enum RexResourceKind: String, CaseIterable, Codable, Identifiable {
             return .mediaServer
         case .navidrome, .subsonic, .appleMusic, .audiobookshelf:
             return .music
+        case .catSource:
+            return .cat
         case .local:
             return .device
         }
@@ -68,6 +75,7 @@ enum RexResourceKind: String, CaseIterable, Codable, Identifiable {
         case .navidrome, .subsonic: return "music.note.list"
         case .appleMusic: return "music.note"
         case .audiobookshelf: return "book.fill"
+        case .catSource: return "cat"
         case .local: return "folder.fill"
         }
     }
@@ -85,6 +93,7 @@ enum RexResourceKind: String, CaseIterable, Codable, Identifiable {
         case .navidrome, .subsonic: return 0xE8875A
         case .appleMusic: return 0xE85C6A
         case .audiobookshelf: return 0x8B6CF5
+        case .catSource: return 0xE8875A
         case .local: return 0xE8875A
         }
     }
@@ -107,7 +116,95 @@ enum RexResourceKind: String, CaseIterable, Codable, Identifiable {
         case .subsonic: return "http://192.168.1.10:4040"
         case .appleMusic: return "Apple Music 媒体资料库"
         case .audiobookshelf: return "http://192.168.1.10:13378"
+        case .catSource: return "https://example.com/index.js.md5"
         case .local: return "/var/mobile/Media"
+        }
+    }
+}
+
+enum CatSourceStatus: String, Codable {
+    case verified = "已验证"
+    case mismatch = "校验失败"
+    case unreachable = "无法访问"
+    case unchecked = "未验证"
+}
+
+struct CatSourceCheckResult {
+    let jsURL: String
+    let md5: String?
+    let status: CatSourceStatus
+}
+
+struct CatSourcePreset: Identifiable {
+    let id = UUID()
+    let name: String
+    let url: String
+}
+
+enum CatSourceResolver {
+    static let presets: [CatSourcePreset] = [
+        CatSourcePreset(name: "唐三", url: "https://9280.kstore.space/ceshi/index.js.md5"),
+        CatSourcePreset(name: "豆儿", url: "https://woleigedouer:woleigedouer@catpaw.douer.me/index.js.md5")
+    ]
+
+    private static func splitCredentials(_ raw: String) -> (url: URL, authHeader: String?)? {
+        guard var comps = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        let user = comps.user ?? ""
+        let pass = comps.password ?? ""
+        comps.user = nil
+        comps.password = nil
+        guard let url = comps.url else { return nil }
+        var header: String? = nil
+        if !user.isEmpty || !pass.isEmpty {
+            let token = Data("\(user):\(pass)".utf8).base64EncodedString()
+            header = "Basic \(token)"
+        }
+        return (url, header)
+    }
+
+    private static func fetch(_ url: URL, auth: String?) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        if let auth = auth {
+            request.setValue(auth, forHTTPHeaderField: "Authorization")
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        return data
+    }
+
+    /// 猫源地址一般是 index.js.md5：文件里写着 JS 的 MD5，JS 本体在同目录去掉 .md5。
+    /// 也兼容直接给 index.js。
+    static func resolve(_ raw: String) async -> CatSourceCheckResult {
+        guard let (baseURL, auth) = splitCredentials(raw) else {
+            return CatSourceCheckResult(jsURL: raw, md5: nil, status: .unreachable)
+        }
+        let baseString = baseURL.absoluteString
+        let isMd5 = baseString.hasSuffix(".md5")
+        let jsURLString = isMd5 ? String(baseString.dropLast(4)) : baseString
+        let md5URLString = isMd5 ? baseString : baseString + ".md5"
+        guard let jsURL = URL(string: jsURLString), let md5URL = URL(string: md5URLString) else {
+            return CatSourceCheckResult(jsURL: jsURLString, md5: nil, status: .unreachable)
+        }
+        do {
+            let md5Data = try await fetch(md5URL, auth: auth)
+            let text = (String(data: md5Data, encoding: .utf8) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            guard text.count >= 32, text.prefix(32).allSatisfy({ "0123456789abcdef".contains($0) }) else {
+                return CatSourceCheckResult(jsURL: jsURLString, md5: nil, status: .unreachable)
+            }
+            let expected = String(text.prefix(32))
+            let jsData = try await fetch(jsURL, auth: auth)
+            let actual = Insecure.MD5.hash(data: jsData)
+                .map { String(format: "%02x", $0) }
+                .joined()
+            return CatSourceCheckResult(jsURL: jsURLString, md5: expected, status: actual == expected ? .verified : .mismatch)
+        } catch {
+            return CatSourceCheckResult(jsURL: jsURLString, md5: nil, status: .unreachable)
         }
     }
 }
@@ -118,6 +215,20 @@ struct RexResource: Identifiable, Codable, Equatable {
     var kind: RexResourceKind
     var address: String
     var createdAt: Date
+    var resolvedAddress: String? = nil
+    var md5: String? = nil
+    var catStatus: CatSourceStatus? = nil
+
+    /// 隐藏地址里的账号密码
+    var displayAddress: String {
+        guard var comps = URLComponents(string: address) else { return address }
+        if comps.user != nil || comps.password != nil {
+            comps.user = "••••"
+            comps.password = "••••"
+            return comps.string ?? address
+        }
+        return address
+    }
 }
 
 final class RexResourceStore: ObservableObject {
@@ -131,18 +242,33 @@ final class RexResourceStore: ObservableObject {
         load()
     }
 
-    func add(name: String, kind: RexResourceKind, address: String) {
+    @discardableResult
+    func add(name: String, kind: RexResourceKind, address: String,
+             resolvedAddress: String? = nil, md5: String? = nil,
+             catStatus: CatSourceStatus? = nil) -> RexResource? {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty, !trimmedAddress.isEmpty else { return }
+        guard !trimmedName.isEmpty, !trimmedAddress.isEmpty else { return nil }
         let resource = RexResource(
             id: UUID(),
             name: trimmedName,
             kind: kind,
             address: trimmedAddress,
-            createdAt: Date()
+            createdAt: Date(),
+            resolvedAddress: resolvedAddress,
+            md5: md5,
+            catStatus: catStatus
         )
         resources.append(resource)
+        persist()
+        return resource
+    }
+
+    func updateCatCheck(for id: UUID, result: CatSourceCheckResult) {
+        guard let index = resources.firstIndex(where: { $0.id == id }) else { return }
+        resources[index].resolvedAddress = result.jsURL
+        resources[index].md5 = result.md5
+        resources[index].catStatus = result.status
         persist()
     }
 

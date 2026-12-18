@@ -3,6 +3,7 @@ import SwiftUI
 struct LibraryView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var resourceStore = RexResourceStore.shared
+    @State private var isEditing = false
 
     var body: some View {
         ZStack {
@@ -36,6 +37,12 @@ struct LibraryView: View {
                 .font(.rex(34, .bold))
                 .foregroundColor(RexTheme.textPrimary)
             Spacer()
+            Button(isEditing ? "完成" : "编辑") {
+                withAnimation { isEditing.toggle() }
+            }
+            .font(.rex(14.5, .semibold))
+            .foregroundColor(RexTheme.accent)
+            .buttonStyle(.plain)
         }
     }
 
@@ -59,6 +66,17 @@ struct LibraryView: View {
 
     private func resourceRow(_ resource: RexResource) -> some View {
         HStack(spacing: 12) {
+            if isEditing {
+                Button {
+                    withAnimation { resourceStore.remove(resource) }
+                } label: {
+                    Image(systemName: "minus.circle.fill")
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundColor(Color(hex: 0xE8687A))
+                }
+                .buttonStyle(.plain)
+            }
+
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color(hex: resource.kind.tintHex).opacity(0.14))
@@ -69,18 +87,43 @@ struct LibraryView: View {
             .frame(width: 44, height: 44)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(resource.name)
-                    .font(.rex(15, .semibold))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .lineLimit(1)
-                Text("\(resource.kind.rawValue) · \(resource.address)")
+                HStack(spacing: 6) {
+                    Text(resource.name)
+                        .font(.rex(15, .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .lineLimit(1)
+                    if resource.kind == .catSource, let status = resource.catStatus {
+                        Text(status.rawValue)
+                            .font(.rex(10.5, .semibold))
+                            .foregroundColor(statusColor(status))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(statusColor(status).opacity(0.12)))
+                    }
+                }
+                Text("\(resource.kind.rawValue) · \(resource.displayAddress)")
                     .font(.rex(11.5, .regular))
                     .foregroundColor(RexTheme.textSecondary)
                     .lineLimit(1)
+                if resource.kind == .catSource, let md5 = resource.md5 {
+                    Text("MD5 \(md5)")
+                        .font(.rex(10, .regular))
+                        .foregroundColor(RexTheme.textTertiary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+    }
+
+    private func statusColor(_ status: CatSourceStatus) -> Color {
+        switch status {
+        case .verified: return Color(hex: 0x3BA66B)
+        case .mismatch: return Color(hex: 0xE8687A)
+        case .unreachable: return Color(hex: 0xE8875A)
+        case .unchecked: return RexTheme.textSecondary
+        }
     }
 }

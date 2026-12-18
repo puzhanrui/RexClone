@@ -100,6 +100,10 @@ struct AddResourceView: View {
                     field(title: "名称", placeholder: "例如：家庭 NAS", text: $name)
                     field(title: "地址", placeholder: kind.placeholder, text: $address)
 
+                    if kind == .catSource {
+                        catSourcePresets
+                    }
+
                     HStack(spacing: 12) {
                         Button {
                             selectedKind = nil
@@ -132,6 +136,45 @@ struct AddResourceView: View {
                 }
                 .padding(.horizontal, 18)
             }
+        }
+    }
+
+    private var catSourcePresets: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("预置猫源")
+                .font(.rex(12.5, .medium))
+                .foregroundColor(RexTheme.textSecondary)
+
+            ForEach(CatSourceResolver.presets) { preset in
+                Button {
+                    name = preset.name
+                    address = preset.url
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "cat")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(Color(hex: 0xE8875A))
+                        Text(preset.name)
+                            .font(.rex(14.5, .semibold))
+                            .foregroundColor(RexTheme.textPrimary)
+                        Spacer(minLength: 0)
+                        Text(preset.url.contains("@") ? "带账号" : "直链")
+                            .font(.rex(11.5, .regular))
+                            .foregroundColor(RexTheme.textSecondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 42)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.white.opacity(0.75))
+                    )
+                }
+                .buttonStyle(RexPressStyle())
+            }
+
+            Text("点选预置地址后点「添加」，会自动读取 .js.md5 并校验 JS 文件。")
+                .font(.rex(11.5, .regular))
+                .foregroundColor(RexTheme.textSecondary)
         }
     }
 
@@ -233,6 +276,28 @@ struct AddResourceView: View {
         }
         guard !trimmedAddress.isEmpty else {
             showToast("请填写资源地址")
+            return
+        }
+        if kind == .catSource {
+            guard let resource = store.add(name: trimmedName, kind: kind, address: trimmedAddress, catStatus: .unchecked) else { return }
+            showToast("已添加猫源：\(trimmedName)，正在校验")
+            name = ""
+            address = ""
+            selectedKind = nil
+            Task { @MainActor in
+                let result = await CatSourceResolver.resolve(trimmedAddress)
+                store.updateCatCheck(for: resource.id, result: result)
+                switch result.status {
+                case .verified:
+                    showToast("猫源校验通过：\(trimmedName)")
+                case .mismatch:
+                    showToast("猫源校验失败：\(trimmedName)")
+                case .unreachable:
+                    showToast("猫源无法访问：\(trimmedName)")
+                case .unchecked:
+                    break
+                }
+            }
             return
         }
         store.add(name: trimmedName, kind: kind, address: trimmedAddress)

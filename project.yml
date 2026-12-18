@@ -26,8 +26,8 @@ targets:
       properties:
         CFBundleDisplayName: RexClone
         CFBundleName: RexClone
-        CFBundleShortVersionString: "1.4"
-        CFBundleVersion: "12"
+        CFBundleShortVersionString: "1.5"
+        CFBundleVersion: "13"
         UILaunchScreen: {}
         UIRequiresFullScreen: false
         UIViewControllerBasedStatusBarAppearance: true
@@ -41,8 +41,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.rexclone
-        MARKETING_VERSION: "1.4"
-        CURRENT_PROJECT_VERSION: 12
+        MARKETING_VERSION: "1.5"
+        CURRENT_PROJECT_VERSION: 13
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         IPHONEOS_DEPLOYMENT_TARGET: "15.0"

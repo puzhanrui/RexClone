@@ -642,6 +642,18 @@ struct ModulesSettingsView: View {
             description: "Rex 官方维护的推荐模块合集",
             url: "https://assets.rexnow.tv/scripts/manifest.json",
             note: nil
+        ),
+        ModuleSourceItem(
+            name: "唐三",
+            description: "猫源 · 唐三",
+            url: "https://9280.kstore.space/ceshi/index.js.md5",
+            note: nil
+        ),
+        ModuleSourceItem(
+            name: "豆儿",
+            description: "猫源 · 豆儿",
+            url: "https://woleigedouer:woleigedouer@catpaw.douer.me/index.js.md5",
+            note: nil
         )
     ]
 
@@ -759,7 +771,7 @@ struct ModulesSettingsView: View {
             Text(source.description)
                 .font(.rex(12, .regular))
                 .foregroundColor(RexTheme.textSecondary)
-            Text("来源：\(source.url)")
+            Text("来源：\(maskedURL(source.url))")
                 .font(.rex(11, .regular))
                 .foregroundColor(RexTheme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -783,7 +795,7 @@ struct ModulesSettingsView: View {
             Text("自定义模块")
                 .font(.rex(12, .regular))
                 .foregroundColor(RexTheme.textSecondary)
-            Text("来源：\(module.source)")
+            Text("来源：\(maskedURL(module.source))")
                 .font(.rex(11, .regular))
                 .foregroundColor(RexTheme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -791,6 +803,16 @@ struct ModulesSettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
+    }
+
+    private func maskedURL(_ raw: String) -> String {
+        guard var comps = URLComponents(string: raw) else { return raw }
+        if comps.user != nil || comps.password != nil {
+            comps.user = "••••"
+            comps.password = "••••"
+            return comps.string ?? raw
+        }
+        return raw
     }
 
     private func deleteSource(_ source: ModuleSourceItem) {
@@ -859,6 +881,24 @@ struct ModulesSettingsView: View {
                     .padding(12)
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.85)))
 
+                HStack(spacing: 8) {
+                    Text("预置猫源")
+                        .font(.rex(12, .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                    ForEach(CatSourceResolver.presets) { preset in
+                        Button(preset.name) {
+                            moduleURL = preset.url
+                        }
+                        .font(.rex(12.5, .semibold))
+                        .foregroundColor(RexTheme.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 0)
+                }
+
                 HStack(spacing: 12) {
                     Button {
                         showAddSheet = false
@@ -876,16 +916,32 @@ struct ModulesSettingsView: View {
                     Button {
                         let trimmed = moduleURL.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
-                        let name = URL(string: trimmed)?.lastPathComponent ?? "自定义模块"
+                        let last = URL(string: trimmed)?.lastPathComponent ?? ""
+                        let isCat = trimmed.hasSuffix(".js.md5") || trimmed.hasSuffix(".js")
+                        let presetName = CatSourceResolver.presets.first(where: { $0.url == trimmed })?.name
+                        let displayName = presetName ?? (isCat ? "猫源 \(last)" : (last.isEmpty ? "自定义模块" : last))
                         customModules.append(CustomModuleItem(
                             id: UUID().uuidString,
-                            name: name.isEmpty ? "自定义模块" : name,
+                            name: displayName,
                             source: trimmed
                         ))
                         persist()
                         moduleURL = ""
                         showAddSheet = false
-                        showToast("已添加模块")
+                        if isCat {
+                            showToast("已添加猫源：\(displayName)，正在校验")
+                            Task { @MainActor in
+                                let result = await CatSourceResolver.resolve(trimmed)
+                                switch result.status {
+                                case .verified: showToast("猫源校验通过：\(displayName)")
+                                case .mismatch: showToast("猫源校验失败：\(displayName)")
+                                case .unreachable: showToast("猫源无法访问：\(displayName)")
+                                case .unchecked: break
+                                }
+                            }
+                        } else {
+                            showToast("已添加模块")
+                        }
                     } label: {
                         Text("添加")
                             .font(.rex(15, .semibold))
@@ -1156,7 +1212,7 @@ struct AboutView: View {
                         }
                         .frame(width: 84, height: 84)
 
-                        Text("版本：1.4 (12)")
+                        Text("版本：1.5 (13)")
                             .font(.rex(13, .medium))
                             .foregroundColor(RexTheme.textSecondary)
 
