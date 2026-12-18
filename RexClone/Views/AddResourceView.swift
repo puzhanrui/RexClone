@@ -4,8 +4,8 @@ struct AddResourceView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var store = RexResourceStore.shared
 
+    @State private var selectedKind: RexResourceKind?
     @State private var name = ""
-    @State private var kind: RexResourceKind = .webdav
     @State private var address = ""
     @State private var toast: String?
 
@@ -14,10 +14,58 @@ struct AddResourceView: View {
             RexPageBackground()
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "添加资源")
+                VStack(alignment: .leading, spacing: 18) {
+                    RexNavHeader(title: "添加资源库")
 
-                    formCard
+                    Text("Rex 可以自动匹配各个文件来源。")
+                        .font(.rex(13.5, .regular))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, -6)
+
+                    ForEach(RexResourceCategory.allCases) { category in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(category.rawValue)
+                                .font(.rex(13, .semibold))
+                                .foregroundColor(RexTheme.textSecondary)
+                                .padding(.leading, 4)
+
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                                ForEach(category.kinds) { kind in
+                                    Button {
+                                        selectedKind = kind
+                                        address = kind.placeholder
+                                        name = ""
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            ZStack {
+                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                    .fill(Color(hex: 0xF0F0F4))
+                                                Image(systemName: kind.symbol)
+                                                    .font(.system(size: 16, weight: .semibold))
+                                                    .foregroundColor(Color(hex: kind.tintHex))
+                                            }
+                                            .frame(width: 38, height: 38)
+                                            Text(kind.rawValue)
+                                                .font(.rex(14.5, .semibold))
+                                                .foregroundColor(RexTheme.textPrimary)
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.75)
+                                            Spacer(minLength: 0)
+                                        }
+                                        .padding(12)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                .fill(Color.white.opacity(0.7))
+                                        )
+                                    }
+                                    .buttonStyle(RexPressStyle())
+                                }
+                            }
+                        }
+                    }
+
                     sourceList
 
                     Spacer(minLength: 80)
@@ -33,68 +81,58 @@ struct AddResourceView: View {
                 }
             }
         }
-        .onAppear {
-            if address.isEmpty { address = kind.placeholder }
+        .sheet(item: $selectedKind) { kind in
+            addForm(for: kind)
         }
     }
 
-    private var formCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("资源类型")
-                .font(.rex(13, .semibold))
-                .foregroundColor(RexTheme.textSecondary)
+    private func addForm(for kind: RexResourceKind) -> some View {
+        ZStack {
+            RexPageBackground()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("添加\(kind.rawValue)")
+                        .font(.rex(20, .bold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 18)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(RexResourceKind.allCases) { option in
+                    field(title: "名称", placeholder: "例如：家庭 NAS", text: $name)
+                    field(title: "地址", placeholder: kind.placeholder, text: $address)
+
+                    HStack(spacing: 12) {
                         Button {
-                            kind = option
-                            address = option.placeholder
+                            selectedKind = nil
+                            name = ""
+                            address = ""
                         } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: option.symbol)
-                                    .font(.system(size: 12, weight: .semibold))
-                                Text(option.rawValue)
-                                    .font(.rex(13, .medium))
-                            }
-                            .foregroundColor(kind == option ? .white : RexTheme.textPrimary)
-                            .padding(.horizontal, 12)
-                            .frame(height: 34)
-                            .background(Capsule().fill(kind == option ? RexTheme.accent : Color.white.opacity(0.7)))
+                            Text("取消")
+                                .font(.rex(15, .semibold))
+                                .foregroundColor(RexTheme.textSecondary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 46)
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.8)))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(RexPressStyle())
+
+                        Button {
+                            add(kind: kind)
+                        } label: {
+                            Text("添加")
+                                .font(.rex(15, .semibold))
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 46)
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.accent))
+                        }
+                        .buttonStyle(RexPressStyle())
                     }
+
+                    Spacer()
                 }
+                .padding(.horizontal, 18)
             }
-
-            field(title: "名称", placeholder: "例如：家庭 NAS", text: $name)
-            field(title: "地址", placeholder: kind.placeholder, text: $address)
-
-            Button {
-                add()
-            } label: {
-                Text("添加资源")
-                    .font(.rex(16, .semibold))
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 48)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(RexTheme.accent)
-                    )
-            }
-            .buttonStyle(RexPressStyle())
-
-            Text("支持 \(RexResourceKind.allCases.map { $0.rawValue }.joined(separator: " / "))。添加后会出现在资源库、我的环境和数据与资源中。")
-                .font(.rex(11.5, .regular))
-                .foregroundColor(RexTheme.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.white.opacity(0.7))
-        )
     }
 
     private func field(title: String, placeholder: String, text: Binding<String>) -> some View {
@@ -123,12 +161,13 @@ struct AddResourceView: View {
     @ViewBuilder
     private var sourceList: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("已添加的资源")
+            Text("已添加的资源库")
                 .font(.rex(13, .semibold))
                 .foregroundColor(RexTheme.textSecondary)
+                .padding(.leading, 4)
 
             if store.resources.isEmpty {
-                RexEmptyState(symbol: "tray", title: "还没有资源", message: "添加一个媒体资源库后，这里会列出它的名称与地址")
+                RexEmptyState(symbol: "tray", title: "还没有资源库", message: "添加一个资源库后，这里会列出它的名称与地址")
                     .background(
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .fill(Color.white.opacity(0.55))
@@ -185,7 +224,7 @@ struct AddResourceView: View {
         }
     }
 
-    private func add() {
+    private func add(kind: RexResourceKind) {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else {
@@ -197,8 +236,10 @@ struct AddResourceView: View {
             return
         }
         store.add(name: trimmedName, kind: kind, address: trimmedAddress)
-        showToast("已添加资源：\(trimmedName)")
+        showToast("已添加资源库：\(trimmedName)")
         name = ""
+        address = ""
+        selectedKind = nil
     }
 
     private func showToast(_ text: String) {
@@ -348,7 +389,7 @@ struct EnvironmentView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "plus")
-                            Text("添加资源")
+                            Text("添加资源库")
                         }
                         .font(.rex(14, .semibold))
                         .foregroundColor(.white)
@@ -401,7 +442,7 @@ struct EnvironmentView: View {
                     } label: {
                         HStack {
                             Image(systemName: "plus.circle.fill").foregroundColor(RexTheme.accent)
-                            Text("添加资源")
+                            Text("添加资源库")
                                 .font(.rex(14, .semibold))
                                 .foregroundColor(RexTheme.accent)
                             Spacer()

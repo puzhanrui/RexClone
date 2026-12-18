@@ -643,14 +643,14 @@ enum RexCatalog {
     }
 
     static let modules: [LibraryModule] = [
-        LibraryModule(id: "tg-rex", name: "TG 搜 Rex", subtitle: "搜索网盘资源 · 刷新目录缓存", version: "v1.0.3", badgeCount: 2, symbol: "tray.2.fill", tintHex: 0x3A8DDE, detail: "通过 Telegram 频道搜索网盘资源，支持关键词聚合搜索与目录缓存刷新。"),
-        LibraryModule(id: "doll-rex", name: "玩偶 Rex", subtitle: "当前域名 · 刷新目录缓存", version: "v1.0.0", badgeCount: 7, symbol: "square.grid.2x2.fill", tintHex: 0x6C8DE8, detail: "玩偶资源站影视聚合模块，支持当前域名切换与目录缓存刷新。"),
-        LibraryModule(id: "zhizhen-rex", name: "至臻 Rex", subtitle: "刷新目录缓存 · 高帧", version: "v1.0.3", badgeCount: 7, symbol: "square.grid.2x2.fill", tintHex: 0x8B7BE8, detail: "至臻资源聚合模块，提供高帧率片源与目录缓存刷新。"),
-        LibraryModule(id: "muou4k", name: "muou4K", subtitle: "当前域名 · 刷新目录缓存", version: "v1.5.5", badgeCount: 7, symbol: "square.grid.2x2.fill", tintHex: 0x9B7FE6, detail: "4K 高清资源聚合模块，支持多域名切换与缓存管理。"),
-        LibraryModule(id: "huajuan-rex", name: "花卷 Rex", subtitle: "当前域名 · 刷新目录缓存", version: "v1.2.2", badgeCount: 8, symbol: "square.grid.2x2.fill", tintHex: 0x4E8FB5, detail: "花卷资源聚合模块，提供多线路高清片源。"),
-        LibraryModule(id: "calendar", name: "追剧日历", subtitle: "今日播出 · 明日播出", version: "v1.0.4", badgeCount: 6, symbol: "calendar", tintHex: 0xE8875A, detail: "今日播出与明日播出提醒，追番追剧不再错过更新。"),
-        LibraryModule(id: "bangumi", name: "二次元全境聚合", subtitle: "Bangumi 追番日历 · Bilibili", version: "v2.5.0", badgeCount: 8, symbol: "sparkles", tintHex: 0xE86E9A, detail: "聚合 Bangumi 追番日历与 Bilibili 相关数据。"),
-        LibraryModule(id: "allin", name: "全球影视平台 ALL IN", subtitle: "全网热播发现", version: "v1.2.5", badgeCount: 1, symbol: "globe", tintHex: 0x4C9D7E, detail: "聚合全网热播影视内容，一站发现热门片单。")
+        LibraryModule(id: "tg-rex", name: "TG 搜 Rex", subtitle: "搜索网盘资源、刷新目录缓存", version: "v1.0.3", badgeCount: 2, symbol: "tray.2.fill", tintHex: 0x3A8DDE, detail: "通过 Telegram 频道搜索网盘资源，支持关键词聚合搜索与目录缓存刷新。"),
+        LibraryModule(id: "zhizhen-rex", name: "至臻 Rex", subtitle: "刷新目录缓存、高帧", version: "v1.0.3", badgeCount: 7, symbol: "square.grid.2x2.fill", tintHex: 0x8B7BE8, detail: "至臻资源聚合模块，提供高帧率片源与目录缓存刷新。"),
+        LibraryModule(id: "huajuan-rex", name: "花卷 Rex", subtitle: "当前域名、刷新目录缓存", version: "v1.2.2", badgeCount: 8, symbol: "square.grid.2x2.fill", tintHex: 0x4E8FB5, detail: "花卷资源聚合模块，提供多线路高清片源。"),
+        LibraryModule(id: "doll-rex", name: "玩偶 Rex", subtitle: "当前域名、刷新目录缓存", version: "v1.0.0", badgeCount: 7, symbol: "square.grid.2x2.fill", tintHex: 0x6C8DE8, detail: "玩偶资源站影视聚合模块，支持当前域名切换与目录缓存刷新。"),
+        LibraryModule(id: "muou4k", name: "muou4K", subtitle: "当前域名、刷新目录缓存", version: "v1.5.5", badgeCount: 7, symbol: "square.grid.2x2.fill", tintHex: 0x9B7FE6, detail: "4K 高清资源聚合模块，支持多域名切换与缓存管理。"),
+        LibraryModule(id: "calendar", name: "追剧日历", subtitle: "今 / 明日播", version: "v1.0.4", badgeCount: 6, symbol: "calendar", tintHex: 0xE8875A, detail: "今日播出与明日播出提醒，追番追剧不再错过更新。"),
+        LibraryModule(id: "bangumi", name: "二次元全境聚合", subtitle: "Bangumi 追番日历", version: "v2.5.0", badgeCount: 8, symbol: "sparkles", tintHex: 0xE86E9A, detail: "聚合 Bangumi 追番日历与 Bilibili 相关数据。"),
+        LibraryModule(id: "allin", name: "全球影视平台 ALL IN", subtitle: "全网热播发现", version: "v1.2.5", badgeCount: 2, symbol: "globe", tintHex: 0x4C9D7E, detail: "聚合全网热播影视内容，一站发现热门片单。")
     ]
 
     // MARK: - Detail page helpers

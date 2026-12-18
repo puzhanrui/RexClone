@@ -13,32 +13,26 @@ struct AudioVideoSettingsView: View {
             RexPageBackground()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "音画")
+                    RexNavHeader(title: "设置")
 
-                    group {
+                    RexSettingsSectionTitle(text: "音画")
+
+                    RexSettingsGroup {
                         RexToggleRow(title: "HDR 动态映射", subtitle: "根据屏幕亮度动态调整 HDR 高光映射曲线", isOn: $hdrDynamic)
                         RexDivider()
                         RexToggleRow(title: "HDR 增强", subtitle: "提升 HDR 高光表现与对比度（部分设备不可用）", isOn: $hdrEnhance)
                     }
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("音频")
-                            .font(.rex(13, .semibold))
-                            .foregroundColor(RexTheme.textSecondary)
-                            .padding(.leading, 6)
-                        group {
-                            pickerRow(title: "音频首选语言", selection: $audioLanguage, options: ["媒体默认", "简体中文", "English", "日本語"])
-                        }
+                    RexSettingsSectionTitle(text: "音频")
+
+                    RexSettingsGroup {
+                        RexSettingsPickerRow(title: "音频首选语言", options: ["媒体默认", "简体中文", "English", "日本語"], selection: $audioLanguage)
                     }
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("画质增强")
-                            .font(.rex(13, .semibold))
-                            .foregroundColor(RexTheme.textSecondary)
-                            .padding(.leading, 6)
-                        group {
-                            RexToggleRow(title: "SDR 转 HDR", subtitle: "实时将 SDR 内容转换为 HDR 输出，可能增加耗电", isOn: $sdrToHdr)
-                        }
+                    RexSettingsSectionTitle(text: "画质增强")
+
+                    RexSettingsGroup {
+                        RexToggleRow(title: "SDR 转 HDR", subtitle: "实时将 SDR 内容转换为 HDR 输出，可能增加耗电", isOn: $sdrToHdr)
                     }
 
                     Spacer(minLength: 60)
@@ -48,75 +42,91 @@ struct AudioVideoSettingsView: View {
             }
         }
     }
-
-    private func pickerRow(title: String, selection: Binding<Int>, options: [String]) -> some View {
-        HStack {
-            Text(title)
-                .font(.rex(15, .medium))
-                .foregroundColor(RexTheme.textPrimary)
-            Spacer()
-            Picker(title, selection: selection) {
-                ForEach(Array(options.enumerated()), id: \.offset) { idx, opt in
-                    Text(opt).tag(idx)
-                }
-            }
-            .pickerStyle(.menu)
-            .accentColor(RexTheme.accent)
-        }
-        .padding(.vertical, 10)
-    }
-
-    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 0) { content() }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
-    }
 }
 
-// MARK: - Gesture controls
+// MARK: - Playback controls
 
 struct ControlsSettingsView: View {
-    @State private var fullscreenSwipe = true
+    @State private var followDeviceRotation = false
+    @State private var showRotateButton = true
+    @State private var pipInApp = true
+    @State private var nextEpisodeButton = true
+    @State private var seekButtons = true
+    @State private var screenshotButton = true
+    @State private var forwardSeconds = 2
+    @State private var backwardSeconds = 2
+    @State private var doubleTapMiddle = 0
+    @State private var doubleTapSides = 1
+    @State private var swipeVolumeBrightness = true
     @State private var pinchZoom = true
-    @State private var longPressLock = true
+    @State private var lockAllowLongPress = true
+    @State private var defaultSpeed = 3
     @State private var longPressSpeed = true
-    @State private var defaultSpeed = 1
-    @State private var seekSwipeSpeed = true
-    @State private var seekSlideLock = true
+    @State private var longPressRate = 3
+    @State private var swipeSpeedWhileSeeking = true
+    @State private var swipeUpLock = true
     @State private var releaseRestore = 0
+
+    private let secondsOptions = ["5 秒", "10 秒", "15 秒", "30 秒"]
+    private let speedOptions = ["0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x", "3.0x"]
 
     var body: some View {
         ZStack {
             RexPageBackground()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "操控")
+                    RexNavHeader(title: "设置")
 
-                    group {
-                        RexToggleRow(title: "全屏上下滑动调节音量和亮度", isOn: $fullscreenSwipe)
+                    RexSettingsGroup {
+                        RexToggleRow(title: "跟随设备旋转", subtitle: "关闭后以横屏方向播放", isOn: $followDeviceRotation)
+                        RexDivider()
+                        RexToggleRow(title: "显示转屏按钮", isOn: $showRotateButton)
+                    }
+
+                    RexSettingsSectionTitle(text: "播放器按钮")
+
+                    RexSettingsGroup {
+                        RexToggleRow(title: "App 内画中画", isOn: $pipInApp)
+                        RexDivider()
+                        RexToggleRow(title: "下一集按钮", isOn: $nextEpisodeButton)
+                        RexDivider()
+                        RexToggleRow(title: "快进与快退按钮", isOn: $seekButtons)
+                        RexDivider()
+                        RexToggleRow(title: "截图按钮", isOn: $screenshotButton)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "快进时长", options: secondsOptions, selection: $forwardSeconds)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "快退时长", options: secondsOptions, selection: $backwardSeconds)
+                    }
+
+                    RexSettingsSectionTitle(text: "手势操作")
+
+                    RexSettingsGroup {
+                        RexSettingsPickerRow(title: "双击中间触发", options: ["播放 / 暂停", "无操作"], selection: $doubleTapMiddle)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "双击两侧触发", options: ["快进 / 快退", "无操作"], selection: $doubleTapSides)
+                        RexDivider()
+                        RexToggleRow(title: "全屏上下滑动调整音量和亮度", isOn: $swipeVolumeBrightness)
                         RexDivider()
                         RexToggleRow(title: "双指缩放画面", isOn: $pinchZoom)
                         RexDivider()
-                        RexToggleRow(title: "锁定时间允许长按和双击操作", isOn: $longPressLock)
-                        RexDivider()
-                        RexToggleRow(title: "长按快进", isOn: $longPressSpeed)
+                        RexToggleRow(title: "锁定时允许长按和双击操作", isOn: $lockAllowLongPress)
                     }
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("倍速与快进")
-                            .font(.rex(13, .semibold))
-                            .foregroundColor(RexTheme.textSecondary)
-                            .padding(.leading, 6)
-                        group {
-                            pickerRow(title: "默认长按倍速", selection: $defaultSpeed, options: ["1.0x", "1.5x", "2.0x", "3.0x"])
-                            RexDivider()
-                            RexToggleRow(title: "快进时左右滑动调节速度", isOn: $seekSwipeSpeed)
-                            RexDivider()
-                            RexToggleRow(title: "快进时向上滑动锁定", isOn: $seekSlideLock)
-                            RexDivider()
-                            pickerRow(title: "长按松手时恢复至", selection: $releaseRestore, options: ["原倍速", "默认倍速"])
-                        }
+                    RexSettingsSectionTitle(text: "倍速与快进")
+
+                    RexSettingsGroup {
+                        RexSettingsPickerRow(title: "默认播放速度", options: speedOptions, selection: $defaultSpeed)
+                        RexDivider()
+                        RexToggleRow(title: "长按快进", isOn: $longPressSpeed)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "默认长按倍速", options: ["1.5x", "2.0x", "3.0x"], selection: $longPressRate)
+                        RexDivider()
+                        RexToggleRow(title: "快进时左右滑动调整速度", isOn: $swipeSpeedWhileSeeking)
+                        RexDivider()
+                        RexToggleRow(title: "快进时向上滑动锁定", isOn: $swipeUpLock)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "长按松手时恢复至", options: ["长按前速度", "默认播放速度"], selection: $releaseRestore)
                     }
 
                     Spacer(minLength: 60)
@@ -125,30 +135,6 @@ struct ControlsSettingsView: View {
                 .padding(.top, 8)
             }
         }
-    }
-
-    private func pickerRow(title: String, selection: Binding<Int>, options: [String]) -> some View {
-        HStack {
-            Text(title)
-                .font(.rex(15, .medium))
-                .foregroundColor(RexTheme.textPrimary)
-            Spacer()
-            Picker(title, selection: selection) {
-                ForEach(Array(options.enumerated()), id: \.offset) { idx, opt in
-                    Text(opt).tag(idx)
-                }
-            }
-            .pickerStyle(.menu)
-            .accentColor(RexTheme.accent)
-        }
-        .padding(.vertical, 10)
-    }
-
-    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 0) { content() }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
     }
 }
 
@@ -164,35 +150,21 @@ struct AISubtitlesView: View {
             RexPageBackground()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "AI 字幕")
+                    RexNavHeader(title: "设置")
 
-                    group {
+                    RexSettingsSectionTitle(text: "AI 字幕")
+
+                    RexSettingsGroup {
                         RexToggleRow(title: "自动生成字幕", subtitle: "对缺少字幕的视频使用本地 AI 生成", isOn: $autoGenerate)
                         RexDivider()
                         RexToggleRow(title: "翻译为简体中文", subtitle: "识别出的外语字幕自动翻译", isOn: $translateChinese)
                     }
 
-                    group {
-                        HStack {
-                            Text("字幕来源")
-                                .font(.rex(15, .medium))
-                                .foregroundColor(RexTheme.textPrimary)
-                            Spacer()
-                            Picker("字幕来源", selection: $source) {
-                                Text("自动识别").tag(0)
-                                Text("本地模型").tag(1)
-                                Text("仅使用已有字幕").tag(2)
-                            }
-                            .pickerStyle(.menu)
-                            .accentColor(RexTheme.accent)
-                        }
-                        .padding(.vertical, 10)
+                    RexSettingsGroup {
+                        RexSettingsPickerRow(title: "字幕来源", options: ["自动识别", "本地模型", "仅使用已有字幕"], selection: $source)
                     }
 
-                    Text("AI 字幕在设备本地处理，不会上传视频内容。首次使用需要下载模型文件。")
-                        .font(.rex(11.5, .regular))
-                        .foregroundColor(RexTheme.textTertiary)
-                        .padding(.horizontal, 6)
+                    RexSettingsNote(text: "AI 字幕在设备本地处理，不会上传视频内容。首次使用需要下载模型文件。")
 
                     Spacer(minLength: 60)
                 }
@@ -200,13 +172,6 @@ struct AISubtitlesView: View {
                 .padding(.top, 8)
             }
         }
-    }
-
-    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 0) { content() }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
     }
 }
 

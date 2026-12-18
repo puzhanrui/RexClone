@@ -1,49 +1,170 @@
 import SwiftUI
 
+// MARK: - Shared settings components
+
+struct RexSettingsGroup<Content: View>: View {
+    private let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(spacing: 0) { content() }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+    }
+}
+
+struct RexSettingsPickerRow: View {
+    let title: String
+    let options: [String]
+    @Binding var selection: Int
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(.rex(15, .medium))
+                .foregroundColor(RexTheme.textPrimary)
+            Spacer()
+            Picker(title, selection: $selection) {
+                ForEach(Array(options.enumerated()), id: \.offset) { idx, opt in
+                    Text(opt).tag(idx)
+                }
+            }
+            .pickerStyle(.menu)
+            .accentColor(RexTheme.accent)
+        }
+        .padding(.vertical, 10)
+    }
+}
+
+struct RexRadioRow: View {
+    let title: String
+    let subtitle: String?
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.rex(15, .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                    if let subtitle = subtitle {
+                        Text(subtitle)
+                            .font(.rex(11.5, .regular))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer()
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(selected ? RexTheme.accent : RexTheme.textTertiary)
+            }
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct RexSettingsNote: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.rex(11.5, .regular))
+            .foregroundColor(RexTheme.textTertiary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 6)
+    }
+}
+
+struct RexSettingsSectionTitle: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.rex(13, .semibold))
+            .foregroundColor(RexTheme.textSecondary)
+            .padding(.leading, 6)
+    }
+}
+
 // MARK: - Playback settings
 
 struct PlaybackSettingsView: View {
-    @State private var autoPlay = true
-    @State private var hardwareDecode = true
-    @State private var gestureSeek = true
-    @State private var autoSubtitle = false
-    @State private var subtitleLanguage = 0
+    @State private var kernel = 0
+    @State private var startDirection = 0
+    @State private var fitMode = 0
+    @State private var adjustBrightness = false
+    @State private var hdrDynamic = 0
+    @State private var hdrEnhance = 0
+    @State private var audioLanguage = 0
+    @State private var sdrToHdr = false
+    @State private var hdrToSdr = false
+
+    private let kernels: [(String, String)] = [
+        ("内核 1.0", "使用 App 自带播放内核，支持音轨 AI 识别字幕，字幕、弹幕、画质增强和播放控制更完整，推荐默认使用。"),
+        ("内核 2.0", "新一代直通引擎：原生 HDR 与多声道音频、更快的拖动响应；异常时自动回退 App 内核。"),
+        ("实验内核 Beta", "仅在需要天空声道时优先尝试；不支持音轨 AI 识别字幕，异常时回退到上次选择的 App 或系统内核。")
+    ]
 
     var body: some View {
         ZStack {
             RexPageBackground()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "播放体验")
+                    RexNavHeader(title: "设置")
 
-                    group {
-                        RexToggleRow(title: "自动连播", subtitle: "当前集结束后自动播放下一集", isOn: $autoPlay)
-                        RexDivider()
-                        RexToggleRow(title: "硬件解码", subtitle: "优先使用系统硬解，降低耗电", isOn: $hardwareDecode)
-                    }
+                    RexSettingsSectionTitle(text: "内核")
 
-                    group {
-                        RexToggleRow(title: "手势快进", subtitle: "左右滑动调整播放进度", isOn: $gestureSeek)
-                        RexDivider()
-                        RexToggleRow(title: "自动加载字幕", subtitle: "优先加载同语言字幕", isOn: $autoSubtitle)
-                    }
-
-                    group {
-                        HStack {
-                            Text("首选字幕语言")
-                                .font(.rex(15, .medium))
-                                .foregroundColor(RexTheme.textPrimary)
-                            Spacer()
-                            Picker("", selection: $subtitleLanguage) {
-                                Text("简体中文").tag(0)
-                                Text("English").tag(1)
-                                Text("不加载").tag(2)
+                    RexSettingsGroup {
+                        ForEach(Array(kernels.enumerated()), id: \.offset) { idx, item in
+                            RexRadioRow(title: item.0, subtitle: item.1, selected: kernel == idx) {
+                                kernel = idx
                             }
-                            .pickerStyle(.menu)
-                            .accentColor(RexTheme.accent)
+                            if idx < kernels.count - 1 { RexDivider() }
                         }
-                        .padding(.vertical, 10)
                     }
+
+                    RexSettingsNote(text: "不同播放内核对起播速度、格式兼容性和字幕能力的表现不同，切换后重新进入播放器生效。ISO/BDMV 原盘会自动使用 App 内核，以保证原盘结构和多版本播放正常。")
+
+                    RexSettingsSectionTitle(text: "画面")
+
+                    RexSettingsGroup {
+                        RexSettingsPickerRow(title: "视频起播方向", options: ["自适应", "跟随系统"], selection: $startDirection)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "画面适配方式", options: ["适应屏幕", "填充屏幕", "拉伸"], selection: $fitMode)
+                        RexDivider()
+                        RexToggleRow(title: "单独调整播放亮度", isOn: $adjustBrightness)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "HDR 动态映射", options: ["自动", "开启", "关闭"], selection: $hdrDynamic)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "HDR 增强层", options: ["自动", "开启", "关闭"], selection: $hdrEnhance)
+                    }
+
+                    RexSettingsNote(text: "自动：设备过热、开启低电量模式或屏幕不支持 HDR 时播放兼容画面。开启：优先以 HDR 方式播放。关闭：始终播放兼容画面。")
+
+                    RexSettingsSectionTitle(text: "音频")
+
+                    RexSettingsGroup {
+                        RexSettingsPickerRow(title: "音频首选语言", options: ["媒体默认", "简体中文", "English", "日本語"], selection: $audioLanguage)
+                    }
+
+                    RexSettingsSectionTitle(text: "画质增强")
+
+                    RexSettingsGroup {
+                        RexToggleRow(title: "SDR 转 HDR", isOn: $sdrToHdr)
+                        RexDivider()
+                        RexToggleRow(title: "HDR 转 SDR", isOn: $hdrToSdr)
+                    }
+
+                    RexSettingsNote(text: "仅 HDR 屏幕的 iPhone / iPad 生效。转换可能增加耗电。")
 
                     Spacer(minLength: 60)
                 }
@@ -51,13 +172,6 @@ struct PlaybackSettingsView: View {
                 .padding(.top, 8)
             }
         }
-    }
-
-    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 0) { content() }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
     }
 }
 
@@ -88,15 +202,15 @@ struct AppearanceView: View {
                         }
                     }
 
-                    group {
-                        pickerRow(title: "海报语言", selection: $posterLanguage, options: ["跟随元数据语言", "影片原语言", "简体中文", "English"])
+                    RexSettingsGroup {
+                        RexSettingsPickerRow(title: "海报语言", options: ["跟随元数据语言", "影片原语言", "简体中文", "English"], selection: $posterLanguage)
                         RexDivider()
-                        pickerRow(title: "Logo 语言", selection: $logoLanguage, options: ["跟随元数据语言", "影片原语言", "简体中文"])
+                        RexSettingsPickerRow(title: "Logo 语言", options: ["跟随元数据语言", "影片原语言", "简体中文"], selection: $logoLanguage)
                         RexDivider()
-                        pickerRow(title: "元数据语言偏好", selection: $metadataLanguage, options: ["跟随系统", "简体中文", "English"])
+                        RexSettingsPickerRow(title: "元数据语言偏好", options: ["跟随系统", "简体中文", "English"], selection: $metadataLanguage)
                     }
 
-                    group {
+                    RexSettingsGroup {
                         RexToggleRow(title: "减弱动态效果", subtitle: "关闭页面与卡片动画", isOn: $reduceMotion)
                     }
 
@@ -128,44 +242,25 @@ struct AppearanceView: View {
         }
         .buttonStyle(.plain)
     }
-
-    private func pickerRow(title: String, selection: Binding<Int>, options: [String]) -> some View {
-        HStack {
-            Text(title)
-                .font(.rex(15, .medium))
-                .foregroundColor(RexTheme.textPrimary)
-            Spacer()
-            Picker(title, selection: selection) {
-                ForEach(Array(options.enumerated()), id: \.offset) { idx, opt in
-                    Text(opt).tag(idx)
-                }
-            }
-            .pickerStyle(.menu)
-            .accentColor(RexTheme.accent)
-        }
-        .padding(.vertical, 10)
-    }
-
-    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 0) { content() }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
-    }
 }
 
 // MARK: - Data & resources
 
 struct DataResourcesView: View {
     @EnvironmentObject private var router: RexRouter
-    @State private var autoClean = true
-    @State private var toast: String?
+    @State private var showUnfinished = true
     @State private var metadataLanguage = 0
-    @State private var posterLanguage = 0
     @State private var logoLanguage = 0
+    @State private var posterLanguage = 0
     @State private var aggregateLibraries = true
     @State private var keepAggregated = true
     @State private var preferCurrent = false
+    @State private var colorRange = 0
+    @State private var resolution = 0
+    @State private var fileSize = 0
+    @State private var bitRate = 0
+    @State private var sortRule = 0
+    @State private var toast: String?
     @State private var showSourcePicker = false
 
     var body: some View {
@@ -175,105 +270,158 @@ struct DataResourcesView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     RexNavHeader(title: "数据与资源")
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text("空间占用")
-                                .font(.rex(17, .bold))
-                                .foregroundColor(RexTheme.textPrimary)
-                            Spacer()
-                            Text("12.9 MB")
-                                .font(.rex(13, .semibold))
-                                .foregroundColor(RexTheme.textSecondary)
-                        }
-                        storageRow(title: "视频", value: "3.9 MB", progress: 0.30, color: Color(hex: 0x5B8DFF))
-                        storageRow(title: "图片", value: "2.5 MB", progress: 0.19, color: Color(hex: 0x6ED3B0))
-                        storageRow(title: "资源库", value: "3.1 MB", progress: 0.24, color: Color(hex: 0xF2B36B))
-                        storageRow(title: "下载", value: "1.9 MB", progress: 0.15, color: Color(hex: 0xE88C9B))
-                        storageRow(title: "其他", value: "1.5 MB", progress: 0.12, color: Color(hex: 0xB59BF0))
+                    RexSettingsGroup {
+                        RexToggleRow(title: "展示未更新的剧集", isOn: $showUnfinished)
                     }
-                    .padding(16)
-                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.7)))
 
-                    VStack(spacing: 0) {
-                        RexToggleRow(title: "自动清理缓存", subtitle: "缓存超过 200 MB 时自动清理", isOn: $autoClean)
+                    RexSettingsNote(text: "看完当前有资源的最后一集后，仍在「继续观看」中保留这部剧和观看进度，方便随时找回，等待后续更新。")
+
+                    RexSettingsSectionTitle(text: "语言")
+
+                    RexSettingsGroup {
+                        RexSettingsPickerRow(title: "元数据语言偏好", options: ["系统默认", "简体中文", "English"], selection: $metadataLanguage)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "Logo 语言", options: ["跟随元数据语言", "影片原语言", "简体中文", "English"], selection: $logoLanguage)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "海报语言", options: ["跟随元数据语言", "影片原语言", "简体中文", "English"], selection: $posterLanguage)
+                    }
+
+                    RexSettingsSectionTitle(text: "资源聚合")
+
+                    RexSettingsGroup {
+                        RexToggleRow(title: "聚合有效资源库", isOn: $aggregateLibraries)
+                        RexDivider()
+                        RexToggleRow(title: "打开资源库后保持聚合", isOn: $keepAggregated)
+                        RexDivider()
+                        RexToggleRow(title: "浏览资源库时优先当前库", isOn: $preferCurrent)
+                    }
+
+                    RexSettingsNote(text: "聚合会把多个资源库的同一部影片合并展示；优先当前库会让当前资源库的条目排在前面。")
+
+                    RexSettingsSectionTitle(text: "数据来源")
+
+                    RexSettingsGroup {
+                        Button {
+                            router.push(.addResource)
+                        } label: {
+                            RexInfoRow(symbol: "square.stack.3d.up", title: "资源聚合（详情）", detail: "0/0")
+                        }
+                        .buttonStyle(.plain)
                         RexDivider()
                         Button {
-                            toast = "缓存已清理"
+                            showSourcePicker = true
                         } label: {
-                            RexInfoRow(symbol: "trash", title: "清理缓存", detail: "2.1 MB", tint: Color(hex: 0xE8687A))
+                            RexInfoRow(symbol: "magnifyingglass", title: "搜索来源", detail: "8/8")
+                        }
+                        .buttonStyle(.plain)
+                        RexDivider()
+                        Button {
+                            showToast("观看记录来源（演示）")
+                        } label: {
+                            RexInfoRow(symbol: "clock.arrow.circlepath", title: "观看记录来源", detail: "1/1")
+                        }
+                        .buttonStyle(.plain)
+                        RexDivider()
+                        Button {
+                            showToast("影片信息来源（演示）")
+                        } label: {
+                            RexInfoRow(symbol: "film", title: "影片信息来源", detail: "1/1")
+                        }
+                        .buttonStyle(.plain)
+                        RexDivider()
+                        Button {
+                            showToast("片段标记来源（演示）")
+                        } label: {
+                            RexInfoRow(symbol: "scissors", title: "片段标记来源", detail: "6/6")
+                        }
+                        .buttonStyle(.plain)
+                        RexDivider()
+                        Button {
+                            showToast("收藏数据来源（演示）")
+                        } label: {
+                            RexInfoRow(symbol: "star", title: "收藏数据来源", detail: "1/1")
+                        }
+                        .buttonStyle(.plain)
+                        RexDivider()
+                        Button {
+                            router.push(.stats)
+                        } label: {
+                            RexInfoRow(symbol: "chart.bar", title: "观影统计", detail: "1/1")
+                        }
+                        .buttonStyle(.plain)
+                        RexDivider()
+                        Button {
+                            showToast("待看来源（演示）")
+                        } label: {
+                            RexInfoRow(symbol: "bookmark", title: "待看来源", detail: "1/1")
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("语言")
-                            .font(.rex(13, .semibold))
-                            .foregroundColor(RexTheme.textSecondary)
-                            .padding(.leading, 6)
+                    RexSettingsNote(text: "来源开关仅用于当前环境：默认环境")
 
-                        resourceGroup {
-                            languageRow(title: "元数据语言偏好", selection: $metadataLanguage)
-                            RexDivider()
-                            languageRow(title: "海报语言", selection: $posterLanguage)
-                            RexDivider()
-                            languageRow(title: "Logo 语言", selection: $logoLanguage)
+                    RexSettingsSectionTitle(text: "内容加载")
+
+                    RexSettingsGroup {
+                        Button {
+                            showToast("自定义 TMDB API（演示）")
+                        } label: {
+                            RexInfoRow(symbol: "key", title: "自定义 TMDB API", detail: "未设置")
                         }
+                        .buttonStyle(.plain)
+                        RexDivider()
+                        Button {
+                            showToast("图片加载修复（演示）")
+                        } label: {
+                            RexInfoRow(symbol: "photo", title: "图片加载修复", detail: "自动")
+                        }
+                        .buttonStyle(.plain)
+                        RexDivider()
+                        Button {
+                            showToast("LRCLIB App ID（演示）")
+                        } label: {
+                            RexInfoRow(symbol: "textformat", title: "LRCLIB App ID", detail: "使用 Rex 默认值")
+                        }
+                        .buttonStyle(.plain)
+                        RexDivider()
+                        Button {
+                            showToast("注册 LRCLIB App ID（演示）")
+                        } label: {
+                            RexInfoRow(symbol: "link", title: "注册 LRCLIB App ID", detail: nil)
+                        }
+                        .buttonStyle(.plain)
                     }
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("资源聚合")
-                            .font(.rex(13, .semibold))
-                            .foregroundColor(RexTheme.textSecondary)
-                            .padding(.leading, 6)
+                    RexSettingsNote(text: "LRCLIB 是歌词查询服务，注册 App ID 后可提高歌词查询的稳定性与配额。")
 
-                        resourceGroup {
-                            RexToggleRow(title: "聚合有效资源库", subtitle: "将多个资源库的影片合并展示", isOn: $aggregateLibraries)
-                            RexDivider()
-                            RexToggleRow(title: "打开资源库后保持聚合", subtitle: "进入资源库后仍显示聚合结果", isOn: $keepAggregated)
-                            RexDivider()
-                            RexToggleRow(title: "浏览资源库时优先当前库", subtitle: "优先展示当前资源库的条目与海报", isOn: $preferCurrent)
-                        }
+                    RexSettingsSectionTitle(text: "选片资源排序")
+
+                    RexSettingsGroup {
+                        RexSettingsPickerRow(title: "色彩范围", options: ["从大到小", "从小到大"], selection: $colorRange)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "分辨率", options: ["从大到小", "从小到大"], selection: $resolution)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "文件大小", options: ["从小到大", "从大到小"], selection: $fileSize)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "视频码率", options: ["从大到小", "从小到大"], selection: $bitRate)
+                        RexDivider()
+                        RexSettingsPickerRow(title: "当前排序规则", options: ["自定义", "按分辨率优先", "按文件大小优先"], selection: $sortRule)
                     }
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("数据来源")
-                            .font(.rex(13, .semibold))
-                            .foregroundColor(RexTheme.textSecondary)
-                            .padding(.leading, 6)
+                    RexSettingsNote(text: "按所选优先级匹配资源，用于自动选片与播放地址选择。")
 
-                        resourceGroup {
-                            Button {
-                                router.push(.addResource)
-                            } label: {
-                                RexInfoRow(symbol: "square.stack.3d.up", title: "资源聚合（详情）", detail: "0/0")
-                            }
-                            .buttonStyle(.plain)
-                            RexDivider()
-                            Button {
-                                showSourcePicker = true
-                            } label: {
-                                RexInfoRow(symbol: "magnifyingglass", title: "搜索来源", detail: "8/8")
-                            }
-                            .buttonStyle(.plain)
-                            RexDivider()
-                            Button {
-                                showToast("观看记录来源（演示）")
-                            } label: {
-                                RexInfoRow(symbol: "clock.arrow.circlepath", title: "观看记录来源", detail: "1/1")
-                            }
-                            .buttonStyle(.plain)
-                            RexDivider()
-                            Button {
-                                showToast("影片信息来源（演示）")
-                            } label: {
-                                RexInfoRow(symbol: "film", title: "影片信息来源", detail: "1/1")
-                            }
-                            .buttonStyle(.plain)
+                    RexSettingsSectionTitle(text: "数据修复")
+
+                    RexSettingsGroup {
+                        Button {
+                            showToast("待看封面已修复")
+                        } label: {
+                            RexInfoRow(symbol: "wrench.and.screwdriver", title: "修复待看封面", detail: nil)
                         }
+                        .buttonStyle(.plain)
                     }
+
+                    RexSettingsNote(text: "用于资源库变动后，待看封面错图或缺失的情况。修复仅在点击后运行，可随时取消。")
 
                     Spacer(minLength: 60)
                 }
@@ -290,29 +438,203 @@ struct DataResourcesView: View {
         }
     }
 
-    private func languageRow(title: String, selection: Binding<Int>) -> some View {
-        HStack {
-            Text(title)
-                .font(.rex(15, .medium))
-                .foregroundColor(RexTheme.textPrimary)
-            Spacer()
-            Picker(title, selection: selection) {
-                Text("跟随元数据语言").tag(0)
-                Text("影片原语言").tag(1)
-                Text("简体中文").tag(2)
-                Text("English").tag(3)
-            }
-            .pickerStyle(.menu)
-            .accentColor(RexTheme.accent)
+    private func showToast(_ text: String) {
+        withAnimation { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            withAnimation { if toast == text { toast = nil } }
         }
-        .padding(.vertical, 10)
+    }
+}
+
+// MARK: - Modules settings
+
+private struct ModuleSourceItem: Identifiable {
+    var id: String { name }
+    let name: String
+    let description: String
+    let url: String
+    let note: String?
+}
+
+struct ModulesSettingsView: View {
+    @EnvironmentObject private var router: RexRouter
+    @State private var showAddSheet = false
+    @State private var showAddOptions = false
+    @State private var moduleURL = ""
+    @State private var toast: String?
+    @State private var customModules: [String] = []
+
+    private let sources: [ModuleSourceItem] = [
+        ModuleSourceItem(
+            name: "路也迢迢",
+            description: "欢迎加入路也迢迢",
+            url: "https://raw.githubusercontent.com/DarkLessing/catvod/refs/heads/main/rex/Module-Collection/catvod.rex",
+            note: "模块源无法访问，左滑进行管理"
+        ),
+        ModuleSourceItem(
+            name: "MakkaPakka For Rexnow",
+            description: "MakkaPakka's Channel: t.me/MakkaPakkaOvO",
+            url: "https://rex.fwd.ccwu.cc/js/MakkaPakka.js",
+            note: nil
+        ),
+        ModuleSourceItem(
+            name: "Rex 官方模块",
+            description: "Rex 官方维护的推荐模块合集",
+            url: "https://assets.rexnow.tv/scripts/manifest.json",
+            note: nil
+        )
+    ]
+
+    private let agreementText = "Rex 将主动审查模块及公开内容，并结合用户举报持续处理安全与内容违规问题。对确认违规恶意的模块及内容，Rex 将采取限制展示、屏蔽或下架等措施。如发现可疑内容，请通过「反馈中心」举报，并提供模块名称、来源及问题说明。添加第三方模块或填写账号信息前，请核实来源；使用服务时应遵守相关法律法规。"
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    RexNavHeader(title: "模块", trailing: "添加") {
+                        showAddOptions = true
+                    }
+
+                    VStack(spacing: 12) {
+                        ForEach(sources) { source in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(source.name)
+                                    .font(.rex(15.5, .semibold))
+                                    .foregroundColor(RexTheme.textPrimary)
+                                Text(source.description)
+                                    .font(.rex(12, .regular))
+                                    .foregroundColor(RexTheme.textSecondary)
+                                Text("来源：\(source.url)")
+                                    .font(.rex(11, .regular))
+                                    .foregroundColor(RexTheme.textTertiary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if let note = source.note {
+                                    Text(note)
+                                        .font(.rex(11, .regular))
+                                        .foregroundColor(Color(hex: 0xE8687A))
+                                        .padding(.top, 2)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
+                        }
+
+                        ForEach(customModules, id: \.self) { url in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("自定义模块")
+                                    .font(.rex(15.5, .semibold))
+                                    .foregroundColor(RexTheme.textPrimary)
+                                Text("来源：\(url)")
+                                    .font(.rex(11, .regular))
+                                    .foregroundColor(RexTheme.textTertiary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
+                        }
+                    }
+
+                    RexSettingsSectionTitle(text: "首页引用的脚本")
+
+                    RexSettingsGroup {
+                        Button {
+                            showToast("管理未安装模块的首页脚本引用（演示）")
+                        } label: {
+                            RexInfoRow(symbol: "doc.text", title: "管理未安装模块的首页脚本引用", detail: nil)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    RexSettingsSectionTitle(text: "使用协议")
+
+                    Text(agreementText)
+                        .font(.rex(12, .regular))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 6)
+
+                    Spacer(minLength: 60)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+            }
+
+            if let toast = toast {
+                VStack { Spacer(); RexToast(text: toast).padding(.bottom, 48) }
+            }
+        }
+        .confirmationDialog("添加模块", isPresented: $showAddOptions, titleVisibility: .visible) {
+            Button("通过链接添加") { showAddSheet = true }
+            Button("添加文件") { showToast("请选择要添加的模块文件（演示）") }
+            Button("关闭", role: .cancel) {}
+        }
+        .sheet(isPresented: $showAddSheet) {
+            addModuleSheet
+        }
     }
 
-    private func resourceGroup<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 0) { content() }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+    private var addModuleSheet: some View {
+        ZStack {
+            RexPageBackground()
+            VStack(alignment: .leading, spacing: 16) {
+                Text("添加模块")
+                    .font(.rex(20, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 18)
+
+                Text("请输入模块的地址。")
+                    .font(.rex(13, .regular))
+                    .foregroundColor(RexTheme.textSecondary)
+
+                TextField("模块地址", text: $moduleURL)
+                    .font(.rex(14, .medium))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.85)))
+
+                HStack(spacing: 12) {
+                    Button {
+                        showAddSheet = false
+                        moduleURL = ""
+                    } label: {
+                        Text("取消")
+                            .font(.rex(15, .semibold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.8)))
+                    }
+                    .buttonStyle(RexPressStyle())
+
+                    Button {
+                        let trimmed = moduleURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        customModules.append(trimmed)
+                        moduleURL = ""
+                        showAddSheet = false
+                        showToast("已添加模块")
+                    } label: {
+                        Text("添加")
+                            .font(.rex(15, .semibold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.accent))
+                    }
+                    .buttonStyle(RexPressStyle())
+                }
+
+                Spacer()
+            }
+            .padding(.horizontal, 18)
+        }
     }
 
     private func showToast(_ text: String) {
@@ -321,155 +643,15 @@ struct DataResourcesView: View {
             withAnimation { if toast == text { toast = nil } }
         }
     }
-
-    private func storageRow(title: String, value: String, progress: Double, color: Color) -> some View {
-        VStack(spacing: 6) {
-            HStack {
-                Text(title)
-                    .font(.rex(13, .medium))
-                    .foregroundColor(RexTheme.textPrimary)
-                Spacer()
-                Text(value)
-                    .font(.rex(11.5, .medium))
-                    .foregroundColor(RexTheme.textSecondary)
-            }
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.black.opacity(0.05))
-                    Capsule().fill(color).frame(width: max(6, geo.size.width * progress))
-                }
-            }
-            .frame(height: 6)
-        }
-    }
-}
-
-// MARK: - Modules settings
-
-struct ModulesSettingsView: View {
-    @EnvironmentObject private var router: RexRouter
-    @State private var enabled: Set<String> = Set(RexCatalog.modules.map { $0.id })
-    @State private var homeEnabled: Set<String> = Set([
-        "日历", "观看概览", "历史观看", "待看", "收藏", "在看",
-        "订阅", "下载", "本月观看", "类型分布", "分类走势"
-    ])
-
-    private let homeModules = [
-        "日历", "观看概览", "历史观看", "待看", "收藏", "在看",
-        "订阅", "下载", "本月观看", "类型分布", "分类走势"
-    ]
-
-    var body: some View {
-        ZStack {
-            RexPageBackground()
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "管理模块")
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("首页模块")
-                            .font(.rex(13, .semibold))
-                            .foregroundColor(RexTheme.textSecondary)
-                            .padding(.leading, 6)
-
-                        VStack(spacing: 0) {
-                            ForEach(Array(homeModules.enumerated()), id: \.offset) { idx, name in
-                                Toggle(isOn: homeBinding(name)) {
-                                    Text(name)
-                                        .font(.rex(14.5, .medium))
-                                        .foregroundColor(RexTheme.textPrimary)
-                                }
-                                .toggleStyle(SwitchToggleStyle(tint: RexTheme.accent))
-                                .padding(.vertical, 7)
-                                if idx < homeModules.count - 1 {
-                                    RexDivider()
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
-                    }
-
-                    VStack(spacing: 0) {
-                        ForEach(RexCatalog.modules) { module in
-                            Button {
-                                router.push(.module(module.id))
-                            } label: {
-                                HStack(spacing: 12) {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(Color(hex: 0xF0F0F4))
-                                        Image(systemName: module.symbol)
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .foregroundColor(Color(hex: module.tintHex))
-                                    }
-                                    .frame(width: 34, height: 34)
-
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(module.name)
-                                            .font(.rex(14.5, .semibold))
-                                            .foregroundColor(RexTheme.textPrimary)
-                                        Text("\(module.version) · \(module.subtitle)")
-                                            .font(.rex(11, .regular))
-                                            .foregroundColor(RexTheme.textSecondary)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                    Button {
-                                        if enabled.contains(module.id) {
-                                            enabled.remove(module.id)
-                                        } else {
-                                            enabled.insert(module.id)
-                                        }
-                                    } label: {
-                                        Image(systemName: enabled.contains(module.id) ? "checkmark.circle.fill" : "circle")
-                                            .font(.system(size: 20, weight: .semibold))
-                                            .foregroundColor(enabled.contains(module.id) ? RexTheme.accent : RexTheme.textTertiary)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .padding(.vertical, 10)
-                            }
-                            .buttonStyle(.plain)
-
-                            if module.id != RexCatalog.modules.last?.id {
-                                RexDivider().padding(.leading, 46)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
-
-                    Spacer(minLength: 60)
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-            }
-        }
-    }
-
-    private func homeBinding(_ name: String) -> Binding<Bool> {
-        Binding(
-            get: { homeEnabled.contains(name) },
-            set: { isOn in
-                if isOn {
-                    homeEnabled.insert(name)
-                } else {
-                    homeEnabled.remove(name)
-                }
-            }
-        )
-    }
 }
 
 // MARK: - Notifications
 
 struct NotificationsView: View {
-    @State private var newEpisode = true
-    @State private var airingReminder = true
-    @State private var watchlistUpdate = false
-    @State private var quietHours = true
+    @State private var defaultTime = 2
+    @State private var notifyOnLibraryAdd = true
+    @State private var pushCode = ""
+    @State private var toast: String?
 
     var body: some View {
         ZStack {
@@ -478,24 +660,59 @@ struct NotificationsView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     RexNavHeader(title: "剧集提醒")
 
-                    VStack(spacing: 0) {
-                        RexToggleRow(title: "新剧集更新", subtitle: "追剧中的剧集更新时提醒", isOn: $newEpisode)
-                        RexDivider()
-                        RexToggleRow(title: "播出时间提醒", subtitle: "开播前 15 分钟提醒", isOn: $airingReminder)
-                        RexDivider()
-                        RexToggleRow(title: "待看变动", subtitle: "待看列表中的内容有更新时提醒", isOn: $watchlistUpdate)
-                        RexDivider()
-                        RexToggleRow(title: "勿扰时段", subtitle: "23:00 - 08:00 不发送提醒", isOn: $quietHours)
+                    RexSettingsSectionTitle(text: "默认提醒时间")
+
+                    RexSettingsGroup {
+                        RexSettingsPickerRow(
+                            title: "默认提醒时间",
+                            options: ["准时", "提前 5 分钟", "提前 15 分钟", "提前 30 分钟", "提前 1 小时", "延后 15 分钟"],
+                            selection: $defaultTime
+                        )
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+
+                    RexSettingsNote(text: "按播出时间提前或延后，也可指定固定的提醒时间。修改后，使用默认时间的提醒会随之更新。单独设置过时间的提醒不受影响。")
+
+                    RexSettingsSectionTitle(text: "入库通知")
+
+                    RexSettingsGroup {
+                        RexToggleRow(title: "入库通知", subtitle: "新剧入库时推送通知", isOn: $notifyOnLibraryAdd)
+                        RexDivider()
+                        HStack {
+                            TextField("输入推送口令", text: $pushCode)
+                                .font(.rex(14, .medium))
+                                .foregroundColor(RexTheme.textPrimary)
+                                .autocapitalization(.none)
+                                .disableAutocorrection(true)
+                            Button {
+                                showToast(pushCode.isEmpty ? "请先输入推送口令" : "推送口令已绑定")
+                            } label: {
+                                Text("绑定")
+                                    .font(.rex(13, .semibold))
+                                    .foregroundColor(RexTheme.accent)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.vertical, 10)
+                    }
+
+                    RexSettingsNote(text: "新剧入库时推送通知。可绑定多个推送口令；口令通过 Telegram 机器人 @rexpushbot 注册你自己的媒体服务器 webhook 获取，需先允许系统通知权限。")
 
                     Spacer(minLength: 60)
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
             }
+
+            if let toast = toast {
+                VStack { Spacer(); RexToast(text: toast).padding(.bottom, 48) }
+            }
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            withAnimation { if toast == text { toast = nil } }
         }
     }
 }
@@ -503,9 +720,10 @@ struct NotificationsView: View {
 // MARK: - Proxy
 
 struct ProxyView: View {
-    @State private var useProxy = false
-    @State private var host = ""
-    @State private var port = ""
+    @State private var proxies: [String] = []
+    @State private var showAdd = false
+    @State private var draft = ""
+    @State private var toast: String?
 
     var body: some View {
         ZStack {
@@ -514,104 +732,255 @@ struct ProxyView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     RexNavHeader(title: "反向代理")
 
-                    VStack(spacing: 0) {
-                        RexToggleRow(title: "启用反向代理", subtitle: "媒体请求通过自定义代理转发", isOn: $useProxy)
+                    if proxies.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("暂无反向代理")
+                                .font(.rex(16, .bold))
+                                .foregroundColor(RexTheme.textPrimary)
+                            Text("每条线路可指定一个代理，Rex 会据此生成访问地址。")
+                                .font(.rex(12.5, .regular))
+                                .foregroundColor(RexTheme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(Array(proxies.enumerated()), id: \.offset) { idx, proxy in
+                                HStack(spacing: 12) {
+                                    Image(systemName: "arrow.triangle.swap")
+                                        .foregroundColor(RexTheme.accent)
+                                    Text(proxy)
+                                        .font(.rex(14, .medium))
+                                        .foregroundColor(RexTheme.textPrimary)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Button {
+                                        proxies.remove(at: idx)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundColor(Color(hex: 0xE8687A))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(.vertical, 10)
+                                if idx < proxies.count - 1 { RexDivider() }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("代理地址")
-                            .font(.rex(12.5, .semibold))
-                            .foregroundColor(RexTheme.textSecondary)
-                        TextField("例如 https://proxy.example.com", text: $host)
-                            .font(.rex(14, .medium))
-                            .foregroundColor(RexTheme.textPrimary)
-                            .textInputAutocapitalization(.never)
-                            .disableAutocorrection(true)
-                            .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.85)))
-
-                        Text("端口")
-                            .font(.rex(12.5, .semibold))
-                            .foregroundColor(RexTheme.textSecondary)
-                        TextField("8080", text: $port)
-                            .font(.rex(14, .medium))
-                            .foregroundColor(RexTheme.textPrimary)
-                            .keyboardType(.numberPad)
-                            .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.85)))
+                    Button {
+                        showAdd = true
+                    } label: {
+                        Text("添加")
+                            .font(.rex(15, .semibold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.accent))
                     }
-                    .padding(16)
-                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.7)))
-                    .opacity(useProxy ? 1 : 0.5)
+                    .buttonStyle(RexPressStyle())
 
                     Spacer(minLength: 60)
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
             }
+
+            if let toast = toast {
+                VStack { Spacer(); RexToast(text: toast).padding(.bottom, 48) }
+            }
+        }
+        .sheet(isPresented: $showAdd) {
+            ZStack {
+                RexPageBackground()
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("添加反向代理")
+                        .font(.rex(20, .bold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 18)
+
+                    TextField("填写代理的完整地址", text: $draft)
+                        .font(.rex(14, .medium))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .autocapitalization(.none)
+                        .disableAutocorrection(true)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.85)))
+
+                    HStack(spacing: 12) {
+                        Button {
+                            showAdd = false
+                            draft = ""
+                        } label: {
+                            Text("取消")
+                                .font(.rex(15, .semibold))
+                                .foregroundColor(RexTheme.textSecondary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 46)
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.8)))
+                        }
+                        .buttonStyle(RexPressStyle())
+
+                        Button {
+                            let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else {
+                                showToast("请填写代理的完整地址")
+                                return
+                            }
+                            proxies.append(trimmed)
+                            draft = ""
+                            showAdd = false
+                            showToast("已添加反向代理")
+                        } label: {
+                            Text("添加")
+                                .font(.rex(15, .semibold))
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 46)
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.accent))
+                        }
+                        .buttonStyle(RexPressStyle())
+                    }
+
+                    Spacer()
+                }
+                .padding(.horizontal, 18)
+            }
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            withAnimation { if toast == text { toast = nil } }
         }
     }
 }
 
-// MARK: - About
+// MARK: - About (重新认识 Rex)
 
 struct AboutView: View {
     @EnvironmentObject private var router: RexRouter
+    @State private var toast: String?
 
     var body: some View {
         ZStack {
             RexPageBackground()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "关于 Rex")
+                    RexNavHeader(title: "设置")
 
-                    VStack(spacing: 12) {
+                    Text("重新认识 Rex")
+                        .font(.rex(30, .heavy))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 8)
+
+                    VStack(spacing: 10) {
                         ZStack {
                             Circle().fill(Color(hex: 0x2F6BFF))
                             RexDinoBadge(asset: "RexDinoIcon-blue-medium-light.png", size: 64)
                         }
                         .frame(width: 84, height: 84)
 
-                        Text("Rex")
-                            .font(.rex(24, .bold))
-                            .foregroundColor(RexTheme.textPrimary)
-
-                        Text("版本 1.0.4 (5)")
-                            .font(.rex(12.5, .medium))
+                        Text("版本：1.2 (10)")
+                            .font(.rex(13, .medium))
                             .foregroundColor(RexTheme.textSecondary)
 
-                        Text("播放、发现与记录，都在这一个地方。")
-                            .font(.rex(12.5, .regular))
-                            .foregroundColor(RexTheme.textTertiary)
+                        Text("This product uses the TMDB API but is not endorsed or certified by TMDB.")
+                            .font(.rex(11.5, .regular))
+                            .foregroundColor(RexTheme.textSecondary)
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 8)
 
-                    VStack(spacing: 0) {
+                    HStack(spacing: 12) {
                         Button {
-                            router.push(.feedback)
+                            router.push(.privacy)
                         } label: {
-                            RexInfoRow(symbol: "bubble.left.and.bubble.right", title: "反馈与改进")
+                            Text("隐私协议")
+                                .font(.rex(14, .medium))
+                                .foregroundColor(RexTheme.textPrimary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 44)
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.7)))
                         }
-                        .buttonStyle(.plain)
-                        RexDivider()
-                        RexInfoRow(symbol: "doc.text", title: "隐私协议")
-                        RexDivider()
-                        RexInfoRow(symbol: "doc.text", title: "使用条款")
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+                        .buttonStyle(RexPressStyle())
 
-                    Spacer(minLength: 60)
+                        Button {
+                            router.push(.terms)
+                        } label: {
+                            Text("使用条款")
+                                .font(.rex(14, .medium))
+                                .foregroundColor(RexTheme.textPrimary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 44)
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.7)))
+                        }
+                        .buttonStyle(RexPressStyle())
+                    }
+
+                    Button {
+                        showToast("遇见你的 Rex（演示）")
+                    } label: {
+                        HStack {
+                            Text("遇见你的 Rex")
+                                .font(.rex(17, .bold))
+                                .foregroundColor(RexTheme.textPrimary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(RexTheme.textTertiary)
+                        }
+                        .padding(16)
+                        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.7)))
+                    }
+                    .buttonStyle(RexPressStyle())
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("这台设备共有 3 次孵蛋机会，全部孵出后选择…")
+                            .font(.rex(12.5, .regular))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button {
+                            showToast("还剩 3/3 次孵蛋机会")
+                        } label: {
+                            Text("还剩 3/3 次孵蛋机会")
+                                .font(.rex(15, .semibold))
+                                .foregroundColor(RexTheme.accent)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 46)
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.8)))
+                        }
+                        .buttonStyle(RexPressStyle())
+                    }
+                    .padding(16)
+                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.55)))
+
+                    Spacer(minLength: 120)
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
             }
+
+            if let toast = toast {
+                VStack { Spacer(); RexToast(text: toast).padding(.bottom, 110) }
+            }
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            withAnimation { if toast == text { toast = nil } }
         }
     }
 }

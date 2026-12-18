@@ -22,6 +22,12 @@ enum RexRoute: Equatable {
     case audioVideo
     case controls
     case aiSubtitles
+    case selfHosted
+    case proPlan
+    case gift
+    case libraryGroups
+    case privacy
+    case terms
 }
 
 final class RexRouter: ObservableObject {
@@ -148,6 +154,18 @@ struct RootView: View {
             ControlsSettingsView()
         case .aiSubtitles:
             AISubtitlesView()
+        case .selfHosted:
+            SelfHostedSubscriptionView()
+        case .proPlan:
+            ProPlanView()
+        case .gift:
+            GiftView()
+        case .libraryGroups:
+            LibraryGroupsView()
+        case .privacy:
+            TextPageView(title: "隐私协议", text: RexLegalText.privacy)
+        case .terms:
+            TextPageView(title: "使用条款", text: RexLegalText.terms)
         }
     }
 }

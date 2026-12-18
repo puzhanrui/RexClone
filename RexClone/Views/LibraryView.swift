@@ -3,6 +3,7 @@ import SwiftUI
 struct LibraryView: View {
     @EnvironmentObject private var router: RexRouter
     @State private var editing = false
+    @State private var modulesCollapsed = false
     @State private var toast: String?
 
     private let columns = [
@@ -17,7 +18,17 @@ struct LibraryView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     header
-                    moduleGrid
+
+                    if editing {
+                        addResourceCard
+                        libraryGroupsRow
+                    }
+
+                    modulesHeader
+                    if !modulesCollapsed {
+                        moduleGrid
+                    }
+
                     Spacer(minLength: 120)
                 }
                 .padding(.horizontal, 18)
@@ -41,16 +52,6 @@ struct LibraryView: View {
                 .foregroundColor(RexTheme.textPrimary)
             Spacer()
             Button {
-                router.push(.addResource)
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(Color.white.opacity(0.7)))
-            }
-            .buttonStyle(.plain)
-            Button {
                 withAnimation(.easeInOut(duration: 0.2)) { editing.toggle() }
             } label: {
                 Text(editing ? "完成" : "编辑")
@@ -64,31 +65,43 @@ struct LibraryView: View {
         }
     }
 
-    private var moduleGrid: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            addResourceCard
+    private var modulesHeader: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { modulesCollapsed.toggle() }
+        } label: {
+            HStack(spacing: 8) {
+                Text("模块")
+                    .font(.rex(16, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Text("÷")
+                    .font(.rex(18, .bold))
+                    .foregroundColor(RexTheme.textSecondary)
+                Spacer()
+                Image(systemName: modulesCollapsed ? "chevron.down" : "chevron.up")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+    }
 
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(RexCatalog.modules) { module in
-                    Button {
-                        if editing {
-                            withAnimation {
-                                // Module ordering editor is a demo: show a hint toast.
-                            }
-                            showToast("编辑模式：长按拖拽调整模块顺序")
-                        } else {
-                            router.push(.module(module.id))
-                        }
-                    } label: {
-                        ModuleCard(module: module, editing: editing)
+    private var moduleGrid: some View {
+        LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(RexCatalog.modules) { module in
+                Button {
+                    if editing {
+                        showToast("编辑模式：长按拖拽调整模块顺序")
+                    } else {
+                        router.push(.module(module.id))
                     }
-                    .buttonStyle(RexPressStyle())
+                } label: {
+                    ModuleCard(module: module, editing: editing)
                 }
+                .buttonStyle(RexPressStyle())
             }
         }
     }
-
-    @ObservedObject private var resourceStore = RexResourceStore.shared
 
     private var addResourceCard: some View {
         Button {
@@ -105,12 +118,10 @@ struct LibraryView: View {
                 .frame(width: 42, height: 42)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("添加资源")
+                    Text("添加资源库")
                         .font(.rex(15, .semibold))
                         .foregroundColor(RexTheme.textPrimary)
-                    Text(resourceStore.resources.isEmpty
-                         ? "连接 WebDAV、SMB、Emby、Jellyfin 或本地媒体"
-                         : "已添加 \(resourceStore.resources.count) 个资源 · 点击管理")
+                    Text("WebDAV、SMB、Emby、Jellyfin 或本地媒体")
                         .font(.rex(11.5, .regular))
                         .foregroundColor(RexTheme.textSecondary)
                         .lineLimit(1)
@@ -130,6 +141,33 @@ struct LibraryView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .stroke(Color.white.opacity(0.75), lineWidth: 1)
+            )
+        }
+        .buttonStyle(RexPressStyle())
+    }
+
+    private var libraryGroupsRow: some View {
+        Button {
+            router.push(.libraryGroups)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "folder")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(RexTheme.accent)
+                    .frame(width: 42, height: 42)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.accent.opacity(0.14)))
+                Text("资源库分组")
+                    .font(.rex(15, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color.white.opacity(0.72))
             )
         }
         .buttonStyle(RexPressStyle())

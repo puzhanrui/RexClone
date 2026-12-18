@@ -15,6 +15,7 @@ struct SettingsView: View {
                     Text("设置")
                         .font(.rex(34, .bold))
                         .foregroundColor(RexTheme.textPrimary)
+                        .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.top, 12)
 
                     storageCard
@@ -41,23 +42,50 @@ struct SettingsView: View {
                         }
                     }
 
+                    proCard
+
+                    Text("让影片发现、观看记录和媒体资源，在 Rex 相遇。")
+                        .font(.rex(14, .medium))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .multilineTextAlignment(.center)
+
+                    Button {
+                        router.push(.proPlan)
+                    } label: {
+                        Text("查看 PRO 计划")
+                            .font(.rex(14.5, .semibold))
+                            .foregroundColor(RexTheme.textPrimary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                            .background(
+                                Capsule().fill(Color.white.opacity(0.7))
+                            )
+                            .overlay(
+                                Capsule().stroke(Color.black.opacity(0.05), lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(RexPressStyle())
+
                     playbackCard
 
                     settingsGroup(title: "使用偏好", rows: [
                         SettingsRowModel(symbol: "internaldrive", title: "数据与资源", detail: "12.9 MB", route: .dataResources),
-                        SettingsRowModel(symbol: "externaldrive.connected.to.line.below", title: "资源库来源", detail: "\(RexResourceStore.shared.resources.count)", route: .addResource),
                         SettingsRowModel(symbol: "square.grid.2x2", title: "模块", detail: "8", route: .modulesSettings),
                         SettingsRowModel(symbol: "paintpalette", title: "外观与交互", detail: nil, route: .appearance)
                     ])
 
                     settingsGroup(title: "服务", rows: [
                         SettingsRowModel(symbol: "bell.badge", title: "剧集提醒", detail: "已开启", route: .notifications),
-                        SettingsRowModel(symbol: "arrow.triangle.swap", title: "反向代理", detail: "未配置", route: .proxy)
+                        SettingsRowModel(symbol: "arrow.triangle.swap", title: "反向代理", detail: "未配置", route: .proxy),
+                        SettingsRowModel(symbol: "server.rack", title: "自建服务订阅", detail: nil, route: .selfHosted)
                     ])
 
                     settingsGroup(title: "应用", rows: [
+                        SettingsRowModel(symbol: "star.circle", title: "PRO 与授权", detail: nil, route: .proPlan),
+                        SettingsRowModel(symbol: "gift", title: "礼物", detail: nil, route: .gift),
                         SettingsRowModel(symbol: "bubble.left.and.bubble.right", title: "反馈与改进", detail: nil, route: .feedback),
-                        SettingsRowModel(symbol: "info.circle", title: "关于 Rex", detail: "v1.0.4", route: .about)
+                        SettingsRowModel(symbol: "info.circle", title: "重新认识 Rex", detail: nil, route: .about)
                     ])
 
                     Spacer(minLength: 120)
@@ -90,21 +118,23 @@ struct SettingsView: View {
 
             GeometryReader { geo in
                 HStack(spacing: 3) {
-                    Capsule().fill(Color(hex: 0x5B8DFF)).frame(width: geo.size.width * 0.30)
-                    Capsule().fill(Color(hex: 0x6ED3B0)).frame(width: geo.size.width * 0.19)
-                    Capsule().fill(Color(hex: 0xF2B36B)).frame(width: geo.size.width * 0.24)
-                    Capsule().fill(Color(hex: 0xE88C9B)).frame(width: geo.size.width * 0.15)
-                    Capsule().fill(Color(hex: 0xB59BF0)).frame(width: geo.size.width * 0.12)
+                    Capsule().fill(Color(hex: 0x5B8DFF)).frame(width: geo.size.width * 0.26)
+                    Capsule().fill(Color(hex: 0x6ED3B0)).frame(width: geo.size.width * 0.17)
+                    Capsule().fill(Color(hex: 0xF2B36B)).frame(width: geo.size.width * 0.20)
+                    Capsule().fill(Color(hex: 0xE88C9B)).frame(width: geo.size.width * 0.13)
+                    Capsule().fill(Color(hex: 0xB59BF0)).frame(width: geo.size.width * 0.10)
+                    Capsule().fill(Color(hex: 0x8FD0E8)).frame(width: geo.size.width * 0.08)
                 }
             }
             .frame(height: 12)
 
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 legend(title: "视频", color: Color(hex: 0x5B8DFF))
                 legend(title: "图片", color: Color(hex: 0x6ED3B0))
                 legend(title: "资源库", color: Color(hex: 0xF2B36B))
                 legend(title: "下载", color: Color(hex: 0xE88C9B))
                 legend(title: "其他", color: Color(hex: 0xB59BF0))
+                legend(title: "AI 模型", color: Color(hex: 0x8FD0E8))
             }
         }
         .padding(16)
@@ -120,6 +150,7 @@ struct SettingsView: View {
             Text(title)
                 .font(.rex(10.5, .medium))
                 .foregroundColor(RexTheme.textSecondary)
+                .lineLimit(1)
         }
     }
 
@@ -154,6 +185,46 @@ struct SettingsView: View {
             )
         }
         .buttonStyle(RexPressStyle())
+    }
+
+    // MARK: - PRO card
+
+    private var proCard: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle().fill(Color(hex: 0x2F6BFF))
+                RexDinoBadge(asset: "RexDinoIcon-blue-medium-light.png", size: 28)
+            }
+            .frame(width: 34, height: 34)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("认识 Rex PRO")
+                    .font(.rex(15, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Text("解锁更多播放与发现能力")
+                    .font(.rex(11.5, .regular))
+                    .foregroundColor(RexTheme.textSecondary)
+            }
+
+            Spacer()
+
+            Button {
+                router.push(.proPlan)
+            } label: {
+                Text("了解更多")
+                    .font(.rex(13, .semibold))
+                    .foregroundColor(RexTheme.accent)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color.white.opacity(0.7))
+        )
     }
 
     // MARK: - Playback

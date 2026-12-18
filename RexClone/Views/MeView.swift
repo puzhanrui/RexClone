@@ -16,6 +16,7 @@ struct MeView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     profileHeader
                     weekStrip
+                    scheduleEmptyCard
                     scheduleCard
                     historyCard
                     watchlistRow
@@ -60,9 +61,6 @@ struct MeView: View {
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundColor(RexTheme.textSecondary)
                         }
-                        Text("本地模式")
-                            .font(.rex(11, .medium))
-                            .foregroundColor(RexTheme.textSecondary)
                     }
                 }
             }
@@ -123,6 +121,38 @@ struct MeView: View {
         weekdays[(weekday - 1 + 7) % 7]
     }
 
+    // MARK: - Empty schedule
+
+    private var scheduleEmptyCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("这天没有播出的剧")
+                    .font(.rex(17, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Spacer()
+                Button {
+                    router.push(.calendar)
+                } label: {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.white.opacity(0.6)))
+                }
+                .buttonStyle(.plain)
+            }
+            Text("换一天看看，或者去日历里添加追剧")
+                .font(.rex(12.5, .regular))
+                .foregroundColor(RexTheme.textSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color.white.opacity(0.5))
+        )
+    }
+
     // MARK: - Schedule card
 
     private var scheduleCard: some View {
@@ -132,6 +162,14 @@ struct MeView: View {
                 Text(selectedDateTitle(selected))
                     .font(.rex(17, .bold))
                     .foregroundColor(RexTheme.textPrimary)
+                if selected.isToday {
+                    Text("今天")
+                        .font(.rex(10.5, .semibold))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.white.opacity(0.7)))
+                }
                 Spacer()
                 Button {
                     router.push(.calendar)
@@ -192,8 +230,7 @@ struct MeView: View {
     }
 
     private func selectedDateTitle(_ day: CalendarDay) -> String {
-        let prefix = day.isToday ? "今天" : (day.isTomorrow ? "明天" : "\(day.weekdayText)")
-        return "\(prefix) \(day.fullDateText)"
+        day.fullDateText
     }
 
     // MARK: - History card
