@@ -5,7 +5,6 @@ enum RexRoute: Equatable {
     case search
     case module(String)
     case stats
-    case pro
     case playbackSettings
     case appearance
     case dataResources
@@ -14,7 +13,6 @@ enum RexRoute: Equatable {
     case proxy
     case about
     case feedback
-    case gift
     case calendar
     case history
     case watchlist
@@ -110,8 +108,6 @@ struct RootView: View {
             ModuleDetailView(module: RexCatalog.modules.first(where: { $0.id == id }) ?? RexCatalog.modules[0])
         case .stats:
             StatsView()
-        case .pro:
-            ProView()
         case .playbackSettings:
             PlaybackSettingsView()
         case .appearance:
@@ -128,8 +124,6 @@ struct RootView: View {
             AboutView()
         case .feedback:
             FeedbackView()
-        case .gift:
-            GiftView()
         case .calendar:
             CalendarView()
         case .history:

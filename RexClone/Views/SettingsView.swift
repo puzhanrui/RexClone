@@ -41,7 +41,6 @@ struct SettingsView: View {
                         }
                     }
 
-                    proCard
                     playbackCard
 
                     settingsGroup(title: "使用偏好", rows: [
@@ -56,10 +55,8 @@ struct SettingsView: View {
                     ])
 
                     settingsGroup(title: "应用", rows: [
-                        SettingsRowModel(symbol: "crown", title: "PRO 与授权", detail: nil, route: .pro),
-                        SettingsRowModel(symbol: "gift", title: "礼物", detail: nil, route: .gift),
                         SettingsRowModel(symbol: "bubble.left.and.bubble.right", title: "反馈与改进", detail: nil, route: .feedback),
-                        SettingsRowModel(symbol: "info.circle", title: "关于 Rex", detail: "v1.0.0", route: .about)
+                        SettingsRowModel(symbol: "info.circle", title: "关于 Rex", detail: "v1.0.1", route: .about)
                     ])
 
                     Spacer(minLength: 120)
@@ -156,52 +153,6 @@ struct SettingsView: View {
             )
         }
         .buttonStyle(RexPressStyle())
-    }
-
-    // MARK: - Pro card
-
-    private var proCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(RexTheme.accent)
-                Text("认识 Rex PRO")
-                    .font(.rex(17, .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                Spacer()
-                Button {
-                    router.push(.pro)
-                } label: {
-                    Text("了解更多")
-                        .font(.rex(12.5, .medium))
-                        .foregroundColor(RexTheme.accent)
-                }
-                .buttonStyle(.plain)
-            }
-
-            Text("让影片发现、观看记录和媒体资源，在 Rex 相遇。")
-                .font(.rex(13, .regular))
-                .foregroundColor(RexTheme.textSecondary)
-                .lineSpacing(3)
-
-            Button {
-                router.push(.pro)
-            } label: {
-                Text("查看 PRO 计划")
-                    .font(.rex(14, .semibold))
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 13)
-                    .background(Capsule().fill(Color(hex: 0x14141A)))
-            }
-            .buttonStyle(RexPressStyle())
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.white.opacity(0.7))
-        )
     }
 
     // MARK: - Playback
