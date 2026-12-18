@@ -66,9 +66,9 @@ final class CatSourceService {
         return s.hasSuffix(".md5") ? String(s.dropLast(4)) : s
     }
 
-    private static func fetch(_ url: URL, auth: String?) async throws -> Data {
+    private static func fetch(_ url: URL, auth: String?, timeout: TimeInterval = 25) async throws -> Data {
         var request = URLRequest(url: url)
-        request.timeoutInterval = 25
+        request.timeoutInterval = timeout
         request.setValue(ua, forHTTPHeaderField: "User-Agent")
         if let auth = auth {
             request.setValue(auth, forHTTPHeaderField: "Authorization")
@@ -241,6 +241,7 @@ final class CatSourceService {
         guard !cats.isEmpty else { return [] }
         var hits: [CatSourceHit] = []
         for resource in cats {
+            if Task.isCancelled { break }
             if Self.macCMSBase(from: resource.address) == nil,
                let text = await jsSource(for: resource),
                Self.looksLikeCatVodJS(text),
@@ -288,7 +289,7 @@ final class CatSourceService {
             URLQueryItem(name: "wd", value: query)
         ])
         comps?.queryItems = items
-        guard let url = comps?.url, let data = try? await Self.fetch(url, auth: nil) else { return nil }
+        guard let url = comps?.url, let data = try? await Self.fetch(url, auth: nil, timeout: 12) else { return nil }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         guard let list = json["list"] as? [[String: Any]] else { return nil }
         return list

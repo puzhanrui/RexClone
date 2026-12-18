@@ -105,6 +105,7 @@ struct SearchView: View {
     @State private var catHits: [CatSourceHit] = []
     @State private var widgetHits: [RexWidgetSearchHit] = []
     @State private var isSearching = false
+    @State private var isSearchingModules = false
     @State private var searchError: String?
     @FocusState private var searchFocused: Bool
 
@@ -194,7 +195,7 @@ struct SearchView: View {
     }
 
     private var showsNoResult: Bool {
-        isRemoteSearch && !isSearching && searchError == nil && remoteHits.isEmpty && catHits.isEmpty && widgetHits.isEmpty
+        isRemoteSearch && !isSearching && !isSearchingModules && searchError == nil && remoteHits.isEmpty && catHits.isEmpty && widgetHits.isEmpty
     }
 
     var body: some View {
@@ -245,27 +246,35 @@ struct SearchView: View {
             catHits = []
             widgetHits = []
             isSearching = false
+            isSearchingModules = false
             searchError = nil
             return
         }
         isSearching = true
+        isSearchingModules = false
         searchError = nil
+        widgetHits = []
         try? await Task.sleep(nanoseconds: 350_000_000)
         if Task.isCancelled { return }
+        // 豆瓣 + 猫源通常很快，先拿到先展示，不再被慢的模块搜索拖住
         async let doubanTask = Self.fetchDouban(q)
         async let catTask = CatSourceService.shared.search(q)
-        async let moduleTask = RexSubscriptionStore.shared.search(q)
-        let (douban, cats, modules) = await (doubanTask, catTask, moduleTask)
+        let (douban, cats) = await (doubanTask, catTask)
         if Task.isCancelled { return }
         remoteHits = douban ?? []
         catHits = cats
+        isSearching = false
+
+        isSearchingModules = true
+        let modules = await RexSubscriptionStore.shared.search(q)
+        if Task.isCancelled { return }
         widgetHits = modules
+        isSearchingModules = false
         if douban == nil && cats.isEmpty && modules.isEmpty {
             searchError = "搜索失败，请检查网络后重试"
         } else {
             searchError = nil
         }
-        isSearching = false
     }
 
     private static func fetchDouban(_ q: String) async -> [DoubanHit]? {
@@ -278,7 +287,7 @@ struct SearchView: View {
 
     @ViewBuilder
     private var remoteContent: some View {
-        if isSearching && remoteHits.isEmpty {
+        if (isSearching || isSearchingModules) && remoteHits.isEmpty && catHits.isEmpty && widgetHits.isEmpty {
             VStack(spacing: 10) {
                 ProgressView()
                 Text("正在搜索…")
@@ -338,6 +347,15 @@ struct SearchView: View {
             .frame(maxWidth: .infinity)
             .padding(.top, 30)
         } else {
+            if isSearchingModules {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("正在搜索模块…")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                }
+                .padding(.horizontal, 18)
+            }
             if !widgetHits.isEmpty {
                 moduleSection
             }

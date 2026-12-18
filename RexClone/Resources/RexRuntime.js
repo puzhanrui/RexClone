@@ -1224,14 +1224,19 @@
   }
 
   var state = { done: false, result: '', error: '' };
+  var trackSeq = 0;
 
   function track(promise) {
+    var seq = ++trackSeq;
     state.done = false; state.result = ''; state.error = '';
     promise.then(function (v) {
+      // 已被新一次调用取代（取消/超时后旧 promise 才回来）时丢弃，避免污染新结果
+      if (seq !== trackSeq) return;
       try { state.result = JSON.stringify(v === undefined ? null : v); }
       catch (e) { state.result = JSON.stringify(String(v)); }
       state.done = true;
     }, function (e) {
+      if (seq !== trackSeq) return;
       state.error = String(e && (e.stack || e.message) || e);
       state.done = true;
     });

@@ -28,6 +28,17 @@ final class RexModuleEngine {
     private let queue = DispatchQueue(label: "rex.module.engine", qos: .userInitiated)
     private var context: JSContext?
 
+    /// 供 Swift Task 取消时打断正在轮询的 JS 执行。
+    private final class CancelToken: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+        var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+    }
+
+    /// 只在 engine queue 线程读写。
+    private var currentToken: CancelToken?
+
     private static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
     // MARK: - 公共接口
@@ -155,15 +166,27 @@ final class RexModuleEngine {
     // MARK: - 执行
 
     private func perform<T>(_ work: @escaping (JSContext) throws -> T) async throws -> T {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
-            queue.async {
-                do {
-                    let ctx = try self.contextLocked()
-                    cont.resume(returning: try work(ctx))
-                } catch {
-                    cont.resume(throwing: error)
+        if Task.isCancelled { throw CancellationError() }
+        let token = CancelToken()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
+                queue.async {
+                    if token.isCancelled {
+                        cont.resume(throwing: CancellationError())
+                        return
+                    }
+                    self.currentToken = token
+                    defer { self.currentToken = nil }
+                    do {
+                        let ctx = try self.contextLocked()
+                        cont.resume(returning: try work(ctx))
+                    } catch {
+                        cont.resume(throwing: error)
+                    }
                 }
             }
+        } onCancel: {
+            token.cancel()
         }
     }
 
@@ -202,6 +225,10 @@ final class RexModuleEngine {
         }
         let deadline = Date().addingTimeInterval(timeout)
         while true {
+            if currentToken?.isCancelled == true {
+                ctx.evaluateScript("__rex.state.done = true; __rex.state.error = 'cancelled';")
+                throw CancellationError()
+            }
             let done = ctx.evaluateScript("__rex.state.done")?.toBool() ?? false
             if done { break }
             if Date() >= deadline {

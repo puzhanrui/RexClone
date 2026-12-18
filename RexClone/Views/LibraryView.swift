@@ -63,7 +63,7 @@ struct LibraryView: View {
                         router.push(.widgetDetail(widget.url))
                     } label: {
                         HStack(spacing: 10) {
-                            RexRemoteImage(urlString: widget.icon)
+                            RexWidgetIcon(widget: widget)
                                 .frame(width: 44, height: 44)
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             VStack(alignment: .leading, spacing: 3) {
@@ -189,5 +189,39 @@ struct LibraryView: View {
         case .unreachable: return Color(hex: 0xE8875A)
         case .unchecked: return RexTheme.textSecondary
         }
+    }
+}
+
+/// 模块图标：优先用模块脚本元数据（WidgetMetadata）里的 logo/icon，
+/// 没取到或为空时再回退到订阅清单里的 widget.icon。
+struct RexWidgetIcon: View {
+    let widget: RexSubscriptionWidget
+    @ObservedObject private var store = RexSubscriptionStore.shared
+    @State private var loadedURL: String?
+
+    var body: some View {
+        RexRemoteImage(urlString: displayURL)
+            .task(id: widget.url) {
+                if let cached = store.metadataCache[widget.url] {
+                    let url = cached.displayIconURL
+                    if !url.isEmpty {
+                        loadedURL = url
+                        return
+                    }
+                }
+                if let meta = try? await store.metadata(for: widget) {
+                    let url = meta.displayIconURL
+                    if !url.isEmpty { loadedURL = url }
+                }
+            }
+    }
+
+    private var displayURL: String {
+        if let loadedURL = loadedURL, !loadedURL.isEmpty { return loadedURL }
+        if let cached = store.metadataCache[widget.url] {
+            let url = cached.displayIconURL
+            if !url.isEmpty { return url }
+        }
+        return widget.icon
     }
 }

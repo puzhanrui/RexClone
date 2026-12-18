@@ -243,20 +243,28 @@ final class RexSubscriptionStore: ObservableObject {
 
     // MARK: - 搜索
 
-    func search(_ keyword: String) async -> [RexWidgetSearchHit] {
+    func search(_ keyword: String, timeout: TimeInterval = 12) async -> [RexWidgetSearchHit] {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
         var hits: [RexWidgetSearchHit] = []
+        // 模块搜索要逐个跑 JS 并访问各自站点，可能很慢：设总时限 + 单模块超时，
+        // 并响应 Task 取消，避免切换搜索词时旧任务把整个搜索拖住。
+        let deadline = Date().addingTimeInterval(20)
         for pair in allWidgets where isEnabled(pair.widget) {
+            if Task.isCancelled { break }
+            if deadline.timeIntervalSinceNow < 1.5 { break }
             let widget = pair.widget
             do {
                 let meta = try await metadata(for: widget)
+                if Task.isCancelled || deadline.timeIntervalSinceNow < 1.5 { break }
                 let src = try await source(for: widget)
+                if Task.isCancelled || deadline.timeIntervalSinceNow < 1.5 { break }
                 let fnName = meta.search?.functionName ?? "search"
                 var params = paramDictionary(for: meta.search?.params ?? [], widget: widget, meta: meta)
                 params["keyword"] = trimmed
                 params["wd"] = trimmed
-                let items = try await RexModuleEngine.shared.runItems(source: src, functionName: fnName, params: params)
+                let stepTimeout = min(timeout, max(2, deadline.timeIntervalSinceNow))
+                let items = try await RexModuleEngine.shared.runItems(source: src, functionName: fnName, params: params, timeout: stepTimeout)
                 for item in items.prefix(20) {
                     hits.append(RexWidgetSearchHit(id: widget.url + "|" + item.id, widgetURL: widget.url, widgetTitle: widget.title, item: item))
                 }

@@ -321,7 +321,7 @@ struct ModuleSubscriptionDetailView: View {
                 router.push(.widgetDetail(widget.url))
             } label: {
                 HStack(spacing: 12) {
-                    RexRemoteImage(urlString: widget.icon)
+                    RexWidgetIcon(widget: widget)
                         .frame(width: 44, height: 44)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
@@ -477,7 +477,7 @@ struct ModuleWidgetDetailView: View {
     private func headerCard(_ meta: RexWidgetMetadata, widget: RexSubscriptionWidget?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                RexRemoteImage(urlString: meta.icon.isEmpty ? (widget?.icon ?? "") : meta.icon)
+                RexRemoteImage(urlString: meta.displayIconURL.isEmpty ? (widget?.icon ?? "") : meta.displayIconURL)
                     .frame(width: 56, height: 56)
                     .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {

@@ -241,6 +241,14 @@ struct RexWidgetMetadata: Codable, Hashable {
     var globalParams: [RexWidgetParam]
     var detailCacheDuration: Int
 
+    /// 模块自带图标：优先用元数据里的 icon/iconurl，其次 logo。
+    /// 订阅清单里的 widget.icon 往往是订阅作者共用的一张图，不能代表单个模块。
+    var displayIconURL: String {
+        if !icon.isEmpty { return icon }
+        if !logo.isEmpty { return logo }
+        return ""
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, title, summary = "description", author, site, version, requiredVersion
         case logo, icon = "iconurl", iconAlt = "icon"

@@ -595,6 +595,9 @@ private struct SwipeToDeleteCard<Content: View>: View {
                 .background(Color(hex: 0xE8687A))
             }
             .buttonStyle(.plain)
+            // 未左滑时隐藏删除按钮：卡片背景是半透明白，不隐藏的话红色按钮会透出来叠在文字上
+            .opacity(offset < 0 ? 1 : 0)
+            .allowsHitTesting(offset < 0)
 
             content
                 .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.9)))
