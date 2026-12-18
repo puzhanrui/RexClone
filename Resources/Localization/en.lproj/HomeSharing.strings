@@ -1,0 +1,11 @@
+"home.sharing.configuration.failed" = "Failed to generate configuration file";
+"home.sharing.password.incorrect" = "Wrong Password";
+"home.sharing.password.verificationFailed" = "Verification failed: %@";
+"home.sharing.path.characters" = "Can only contain letters, numbers, underscores and hyphens";
+"home.sharing.path.checkFailed" = "Check failed, please try again";
+"home.sharing.path.empty" = "Path cannot be empty";
+"home.sharing.path.maximumLength" = "Path must be at most 20 characters";
+"home.sharing.path.minimumLength" = "Path must be at least 3 characters";
+"home.sharing.path.taken" = "This path is already in use";
+"home.sharing.publish.failed" = "Share failed: %@";
+"home.sharing.upload.failed" = "Upload Failed";

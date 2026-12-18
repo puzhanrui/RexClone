@@ -1,0 +1,4 @@
+"NSDocumentsFolderUsageDescription" = "Read and save the local Rex home configurations stored in your Documents folder.";
+"NSFaceIDUsageDescription" = "Rex uses Face ID to verify your identity and unlock protected viewing environments.";
+"NSLocalNetworkUsageDescription" = "Rex uses your local network to connect to local devices and transfer library indexes between your devices.";
+"NSPhotoLibraryAddUsageDescription" = "Save captured video frames to your photo library.";

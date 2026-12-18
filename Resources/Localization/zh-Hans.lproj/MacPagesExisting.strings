@@ -1,0 +1,60 @@
+"environment.copy.this.cannot.be.undone.all.home.pages.playback.progress.watched" = "此操作无法撤销。
+
+将删除此环境内的全部发现页、播放进度、已看记录、待看、收藏及其他观影数据。只属于此环境的资源库、模块及来源合集也会删除，不会转移到默认环境。
+
+其他环境仍在使用的资源库和模块会保留；只关闭本环境的播放数据上报，其他环境的上报与数据保持不变；Trakt 同步仍由默认环境接管。远程服务上的媒体文件不会删除。启用云同步后，删除也会同步到其他设备。
+
+如果正在使用此环境，将先切回默认环境。";
+"homeEditor.copy.poster.collage.4x4" = "海报拼贴 - 4x4";
+"library.delete.environment.message" = "将从当前环境移除该资源库。如果其他环境仍在使用，资源库及其他环境的数据会保留；如果仅当前环境使用，将删除资源库及其关联配置。该操作不可撤销。";
+"library.file.readFailed" = "读取目录失败";
+"library.form.duplicate" = "该资源库已存在：相同服务器与账号的资源库只能添加一次。";
+"library.form.passwordKeepHint" = "留空则保持原密码";
+"library.scrapeFolder.title" = "选择刮削目录";
+"library.traffic.always.visible" = "常显账号流量";
+"mac.browse.heroNext" = "下一张";
+"mac.browse.heroPrevious" = "上一张";
+"mac.browse.peopleFailed" = "人物加载失败";
+"mac.discover.changeAvatar" = "更换头像";
+"mac.environment.chooseImage" = "选择图片…";
+"mac.environment.editEllipsis" = "编辑…";
+"mac.homeConfigurations.deleteMessage" = "此操作无法撤销。";
+"mac.homeConfigurations.footer" = "点按切换配置；拖动可调整顺序，右键可删除。";
+"mac.homeImport.importedSubtitle" = "已导入";
+"mac.pro.loadFailed" = "无法载入购买项目";
+"mac.pro.processing" = "处理中…";
+"mac.search.clearKeyword" = "清除";
+"mac.search.clearRecentKeywords" = "清除最近搜索";
+"mac.tracking.calendarEndHint" = "已到底部，右键点按查看剧的完整日历";
+"mac.tracking.dropUndone" = "已恢复追剧；待看与提醒可重新设置";
+"mac.tracking.favoriteEmpty" = "右键点按节目卡片，添加到收藏";
+"mac.tracking.nextMonth" = "下个月";
+"mac.tracking.previousMonth" = "上个月";
+"mac.tracking.watchlistEmpty" = "右键点按节目卡片，添加到待看列表";
+"pro.copy.3.000" = "3000个";
+"pro.copy.3.day.free.trial" = "3天免费试用";
+"pro.copy.ai.file.recognition" = "AI智能识别文件";
+"pro.copy.free.preview" = "免费体验中";
+"pro.copy.most.popular" = "最受欢迎";
+"pro.copy.rex.is.still.completing.its.pro.features.all.features.are" = "目前Rex仍未完善Pro所有功能，现在可以免费体验所有功能。";
+"pro.copy.then.20.00.per.year" = "然后每年 $20.00";
+"pro.loading.plans" = "正在加载购买方案…";
+"settings.environment.independent" = "独立记录";
+"settings.environment.playbackReporting" = "播放数据上报";
+"settings.environment.removeModules" = "从此环境删除";
+"settings.environment.removeModulesMessage" = "只从正在管理的环境移除所选模块或合集，保留其他环境、首页配置和观影数据。移除合集后，单独添加到此环境的模块仍会保留。";
+"settings.environment.removeModulesTitle" = "从此环境删除所选模块？";
+"settings.environment.reportInEnvironment" = "在此环境上报";
+"settings.environment.reportingConfirmation" = "已开启播放数据上报的环境：%@。
+
+这些环境会共用该服务器账号的观看记录。在任一环境播放产生的进度、已看状态会上报到服务器，并同步回其他同样开启上报的环境；继续观看、观看记录、已看标记会互相出现。";
+"settings.environment.reportingEnableAnyway" = "仍然开启";
+"settings.environment.startBody" = "开始加载此库的服务端观影记录，并上报观看。";
+"settings.environment.stopBody" = "仍可观看，停止读取和上报服务端观影记录。";
+"settings.environment.syncHere" = "上报数据";
+"settings.environment.transferTitle" = "将同步移到这个环境？";
+"settings.root.pro.subtitle" = "感谢你支持 Rex。";
+"settings.root.pro.title" = "Rex PRO";
+"watching.copy.drop.show.explanation" = "确认后会隐藏整部剧的在看和追剧日历，并从待看移除。观看记录会保留。";
+"watching.copy.report.load.failed" = "观看记录暂时无法加载";
+"watching.copy.undo" = "撤销";

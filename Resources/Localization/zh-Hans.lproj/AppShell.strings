@@ -1,0 +1,9 @@
+"app.action.addLibrary" = "添加资源库";
+"app.action.search" = "搜索";
+"app.search.chooseSources" = "选择搜索源";
+"app.search.person.role.director" = "导演";
+"app.search.person.role.lead" = "主演";
+"app.tab.discover" = "发现";
+"app.tab.library" = "资源库";
+"app.tab.me" = "我的";
+"app.tab.watching" = "在看";

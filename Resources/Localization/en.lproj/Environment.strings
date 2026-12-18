@@ -1,0 +1,81 @@
+"environment.copy.add.official.modules" = "Add Official Modules";
+"environment.copy.authenticate.to.unlock.environment" = "Authenticate to Unlock Environment";
+"environment.copy.auto.lock.in.background" = "Auto-Lock in Background";
+"environment.copy.deselect.all" = "Deselect All";
+"environment.copy.entry.and.locking" = "Entry and Locking";
+"environment.copy.environment.deleted" = "Environment Deleted";
+"environment.copy.guangya.cloud.drive" = "Guangya Cloud Drive";
+"environment.copy.immediately" = "Immediately";
+"environment.copy.local" = "Local";
+"environment.copy.never" = "Never";
+"environment.copy.not.selected" = "Not selected";
+"environment.copy.open.this.environment.by.default" = "Open This Environment by Default";
+"environment.copy.return.to.default.environment" = "Return to Default Environment";
+"environment.copy.select" = "Select";
+"environment.copy.select.all" = "Select All";
+"environment.copy.selected" = "Selected";
+"environment.copy.sync.devices.help" = "Device types that are turned off won’t show this environment or be able to switch to it. Its data still syncs with iCloud and is available again once turned back on.";
+"environment.copy.sync.devices.section" = "iCloud Sync";
+"environment.copy.sync.devices.this.device" = "This Device";
+"environment.copy.sync.devices.title" = "Visible Device Types";
+"environment.copy.this.cannot.be.undone.all.home.pages.playback.progress.watched" = "This cannot be undone.
+
+All Discover pages, playback progress, watched records, watchlists, favorites, and other watch data in this environment will be deleted. Libraries, modules, and source collections used only here will also be deleted, without moving to the default environment.
+
+Libraries and modules still used elsewhere will remain. Only this environment’s playback data reporting is disabled; reporting and data in other environments remain unchanged. Trakt sync transfers to the default environment. Remote media files are not deleted. With cloud sync enabled, deletion syncs to other devices.
+
+If this environment is active, Rex will first switch to the default environment.";
+"environment.copy.ugreen" = "UGREEN";
+"environment.copy.unlock.viewing.environment" = "Unlock Viewing Environment";
+"environment.error.authentication.configuration.unavailable" = "This version cannot use Face ID to verify your identity. Update Rex and try again.";
+"environment.format.delete" = "Delete “%@”?";
+"environment.format.min" = "%lld min";
+"environment.pin.cancel" = "Cancel";
+"environment.pin.change" = "Change PIN";
+"environment.pin.confirm.message" = "Enter the PIN again to confirm";
+"environment.pin.confirm.placeholder" = "Enter again";
+"environment.pin.current.title" = "Enter Current PIN";
+"environment.pin.delete" = "Delete";
+"environment.pin.done" = "OK";
+"environment.pin.entry.message" = "Enter this environment’s 6-digit PIN";
+"environment.pin.format.entry.title" = "Unlock “%@”";
+"environment.pin.format.locked" = "Try again in %lld min";
+"environment.pin.locked.title" = "Too Many Attempts";
+"environment.pin.mismatch" = "The PINs don’t match. Set it again.";
+"environment.pin.placeholder" = "6 digits";
+"environment.pin.remove" = "Turn Off PIN";
+"environment.pin.remove.confirm.action" = "Turn Off";
+"environment.pin.remove.confirm.message" = "Devices without a passcode and Apple TV will no longer be able to unlock this environment with a PIN.";
+"environment.pin.remove.confirm.title" = "Turn Off PIN?";
+"environment.pin.row.help" = "Devices without a passcode and Apple TV can enter a PIN to unlock this environment.";
+"environment.pin.row.off" = "Off";
+"environment.pin.row.on" = "On";
+"environment.pin.row.title" = "PIN";
+"environment.pin.save" = "Save";
+"environment.pin.setup.message" = "Devices without a passcode and Apple TV can use this PIN to unlock this environment.";
+"environment.pin.setup.title" = "Set PIN";
+"environment.pin.storage.unavailable" = "Can’t verify the PIN right now. Try again later.";
+"environment.pin.unavailable.message" = "This device has no passcode. Turn on a passcode in Settings, or set a PIN for this environment in environment management on another device.";
+"environment.pin.unavailable.title" = "Can’t Verify Identity";
+"environment.pin.unlock" = "Unlock";
+"environment.pin.use" = "Use PIN";
+"environment.pin.wrong" = "Incorrect PIN. Try again.";
+"environment.unlock.cancel" = "Cancel";
+"environment.unlock.code.title" = "Verification Code";
+"environment.unlock.confirm.hint" = "Make sure the code matches the one on Apple TV";
+"environment.unlock.deny" = "Deny";
+"environment.unlock.disconnected" = "The iPhone or iPad disconnected";
+"environment.unlock.failed" = "Verification Failed";
+"environment.unlock.format.connecting" = "Found %@, connecting…";
+"environment.unlock.format.notification.body" = "Unlock “%@” – code %@";
+"environment.unlock.format.notification.title" = "%@ Requests Verification";
+"environment.unlock.format.quoted.name" = "“%@”";
+"environment.unlock.format.reason" = "%@ is requesting to unlock “%@”";
+"environment.unlock.format.request.title" = "%@ Requests Unlock";
+"environment.unlock.format.waiting" = "Waiting for %@ to confirm…";
+"environment.unlock.instruction" = "On your iPhone, open Rex from the Home Screen, check the code and verify
+If Rex is already open, go to the Home Screen and open it again";
+"environment.unlock.not.found" = "No iPhone or iPad found. Open Rex from the Home Screen on the other device and try again";
+"environment.unlock.searching" = "Searching for a nearby iPhone or iPad…
+Open Rex from the Home Screen on the other device";
+"environment.unlock.verify" = "Verify";

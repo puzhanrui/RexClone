@@ -1,0 +1,9 @@
+"app.action.addLibrary" = "Add Library";
+"app.action.search" = "Search";
+"app.search.chooseSources" = "Choose Search Sources";
+"app.search.person.role.director" = "Director";
+"app.search.person.role.lead" = "Lead";
+"app.tab.discover" = "Discover";
+"app.tab.library" = "Libraries";
+"app.tab.me" = "My";
+"app.tab.watching" = "Watching";

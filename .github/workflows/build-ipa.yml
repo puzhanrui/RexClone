@@ -1,0 +1,56 @@
+name: build-ipa
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned archive (iphoneos)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project RexClone.xcodeproj \
+            -scheme RexClone \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/RexClone.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM="" \
+            archive
+
+      - name: Package unsigned IPA
+        run: |
+          set -e
+          APP=$(find "$RUNNER_TEMP/RexClone.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -n 1)
+          echo "APP=$APP"
+          rm -rf "$RUNNER_TEMP/Payload"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -qry RexClone-unsigned.ipa Payload
+          mkdir -p "$GITHUB_WORKSPACE/build"
+          cp RexClone-unsigned.ipa "$GITHUB_WORKSPACE/build/RexClone-unsigned.ipa"
+          ls -lh "$GITHUB_WORKSPACE/build/RexClone-unsigned.ipa"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RexClone-unsigned-ipa
+          path: build/RexClone-unsigned.ipa
+          if-no-files-found: error

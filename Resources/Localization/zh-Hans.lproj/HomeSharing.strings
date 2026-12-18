@@ -1,0 +1,11 @@
+"home.sharing.configuration.failed" = "生成配置文件失败";
+"home.sharing.password.incorrect" = "密码错误";
+"home.sharing.password.verificationFailed" = "验证失败: %@";
+"home.sharing.path.characters" = "只能包含字母、数字、下划线和连字符";
+"home.sharing.path.checkFailed" = "检查失败，请重试";
+"home.sharing.path.empty" = "路径不能为空";
+"home.sharing.path.maximumLength" = "路径最多20个字符";
+"home.sharing.path.minimumLength" = "路径至少需要3个字符";
+"home.sharing.path.taken" = "该路径已被使用";
+"home.sharing.publish.failed" = "分享失败：%@";
+"home.sharing.upload.failed" = "上传失败";

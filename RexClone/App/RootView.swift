@@ -1,0 +1,202 @@
+import SwiftUI
+
+enum RexRoute: Equatable {
+    case detail(String)
+    case search
+    case module(String)
+    case stats
+    case pro
+    case playbackSettings
+    case appearance
+    case dataResources
+    case modulesSettings
+    case notifications
+    case proxy
+    case about
+    case feedback
+    case gift
+    case calendar
+    case history
+    case watchlist
+}
+
+final class RexRouter: ObservableObject {
+    @Published var route: RexRoute?
+    @Published var tab: RexTab = .discover
+
+    func push(_ route: RexRoute) {
+        self.route = route
+    }
+
+    func pop() {
+        route = nil
+    }
+}
+
+struct RootView: View {
+    @StateObject private var router = RexRouter()
+    @State private var highlightedTab: RexTab = .discover
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Group {
+                if let route = router.route {
+                    routeView(route)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                } else {
+                    tabView(router.tab)
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if router.route == nil {
+                RexDockBar(
+                    tab: $router.tab,
+                    dark: router.tab == .discover,
+                    accessorySymbol: accessorySymbol,
+                    onAccessory: accessoryAction
+                )
+            }
+        }
+        .environmentObject(router)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+    }
+
+    private var accessorySymbol: String {
+        switch router.tab {
+        case .discover: return "magnifyingglass"
+        case .me: return "square.and.pencil"
+        case .library: return "plus"
+        case .settings: return "gearshape"
+        }
+    }
+
+    private func accessoryAction() {
+        switch router.tab {
+        case .discover:
+            router.push(.search)
+        case .me:
+            router.push(.calendar)
+        case .library:
+            router.push(.modulesSettings)
+        case .settings:
+            router.push(.about)
+        }
+    }
+
+    @ViewBuilder
+    private func tabView(_ tab: RexTab) -> some View {
+        switch tab {
+        case .discover:
+            DiscoverView()
+        case .me:
+            MeView()
+        case .library:
+            LibraryView()
+        case .settings:
+            SettingsView()
+        }
+    }
+
+    @ViewBuilder
+    private func routeView(_ route: RexRoute) -> some View {
+        switch route {
+        case .detail(let id):
+            DetailView(item: RexCatalog.item(id: id))
+        case .search:
+            SearchView()
+        case .module(let id):
+            ModuleDetailView(module: RexCatalog.modules.first(where: { $0.id == id }) ?? RexCatalog.modules[0])
+        case .stats:
+            StatsView()
+        case .pro:
+            ProView()
+        case .playbackSettings:
+            PlaybackSettingsView()
+        case .appearance:
+            AppearanceView()
+        case .dataResources:
+            DataResourcesView()
+        case .modulesSettings:
+            ModulesSettingsView()
+        case .notifications:
+            NotificationsView()
+        case .proxy:
+            ProxyView()
+        case .about:
+            AboutView()
+        case .feedback:
+            FeedbackView()
+        case .gift:
+            GiftView()
+        case .calendar:
+            CalendarView()
+        case .history:
+            HistoryView()
+        case .watchlist:
+            WatchlistView()
+        }
+    }
+}
+
+// MARK: - Shared page chrome
+
+struct RexNavHeader: View {
+    let title: String
+    var showsBack: Bool = true
+    var trailing: String? = nil
+    var onTrailing: (() -> Void)? = nil
+    @EnvironmentObject private var router: RexRouter
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if showsBack {
+                Button(action: { router.pop() }) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(Color.white.opacity(0.8)))
+                }
+                .buttonStyle(.plain)
+            }
+            Text(title)
+                .font(.rex(22, .bold))
+                .foregroundColor(RexTheme.textPrimary)
+            Spacer()
+            if let trailing = trailing {
+                Button(action: { onTrailing?() }) {
+                    Text(trailing)
+                        .font(.rex(14, .medium))
+                        .foregroundColor(RexTheme.accent)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+struct RexEmptyState: View {
+    let symbol: String
+    let title: String
+    let message: String
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 30, weight: .medium))
+                .foregroundColor(RexTheme.textTertiary)
+            Text(title)
+                .font(.rex(15, .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+            Text(message)
+                .font(.rex(12.5, .regular))
+                .foregroundColor(RexTheme.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .padding(.horizontal, 16)
+    }
+}

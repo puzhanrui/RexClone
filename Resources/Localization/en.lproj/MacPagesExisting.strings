@@ -1,0 +1,60 @@
+"environment.copy.this.cannot.be.undone.all.home.pages.playback.progress.watched" = "This cannot be undone.
+
+All Discover pages, playback progress, watched records, watchlists, favorites, and other watch data in this environment will be deleted. Libraries, modules, and source collections used only here will also be deleted, without moving to the default environment.
+
+Libraries and modules still used elsewhere will remain. Only this environment’s playback data reporting is disabled; reporting and data in other environments remain unchanged. Trakt sync transfers to the default environment. Remote media files are not deleted. With cloud sync enabled, deletion syncs to other devices.
+
+If this environment is active, Rex will first switch to the default environment.";
+"homeEditor.copy.poster.collage.4x4" = "Poster Collage – 4×4";
+"library.delete.environment.message" = "This library will be removed from the current environment. If other environments still use it, the library and their data will be kept. If only this environment uses it, the library and its associated settings will be deleted. This cannot be undone.";
+"library.file.readFailed" = "Unable to read folder";
+"library.form.duplicate" = "This library already exists. A library with the same server and account can only be added once.";
+"library.form.passwordKeepHint" = "Leave blank to keep the current password";
+"library.scrapeFolder.title" = "Choose folders to scan";
+"library.traffic.always.visible" = "Always Show Account Traffic";
+"mac.browse.heroNext" = "Next Image";
+"mac.browse.heroPrevious" = "Previous Image";
+"mac.browse.peopleFailed" = "Unable to load people";
+"mac.discover.changeAvatar" = "Change Avatar";
+"mac.environment.chooseImage" = "Choose Image…";
+"mac.environment.editEllipsis" = "Edit…";
+"mac.homeConfigurations.deleteMessage" = "This action cannot be undone.";
+"mac.homeConfigurations.footer" = "Click to switch configurations; drag to reorder, or right-click to delete.";
+"mac.homeImport.importedSubtitle" = "Imported";
+"mac.pro.loadFailed" = "Unable to load purchase options";
+"mac.pro.processing" = "Processing…";
+"mac.search.clearKeyword" = "Clear";
+"mac.search.clearRecentKeywords" = "Clear Recent Searches";
+"mac.tracking.calendarEndHint" = "End of list. Right-click to view the show’s full calendar.";
+"mac.tracking.dropUndone" = "Show restored. You can set watchlist and reminders again.";
+"mac.tracking.favoriteEmpty" = "Right-click a title card to add it to favorites";
+"mac.tracking.nextMonth" = "Next Month";
+"mac.tracking.previousMonth" = "Previous Month";
+"mac.tracking.watchlistEmpty" = "Right-click a title card to add it to your watchlist";
+"pro.copy.3.000" = "3,000";
+"pro.copy.3.day.free.trial" = "3-Day Free Trial";
+"pro.copy.ai.file.recognition" = "AI File Recognition";
+"pro.copy.free.preview" = "Free Preview";
+"pro.copy.most.popular" = "Most Popular";
+"pro.copy.rex.is.still.completing.its.pro.features.all.features.are" = "Rex is still completing its Pro features. All features are currently free to try.";
+"pro.copy.then.20.00.per.year" = "Then $20.00 per year";
+"pro.loading.plans" = "Loading purchase plans…";
+"settings.environment.independent" = "Independent History";
+"settings.environment.playbackReporting" = "Playback Data Reporting";
+"settings.environment.removeModules" = "Remove from This Environment";
+"settings.environment.removeModulesMessage" = "Remove the selected modules or collections only from the environment being managed. Other environments, home configurations, and watch data are preserved. Modules added separately to this environment remain after a collection is removed.";
+"settings.environment.removeModulesTitle" = "Remove Selected Modules from This Environment?";
+"settings.environment.reportInEnvironment" = "Report from This Environment";
+"settings.environment.reportingConfirmation" = "Playback data reporting is already enabled in: %@.
+
+These environments will share this server account’s watch records. Playback progress and watched status from any of them will be reported to the server and synced to the others with reporting enabled. Continue Watching, watch history, and watched marks will appear across these environments.";
+"settings.environment.reportingEnableAnyway" = "Enable Anyway";
+"settings.environment.startBody" = "Start loading this library’s server watch history and reporting playback.";
+"settings.environment.stopBody" = "You can still watch. Reading and reporting server watch history will stop.";
+"settings.environment.syncHere" = "Report Data";
+"settings.environment.transferTitle" = "Move synchronization to this environment?";
+"settings.root.pro.subtitle" = "Thank you for supporting Rex.";
+"settings.root.pro.title" = "Rex PRO";
+"watching.copy.drop.show.explanation" = "Confirming hides the entire show from Continue Watching and the tracking calendar, and removes it from your watchlist. Watch history is kept.";
+"watching.copy.report.load.failed" = "Watch history is temporarily unavailable";
+"watching.copy.undo" = "Undo";

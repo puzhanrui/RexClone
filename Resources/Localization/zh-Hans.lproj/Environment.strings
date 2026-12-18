@@ -1,0 +1,81 @@
+"environment.copy.add.official.modules" = "添加官方模块";
+"environment.copy.authenticate.to.unlock.environment" = "验证身份以解锁环境";
+"environment.copy.auto.lock.in.background" = "后台自动锁定";
+"environment.copy.deselect.all" = "取消全选";
+"environment.copy.entry.and.locking" = "进入与锁定";
+"environment.copy.environment.deleted" = "环境已删除";
+"environment.copy.guangya.cloud.drive" = "光鸭云盘";
+"environment.copy.immediately" = "立刻";
+"environment.copy.local" = "本地";
+"environment.copy.never" = "从不";
+"environment.copy.not.selected" = "未选择";
+"environment.copy.open.this.environment.by.default" = "默认进入此环境";
+"environment.copy.return.to.default.environment" = "返回默认环境";
+"environment.copy.select" = "选择";
+"environment.copy.select.all" = "全选";
+"environment.copy.selected" = "已选择";
+"environment.copy.sync.devices.help" = "关闭的设备类型不显示此环境，也无法切换到它。环境数据仍随 iCloud 同步，重新开启后即可使用。";
+"environment.copy.sync.devices.section" = "iCloud 同步";
+"environment.copy.sync.devices.this.device" = "本机";
+"environment.copy.sync.devices.title" = "显示设备类型";
+"environment.copy.this.cannot.be.undone.all.home.pages.playback.progress.watched" = "此操作无法撤销。
+
+将删除此环境内的全部发现页、播放进度、已看记录、待看、收藏及其他观影数据。只属于此环境的资源库、模块及来源合集也会删除，不会转移到默认环境。
+
+其他环境仍在使用的资源库和模块会保留；只关闭本环境的播放数据上报，其他环境的上报与数据保持不变；Trakt 同步仍由默认环境接管。远程服务上的媒体文件不会删除。启用云同步后，删除也会同步到其他设备。
+
+如果正在使用此环境，将先切回默认环境。";
+"environment.copy.ugreen" = "绿联";
+"environment.copy.unlock.viewing.environment" = "解锁观影环境";
+"environment.error.authentication.configuration.unavailable" = "当前版本无法使用面容 ID 验证身份，请更新 Rex 后重试。";
+"environment.format.delete" = "删除“%@”？";
+"environment.format.min" = "%lld 分钟";
+"environment.pin.cancel" = "取消";
+"environment.pin.change" = "修改 PIN 码";
+"environment.pin.confirm.message" = "再次输入 PIN 码以确认";
+"environment.pin.confirm.placeholder" = "再次输入";
+"environment.pin.current.title" = "输入当前 PIN 码";
+"environment.pin.delete" = "删除";
+"environment.pin.done" = "好";
+"environment.pin.entry.message" = "输入此环境的 6 位 PIN 码";
+"environment.pin.format.entry.title" = "解锁「%@」";
+"environment.pin.format.locked" = "请在 %lld 分钟后再试";
+"environment.pin.locked.title" = "尝试次数过多";
+"environment.pin.mismatch" = "两次输入不一致，请重新设置";
+"environment.pin.placeholder" = "6 位数字";
+"environment.pin.remove" = "关闭 PIN 码";
+"environment.pin.remove.confirm.action" = "关闭";
+"environment.pin.remove.confirm.message" = "关闭后，未设置锁屏密码的设备和 Apple TV 将无法用 PIN 码解锁此环境。";
+"environment.pin.remove.confirm.title" = "关闭 PIN 码？";
+"environment.pin.row.help" = "未设置锁屏密码的设备和 Apple TV 可输入 PIN 码解锁此环境。";
+"environment.pin.row.off" = "未设置";
+"environment.pin.row.on" = "已设置";
+"environment.pin.row.title" = "PIN 码";
+"environment.pin.save" = "保存";
+"environment.pin.setup.message" = "未设置锁屏密码的设备和 Apple TV 可用此 PIN 码解锁这个环境。";
+"environment.pin.setup.title" = "设置 PIN 码";
+"environment.pin.storage.unavailable" = "暂时无法验证 PIN 码，请稍后再试。";
+"environment.pin.unavailable.message" = "这台设备未设置锁屏密码。请在系统设置中开启锁屏密码，或在其他设备的环境管理中为此环境设置 PIN 码。";
+"environment.pin.unavailable.title" = "无法验证身份";
+"environment.pin.unlock" = "解锁";
+"environment.pin.use" = "使用 PIN 码";
+"environment.pin.wrong" = "PIN 码错误，请重试";
+"environment.unlock.cancel" = "取消";
+"environment.unlock.code.title" = "验证码";
+"environment.unlock.confirm.hint" = "请确认 Apple TV 上显示的验证码一致";
+"environment.unlock.deny" = "拒绝";
+"environment.unlock.disconnected" = "iPhone 或 iPad 已断开连接";
+"environment.unlock.failed" = "验证失败";
+"environment.unlock.format.connecting" = "发现 %@，正在连接…";
+"environment.unlock.format.notification.body" = "请求解锁「%@」- 验证码 %@";
+"environment.unlock.format.notification.title" = "%@ 请求验证";
+"environment.unlock.format.quoted.name" = "「%@」";
+"environment.unlock.format.reason" = "%@ 请求解锁「%@」";
+"environment.unlock.format.request.title" = "%@ 请求解锁";
+"environment.unlock.format.waiting" = "等待 %@ 确认…";
+"environment.unlock.instruction" = "请在 iPhone 上从桌面打开 Rex 确认验证码并完成验证
+如已打开请先返回桌面再重新打开";
+"environment.unlock.not.found" = "未找到可用的 iPhone 或 iPad，请在其他设备上从桌面打开 Rex 后重试";
+"environment.unlock.searching" = "正在搜索附近的 iPhone/iPad…
+请在其他设备从桌面打开 Rex";
+"environment.unlock.verify" = "验证";

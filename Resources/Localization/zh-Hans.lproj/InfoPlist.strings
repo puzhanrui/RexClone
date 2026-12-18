@@ -1,0 +1,4 @@
+"NSDocumentsFolderUsageDescription" = "用于读取和保存 Rex 存放在“文稿”中的本机首页配置。";
+"NSFaceIDUsageDescription" = "Rex 使用面容 ID 验证你的身份，并解锁受保护的观影环境。";
+"NSLocalNetworkUsageDescription" = "Rex 使用局域网连接本地设备，并在你的设备之间传输资源库索引。";
+"NSPhotoLibraryAddUsageDescription" = "用于将视频截图保存到照片图库。";
