@@ -391,7 +391,7 @@ final class RexModuleEngine {
         var error: String?
     }
 
-    static func syncRequest(method: String, url: String, headersJSON: String, body: String, timeout: String, token: CancelToken? = nil, deadline: Date? = nil) -> String {
+    private static func syncRequest(method: String, url: String, headersJSON: String, body: String, timeout: String, token: CancelToken? = nil, deadline: Date? = nil) -> String {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let u = URL(string: trimmed) else {
             RexLog.warn(.network, "请求地址无效: \(url)")
