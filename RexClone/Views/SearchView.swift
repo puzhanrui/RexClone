@@ -1,4 +1,97 @@
 import SwiftUI
+import UIKit
+
+// MARK: - Douban search
+
+struct DoubanHit: Identifiable, Decodable, Equatable, Hashable {
+    let id: String
+    let title: String
+    let img: String?
+    let sub_title: String?
+    let year: String?
+    let episode: String?
+    let url: String?
+    let type: String?
+
+    var isCelebrity: Bool { type == "celebrity" }
+    var isSeries: Bool {
+        guard let episode = episode, !episode.isEmpty, episode != "0" else { return false }
+        return true
+    }
+    var yearText: String { (year?.isEmpty ?? true) ? "—" : (year ?? "—") }
+}
+
+enum DoubanSearchService {
+    static func suggest(_ query: String) async throws -> [DoubanHit] {
+        var comps = URLComponents(string: "https://movie.douban.com/j/subject_suggest")!
+        comps.queryItems = [URLQueryItem(name: "q", value: query)]
+        guard let url = comps.url else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        request.setValue("https://movie.douban.com/", forHTTPHeaderField: "Referer")
+        request.timeoutInterval = 15
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        return try JSONDecoder().decode([DoubanHit].self, from: data)
+    }
+}
+
+final class RexRemoteImageCache {
+    static let shared = RexRemoteImageCache()
+    private let cache = NSCache<NSString, UIImage>()
+
+    func image(for key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func store(_ image: UIImage, for key: String) {
+        cache.setObject(image, forKey: key as NSString)
+    }
+}
+
+struct RexRemoteImage: View {
+    let urlString: String?
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            Color(hex: 0x2E2A45)
+            if let image = image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "photo")
+                    .font(.system(size: 18))
+                    .foregroundColor(Color.white.opacity(0.35))
+            }
+        }
+        .task(id: urlString) {
+            await load()
+        }
+    }
+
+    private func load() async {
+        guard let urlString = urlString, !urlString.isEmpty else { return }
+        if let cached = RexRemoteImageCache.shared.image(for: urlString) {
+            image = cached
+            return
+        }
+        guard let url = URL(string: urlString) else { return }
+        var request = URLRequest(url: url)
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        request.setValue("https://movie.douban.com/", forHTTPHeaderField: "Referer")
+        request.timeoutInterval = 20
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let ui = UIImage(data: data) else { return }
+        RexRemoteImageCache.shared.store(ui, for: urlString)
+        image = ui
+    }
+}
+
+// MARK: - Search page
 
 struct SearchView: View {
     @EnvironmentObject private var router: RexRouter
@@ -8,6 +101,9 @@ struct SearchView: View {
     @State private var genreFilter = "不限"
     @State private var yearFilter = "不限"
     @State private var recentIDs: [String] = ["fanren", "doupo", "avengers5", "dune2", "interstellar"]
+    @State private var remoteHits: [DoubanHit] = []
+    @State private var isSearching = false
+    @State private var searchError: String?
     @FocusState private var searchFocused: Bool
 
     private let typeOptions = ["不限", "电影", "剧集"]
@@ -15,6 +111,8 @@ struct SearchView: View {
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    private var isRemoteSearch: Bool { !trimmedQuery.isEmpty }
 
     private var allGenres: [String] {
         var seen = Set<String>()
@@ -35,19 +133,12 @@ struct SearchView: View {
             seen.insert(item.year)
             out.append(String(item.year))
         }
+        for hit in remoteHits {
+            if let y = hit.year, !y.isEmpty, !out.contains(y) {
+                out.append(y)
+            }
+        }
         return out.sorted(by: >)
-    }
-
-    private func matchesQuery(_ item: MediaItem) -> Bool {
-        let q = trimmedQuery
-        if q.isEmpty { return true }
-        if item.title.localizedCaseInsensitiveContains(q) { return true }
-        if item.originalTitle.localizedCaseInsensitiveContains(q) { return true }
-        if q.localizedCaseInsensitiveContains(item.title) { return true }
-        if item.genres.contains(where: { $0.localizedCaseInsensitiveContains(q) }) { return true }
-        if item.cast.contains(where: { $0.localizedCaseInsensitiveContains(q) }) { return true }
-        if item.director.localizedCaseInsensitiveContains(q) { return true }
-        return false
     }
 
     private func matchesFilters(_ item: MediaItem) -> Bool {
@@ -59,17 +150,37 @@ struct SearchView: View {
     }
 
     private var movies: [MediaItem] {
-        RexCatalog.all.filter { $0.episodeCount <= 1 && matchesFilters($0) && matchesQuery($0) }
+        RexCatalog.all.filter { $0.episodeCount <= 1 && matchesFilters($0) }
     }
 
     private var series: [MediaItem] {
-        RexCatalog.all.filter { $0.episodeCount > 1 && matchesFilters($0) && matchesQuery($0) }
+        RexCatalog.all.filter { $0.episodeCount > 1 && matchesFilters($0) }
     }
 
     private var matchedPeople: [CastCredit] {
-        let q = trimmedQuery
-        if q.isEmpty { return Array(RexCatalog.people.prefix(8)) }
-        return RexCatalog.people.filter { $0.name.localizedCaseInsensitiveContains(q) }
+        Array(RexCatalog.people.prefix(8))
+    }
+
+    private var remoteMovies: [DoubanHit] {
+        remoteHits.filter { hit in
+            guard !hit.isCelebrity, !hit.isSeries else { return false }
+            if typeFilter == "剧集" { return false }
+            if yearFilter != "不限" && hit.year != yearFilter { return false }
+            return true
+        }
+    }
+
+    private var remoteSeries: [DoubanHit] {
+        remoteHits.filter { hit in
+            guard !hit.isCelebrity, hit.isSeries else { return false }
+            if typeFilter == "电影" { return false }
+            if yearFilter != "不限" && hit.year != yearFilter { return false }
+            return true
+        }
+    }
+
+    private var remotePeople: [DoubanHit] {
+        remoteHits.filter { $0.isCelebrity }
     }
 
     private var recentItems: [MediaItem] {
@@ -80,8 +191,8 @@ struct SearchView: View {
         trimmedQuery.isEmpty && typeFilter == "不限" && genreFilter == "不限" && yearFilter == "不限"
     }
 
-    private var showsPeopleSkeleton: Bool {
-        !trimmedQuery.isEmpty && matchedPeople.isEmpty
+    private var showsNoResult: Bool {
+        isRemoteSearch && !isSearching && searchError == nil && remoteHits.isEmpty
     }
 
     var body: some View {
@@ -93,43 +204,15 @@ struct SearchView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 22) {
-                        peopleSection
-                        movieSection
-                        tvSection
-                        if showsRecent {
-                            recentSection
-                        }
-                        if !trimmedQuery.isEmpty && movies.isEmpty && series.isEmpty && matchedPeople.isEmpty {
-                            VStack(spacing: 14) {
-                                Text("没有搜索到相关内容")
-                                    .font(.system(size: 14, weight: .medium))
-                                    .foregroundColor(RexTheme.textSecondary)
-                                    .frame(maxWidth: .infinity)
-                                Text("试试这些")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(RexTheme.textTertiary)
-                                    .frame(maxWidth: .infinity)
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 8) {
-                                        ForEach(["凡人修仙传", "斗破苍穹", "复仇者联盟", "沙丘"], id: \.self) { word in
-                                            Button {
-                                                query = word
-                                            } label: {
-                                                Text(word)
-                                                    .font(.system(size: 13, weight: .medium))
-                                                    .foregroundColor(RexTheme.textPrimary)
-                                                    .padding(.horizontal, 14)
-                                                    .frame(height: 34)
-                                                    .background(Capsule().fill(Color.white.opacity(0.6)))
-                                            }
-                                            .buttonStyle(.plain)
-                                        }
-                                    }
-                                    .padding(.horizontal, 18)
-                                }
+                        if isRemoteSearch {
+                            remoteContent
+                        } else {
+                            peopleSection
+                            movieSection
+                            tvSection
+                            if showsRecent {
+                                recentSection
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 30)
                         }
                         Spacer(minLength: 120)
                     }
@@ -145,6 +228,190 @@ struct SearchView: View {
                     .padding(.bottom, 8)
             }
         }
+        .task(id: trimmedQuery) {
+            await runSearch()
+        }
+    }
+
+    // MARK: - Remote search flow
+
+    @MainActor
+    private func runSearch() async {
+        let q = trimmedQuery
+        if q.isEmpty {
+            remoteHits = []
+            isSearching = false
+            searchError = nil
+            return
+        }
+        isSearching = true
+        searchError = nil
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        if Task.isCancelled { return }
+        do {
+            let hits = try await DoubanSearchService.suggest(q)
+            if Task.isCancelled { return }
+            remoteHits = hits
+        } catch {
+            if Task.isCancelled { return }
+            remoteHits = []
+            searchError = "搜索失败，请检查网络后重试"
+        }
+        isSearching = false
+    }
+
+    @ViewBuilder
+    private var remoteContent: some View {
+        if isSearching && remoteHits.isEmpty {
+            VStack(spacing: 10) {
+                ProgressView()
+                Text("正在搜索…")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 40)
+        } else if let error = searchError {
+            VStack(spacing: 12) {
+                Text(error)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                Button {
+                    Task { await runSearch() }
+                } label: {
+                    Text("重试")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .padding(.horizontal, 18)
+                        .frame(height: 34)
+                        .background(Capsule().fill(Color.white.opacity(0.7)))
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 40)
+        } else if showsNoResult {
+            VStack(spacing: 14) {
+                Text("没有搜索到相关内容")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .frame(maxWidth: .infinity)
+                Text("试试这些")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(RexTheme.textTertiary)
+                    .frame(maxWidth: .infinity)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(["凡人修仙传", "斗破苍穹", "复仇者联盟", "沙丘"], id: \.self) { word in
+                            Button {
+                                query = word
+                            } label: {
+                                Text(word)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundColor(RexTheme.textPrimary)
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 34)
+                                    .background(Capsule().fill(Color.white.opacity(0.6)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 30)
+        } else {
+            remotePeopleSection
+            if !remoteMovies.isEmpty {
+                remoteMediaSection(title: "电影", hits: remoteMovies)
+            }
+            if !remoteSeries.isEmpty {
+                remoteMediaSection(title: "电视剧", hits: remoteSeries)
+            }
+            if remoteHits.count > 0 && remoteMovies.isEmpty && remoteSeries.isEmpty && remotePeople.isEmpty {
+                Text("当前筛选条件下没有结果")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 30)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var remotePeopleSection: some View {
+        if !remotePeople.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("人物")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .padding(.horizontal, 18)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 22) {
+                        ForEach(remotePeople) { hit in
+                            Button {
+                                openDouban(hit)
+                            } label: {
+                                remotePersonCell(hit)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                }
+            }
+        }
+    }
+
+    private func remotePersonCell(_ hit: DoubanHit) -> some View {
+        VStack(spacing: 6) {
+            RexRemoteImage(urlString: hit.img)
+                .frame(width: 72, height: 72)
+                .clipShape(Circle())
+                .overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 2))
+
+            Text(hit.title)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundColor(RexTheme.textPrimary)
+                .lineLimit(1)
+                .frame(width: 84)
+            Text(hit.sub_title ?? "演员")
+                .font(.system(size: 11, weight: .regular))
+                .foregroundColor(RexTheme.textSecondary)
+                .lineLimit(1)
+        }
+    }
+
+    private func remoteMediaSection(title: String, hits: [DoubanHit]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Spacer()
+            }
+            .padding(.horizontal, 18)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(hits) { hit in
+                        Button {
+                            router.push(.remoteDetail(hit))
+                        } label: {
+                            DoubanResultCard(hit: hit)
+                        }
+                        .buttonStyle(RexPressStyle())
+                    }
+                }
+                .padding(.horizontal, 18)
+            }
+        }
+    }
+
+    private func openDouban(_ hit: DoubanHit) {
+        guard let urlString = hit.url, let url = URL(string: urlString) else { return }
+        UIApplication.shared.open(url)
     }
 
     // MARK: - Filters
@@ -184,7 +451,7 @@ struct SearchView: View {
         }
     }
 
-    // MARK: - People
+    // MARK: - People (local, empty query)
 
     private var peopleSection: some View {
         let people = matchedPeople
@@ -194,33 +461,13 @@ struct SearchView: View {
                 .foregroundColor(RexTheme.textPrimary)
                 .padding(.horizontal, 18)
 
-            if showsPeopleSkeleton {
+            ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 22) {
-                    ForEach(0..<3, id: \.self) { _ in
-                        VStack(spacing: 8) {
-                            Circle()
-                                .fill(Color.white.opacity(0.55))
-                                .frame(width: 72, height: 72)
-                            Capsule()
-                                .fill(Color.white.opacity(0.5))
-                                .frame(width: 48, height: 8)
-                            Capsule()
-                                .fill(Color.white.opacity(0.4))
-                                .frame(width: 36, height: 7)
-                        }
+                    ForEach(people) { person in
+                        personCell(person)
                     }
-                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 18)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 22) {
-                        ForEach(people) { person in
-                            personCell(person)
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                }
             }
         }
     }
@@ -247,7 +494,7 @@ struct SearchView: View {
         }
     }
 
-    // MARK: - Result sections
+    // MARK: - Local result sections
 
     @ViewBuilder
     private var movieSection: some View {
@@ -268,9 +515,6 @@ struct SearchView: View {
             HStack(spacing: 6) {
                 Text(title)
                     .font(.system(size: 19, weight: .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                Image(systemName: "arrow.up.arrow.down")
-                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(RexTheme.textPrimary)
                 Spacer()
             }
@@ -297,9 +541,6 @@ struct SearchView: View {
             HStack(spacing: 6) {
                 Text("最近打开")
                     .font(.system(size: 19, weight: .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                Image(systemName: "arrow.up.arrow.down")
-                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(RexTheme.textPrimary)
                 Spacer()
                 if !recentIDs.isEmpty {
@@ -396,7 +637,119 @@ struct SearchView: View {
     }
 }
 
-// MARK: - Result card
+// MARK: - Remote result card
+
+struct DoubanResultCard: View {
+    let hit: DoubanHit
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            RexRemoteImage(urlString: hit.img)
+                .frame(width: 76, height: 108)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(hit.title)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(1)
+                Text("\(hit.isSeries ? "剧集" : "电影") · \(hit.yearText) · 豆瓣")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .lineLimit(1)
+                if let sub = hit.sub_title, !sub.isEmpty, sub != hit.title {
+                    Text(sub)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .lineLimit(1)
+                }
+                if hit.isSeries, let ep = hit.episode, !ep.isEmpty {
+                    Text("共 \(ep) 集")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(RexTheme.textSecondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(11)
+        .frame(width: 292, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.66)))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(RexTheme.stroke, lineWidth: 1))
+    }
+}
+
+// MARK: - Remote detail
+
+struct RemoteDetailView: View {
+    let hit: DoubanHit
+    @EnvironmentObject private var router: RexRouter
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    RexNavHeader(title: hit.isSeries ? "剧集" : "电影")
+
+                    HStack(alignment: .top, spacing: 14) {
+                        RexRemoteImage(urlString: hit.img)
+                            .frame(width: 110, height: 156)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(hit.title)
+                                .font(.rex(20, .bold))
+                                .foregroundColor(RexTheme.textPrimary)
+                                .lineLimit(2)
+                            if let sub = hit.sub_title, !sub.isEmpty, sub != hit.title {
+                                Text(sub)
+                                    .font(.rex(13, .medium))
+                                    .foregroundColor(RexTheme.textSecondary)
+                                    .lineLimit(2)
+                            }
+                            Text("\(hit.isSeries ? "剧集" : "电影") · \(hit.yearText)")
+                                .font(.rex(12.5, .medium))
+                                .foregroundColor(RexTheme.textSecondary)
+                            if hit.isSeries, let ep = hit.episode, !ep.isEmpty {
+                                Text("共 \(ep) 集")
+                                    .font(.rex(12.5, .medium))
+                                    .foregroundColor(RexTheme.textSecondary)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(16)
+                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.7)))
+
+                    Button {
+                        openDouban()
+                    } label: {
+                        Text("在豆瓣查看")
+                            .font(.rex(15, .semibold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 48)
+                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.accent))
+                    }
+                    .buttonStyle(RexPressStyle())
+
+                    Spacer(minLength: 60)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+            }
+        }
+    }
+
+    private func openDouban() {
+        guard let urlString = hit.url, let url = URL(string: urlString) else { return }
+        UIApplication.shared.open(url)
+    }
+}
+
+// MARK: - Local result card
 
 struct SearchResultCard: View {
     let item: MediaItem

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Shared settings components
 
@@ -560,13 +561,68 @@ private struct ModuleSourceItem: Identifiable {
     let note: String?
 }
 
+private struct CustomModuleItem: Identifiable, Codable, Equatable {
+    let id: String
+    let name: String
+    let source: String
+}
+
+private struct SwipeToDeleteCard<Content: View>: View {
+    let onDelete: () -> Void
+    private let content: Content
+    @State private var offset: CGFloat = 0
+
+    init(onDelete: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        self.onDelete = onDelete
+        self.content = content()
+    }
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            Button(role: .destructive) {
+                withAnimation(.easeInOut(duration: 0.2)) { offset = 0 }
+                onDelete()
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("删除")
+                        .font(.rex(11, .semibold))
+                }
+                .foregroundColor(.white)
+                .frame(width: 76)
+                .frame(maxHeight: .infinity)
+                .background(Color(hex: 0xE8687A))
+            }
+            .buttonStyle(.plain)
+
+            content
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.9)))
+                .offset(x: offset)
+                .gesture(
+                    DragGesture(minimumDistance: 20)
+                        .onChanged { value in
+                            offset = min(0, max(-76, value.translation.width))
+                        }
+                        .onEnded { value in
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                offset = value.translation.width < -40 ? -76 : 0
+                            }
+                        }
+                )
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
 struct ModulesSettingsView: View {
     @EnvironmentObject private var router: RexRouter
     @State private var showAddSheet = false
-    @State private var showAddOptions = false
+    @State private var showFileImporter = false
     @State private var moduleURL = ""
     @State private var toast: String?
-    @State private var customModules: [String] = []
+    @State private var customModules: [CustomModuleItem] = []
+    @State private var deletedSourceNames: [String] = []
 
     private let sources: [ModuleSourceItem] = [
         ModuleSourceItem(
@@ -591,53 +647,28 @@ struct ModulesSettingsView: View {
 
     private let agreementText = "Rex 将主动审查模块及公开内容，并结合用户举报持续处理安全与内容违规问题。对确认违规恶意的模块及内容，Rex 将采取限制展示、屏蔽或下架等措施。如发现可疑内容，请通过「反馈中心」举报，并提供模块名称、来源及问题说明。添加第三方模块或填写账号信息前，请核实来源；使用服务时应遵守相关法律法规。"
 
+    private var visibleSources: [ModuleSourceItem] {
+        sources.filter { !deletedSourceNames.contains($0.name) }
+    }
+
     var body: some View {
         ZStack {
             RexPageBackground()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "模块", trailing: "添加") {
-                        showAddOptions = true
-                    }
+                    header
 
                     VStack(spacing: 12) {
-                        ForEach(sources) { source in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(source.name)
-                                    .font(.rex(15.5, .semibold))
-                                    .foregroundColor(RexTheme.textPrimary)
-                                Text(source.description)
-                                    .font(.rex(12, .regular))
-                                    .foregroundColor(RexTheme.textSecondary)
-                                Text("来源：\(source.url)")
-                                    .font(.rex(11, .regular))
-                                    .foregroundColor(RexTheme.textTertiary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                if let note = source.note {
-                                    Text(note)
-                                        .font(.rex(11, .regular))
-                                        .foregroundColor(Color(hex: 0xE8687A))
-                                        .padding(.top, 2)
-                                }
+                        ForEach(visibleSources) { source in
+                            SwipeToDeleteCard(onDelete: { deleteSource(source) }) {
+                                sourceCard(source)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14)
-                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
                         }
 
-                        ForEach(customModules, id: \.self) { url in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("自定义模块")
-                                    .font(.rex(15.5, .semibold))
-                                    .foregroundColor(RexTheme.textPrimary)
-                                Text("来源：\(url)")
-                                    .font(.rex(11, .regular))
-                                    .foregroundColor(RexTheme.textTertiary)
-                                    .fixedSize(horizontal: false, vertical: true)
+                        ForEach(customModules) { module in
+                            SwipeToDeleteCard(onDelete: { deleteCustom(module) }) {
+                                customCard(module)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(14)
-                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
                         }
                     }
 
@@ -671,14 +702,139 @@ struct ModulesSettingsView: View {
                 VStack { Spacer(); RexToast(text: toast).padding(.bottom, 48) }
             }
         }
-        .confirmationDialog("添加模块", isPresented: $showAddOptions, titleVisibility: .visible) {
-            Button("通过链接添加") { showAddSheet = true }
-            Button("添加文件") { showToast("请选择要添加的模块文件（演示）") }
-            Button("关闭", role: .cancel) {}
+        .onAppear { load() }
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.json, .plainText, .data]) { result in
+            handleFile(result)
         }
         .sheet(isPresented: $showAddSheet) {
             addModuleSheet
         }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Button {
+                router.pop()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Color.white.opacity(0.8)))
+            }
+            .buttonStyle(.plain)
+
+            Text("模块")
+                .font(.rex(22, .bold))
+                .foregroundColor(RexTheme.textPrimary)
+
+            Spacer()
+
+            Menu {
+                Button {
+                    showAddSheet = true
+                } label: {
+                    Label("通过链接添加", systemImage: "link")
+                }
+                Button {
+                    showFileImporter = true
+                } label: {
+                    Label("添加文件", systemImage: "doc")
+                }
+            } label: {
+                Image(systemName: "doc.badge.plus")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Color.white.opacity(0.8)))
+            }
+        }
+    }
+
+    private func sourceCard(_ source: ModuleSourceItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(source.name)
+                .font(.rex(15.5, .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+            Text(source.description)
+                .font(.rex(12, .regular))
+                .foregroundColor(RexTheme.textSecondary)
+            Text("来源：\(source.url)")
+                .font(.rex(11, .regular))
+                .foregroundColor(RexTheme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let note = source.note {
+                Text(note)
+                    .font(.rex(11, .regular))
+                    .foregroundColor(Color(hex: 0xE8687A))
+                    .padding(.top, 2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
+    }
+
+    private func customCard(_ module: CustomModuleItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(module.name)
+                .font(.rex(15.5, .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+            Text("自定义模块")
+                .font(.rex(12, .regular))
+                .foregroundColor(RexTheme.textSecondary)
+            Text("来源：\(module.source)")
+                .font(.rex(11, .regular))
+                .foregroundColor(RexTheme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
+    }
+
+    private func deleteSource(_ source: ModuleSourceItem) {
+        deletedSourceNames.append(source.name)
+        persist()
+        showToast("已删除模块源")
+    }
+
+    private func deleteCustom(_ module: CustomModuleItem) {
+        customModules.removeAll { $0.id == module.id }
+        persist()
+        showToast("已删除模块")
+    }
+
+    private func handleFile(_ result: Result<URL, Error>) {
+        guard let url = result.get() else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let content = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        guard !content.isEmpty else {
+            showToast("文件内容为空")
+            return
+        }
+        let name = url.lastPathComponent
+        customModules.append(CustomModuleItem(id: UUID().uuidString, name: name, source: "本地文件 · \(name)"))
+        persist()
+        showToast("已添加模块")
+    }
+
+    private func load() {
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: "rex.modules.custom.v1"),
+           let saved = try? JSONDecoder().decode([CustomModuleItem].self, from: data) {
+            customModules = saved
+        }
+        deletedSourceNames = defaults.stringArray(forKey: "rex.modules.deletedSources.v1") ?? []
+    }
+
+    private func persist() {
+        let defaults = UserDefaults.standard
+        if let data = try? JSONEncoder().encode(customModules) {
+            defaults.set(data, forKey: "rex.modules.custom.v1")
+        }
+        defaults.set(deletedSourceNames, forKey: "rex.modules.deletedSources.v1")
     }
 
     private var addModuleSheet: some View {
@@ -720,7 +876,13 @@ struct ModulesSettingsView: View {
                     Button {
                         let trimmed = moduleURL.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
-                        customModules.append(trimmed)
+                        let name = URL(string: trimmed)?.lastPathComponent ?? "自定义模块"
+                        customModules.append(CustomModuleItem(
+                            id: UUID().uuidString,
+                            name: name.isEmpty ? "自定义模块" : name,
+                            source: trimmed
+                        ))
+                        persist()
                         moduleURL = ""
                         showAddSheet = false
                         showToast("已添加模块")
@@ -994,7 +1156,7 @@ struct AboutView: View {
                         }
                         .frame(width: 84, height: 84)
 
-                        Text("版本：1.3 (11)")
+                        Text("版本：1.4 (12)")
                             .font(.rex(13, .medium))
                             .foregroundColor(RexTheme.textSecondary)
 
