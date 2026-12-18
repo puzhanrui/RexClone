@@ -250,10 +250,16 @@ final class RexSubscriptionStore: ObservableObject {
         // 模块搜索要逐个跑 JS 并访问各自站点，可能很慢：设总时限 + 单模块超时，
         // 并响应 Task 取消，避免切换搜索词时旧任务把整个搜索拖住。
         let deadline = Date().addingTimeInterval(20)
-        for pair in allWidgets where isEnabled(pair.widget) {
+        let enabled = allWidgets.filter { isEnabled($0.widget) }
+        RexLog.info(.module, "模块搜索 \"\(trimmed)\": \(enabled.count) 个启用模块")
+        for pair in enabled {
             if Task.isCancelled { break }
-            if deadline.timeIntervalSinceNow < 1.5 { break }
+            if deadline.timeIntervalSinceNow < 1.5 {
+                RexLog.warn(.module, "模块搜索达到总时限，提前结束")
+                break
+            }
             let widget = pair.widget
+            let started = Date()
             do {
                 let meta = try await metadata(for: widget)
                 if Task.isCancelled || deadline.timeIntervalSinceNow < 1.5 { break }
@@ -265,13 +271,19 @@ final class RexSubscriptionStore: ObservableObject {
                 params["wd"] = trimmed
                 let stepTimeout = min(timeout, max(2, deadline.timeIntervalSinceNow))
                 let items = try await RexModuleEngine.shared.runItems(source: src, functionName: fnName, params: params, timeout: stepTimeout)
+                let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+                RexLog.debug(.module, "\(widget.title): \(items.count) 条 (\(elapsed)ms)")
                 for item in items.prefix(20) {
                     hits.append(RexWidgetSearchHit(id: widget.url + "|" + item.id, widgetURL: widget.url, widgetTitle: widget.title, item: item))
                 }
             } catch {
+                if Task.isCancelled { break }
+                let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+                RexLog.warn(.module, "\(widget.title) 搜索失败 (\(elapsed)ms): \(error.localizedDescription)")
                 continue
             }
         }
+        RexLog.info(.module, "模块搜索 \"\(trimmed)\" 完成: \(hits.count) 条")
         return hits
     }
 

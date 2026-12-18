@@ -256,6 +256,8 @@ struct SearchView: View {
         widgetHits = []
         try? await Task.sleep(nanoseconds: 350_000_000)
         if Task.isCancelled { return }
+        let started = Date()
+        RexLog.info(.search, "搜索 \"\(q)\" 开始")
         // 豆瓣 + 猫源通常很快，先拿到先展示，不再被慢的模块搜索拖住
         async let doubanTask = Self.fetchDouban(q)
         async let catTask = CatSourceService.shared.search(q)
@@ -264,12 +266,16 @@ struct SearchView: View {
         remoteHits = douban ?? []
         catHits = cats
         isSearching = false
+        let firstMs = Int(Date().timeIntervalSince(started) * 1000)
+        RexLog.info(.search, "搜索 \"\(q)\" 首批: 豆瓣 \(douban?.count ?? 0) · 猫源 \(cats.count) · \(firstMs)ms")
 
         isSearchingModules = true
         let modules = await RexSubscriptionStore.shared.search(q)
         if Task.isCancelled { return }
         widgetHits = modules
         isSearchingModules = false
+        let totalMs = Int(Date().timeIntervalSince(started) * 1000)
+        RexLog.info(.search, "搜索 \"\(q)\" 完成: 模块 \(modules.count) · 总计 \(totalMs)ms")
         if douban == nil && cats.isEmpty && modules.isEmpty {
             searchError = "搜索失败，请检查网络后重试"
         } else {
@@ -281,6 +287,9 @@ struct SearchView: View {
         do {
             return try await DoubanSearchService.suggest(q)
         } catch {
+            if !Task.isCancelled {
+                RexLog.warn(.search, "豆瓣搜索失败 \"\(q)\": \(error.localizedDescription)")
+            }
             return nil
         }
     }

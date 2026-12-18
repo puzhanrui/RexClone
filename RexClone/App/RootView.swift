@@ -35,6 +35,7 @@ enum RexRoute: Equatable {
     case widgetDetail(String)
     case widgetRun(String, String)
     case widgetItem(String, RexWidgetItem)
+    case logs
 }
 
 final class RexRouter: ObservableObject {
@@ -183,6 +184,8 @@ struct RootView: View {
             ModuleWidgetRunView(widgetURL: url, moduleID: moduleID)
         case .widgetItem(let url, let item):
             ModuleWidgetItemView(widgetURL: url, item: item)
+        case .logs:
+            LogsView()
         }
     }
 }

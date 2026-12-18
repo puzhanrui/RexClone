@@ -63,6 +63,7 @@ struct SettingsView: View {
                     ])
 
                     settingsGroup(title: "应用", rows: [
+                        SettingsRowModel(symbol: "doc.text.magnifyingglass", title: "运行日志", detail: "调试与排错", route: .logs),
                         SettingsRowModel(symbol: "bubble.left.and.bubble.right", title: "反馈与改进", detail: nil, route: .feedback),
                         SettingsRowModel(symbol: "info.circle", title: "重新认识 Rex", detail: nil, route: .about)
                     ])

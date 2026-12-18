@@ -221,7 +221,9 @@ final class RexModuleEngine {
         ctx.evaluateScript(script)
         if let ex = ctx.exception {
             ctx.exception = nil
-            throw EngineError.js(ex.toString() ?? "JS 异常")
+            let message = ex.toString() ?? "JS 异常"
+            RexLog.error(.module, "JS 异常: \(message)")
+            throw EngineError.js(message)
         }
         let deadline = Date().addingTimeInterval(timeout)
         while true {
@@ -233,6 +235,7 @@ final class RexModuleEngine {
             if done { break }
             if Date() >= deadline {
                 ctx.evaluateScript("__rex.state.done = true; __rex.state.error = 'timeout';")
+                RexLog.warn(.module, "JS 执行超时（\(Int(timeout))s）")
                 throw EngineError.timeout
             }
             // 让出一点时间，JSC 在下一次脚本调用结束时排空 microtask 队列
@@ -249,7 +252,7 @@ final class RexModuleEngine {
 
     private func installBridges(_ ctx: JSContext) {
         let log: @convention(block) (String) -> Void = { msg in
-            NSLog("[RexJS] %@", msg)
+            RexLog.debug(.js, msg)
         }
         setBridge(ctx, name: "__nativeLog", block: log)
 
@@ -323,9 +326,11 @@ final class RexModuleEngine {
     static func syncRequest(method: String, url: String, headersJSON: String, body: String, timeout: String) -> String {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let u = URL(string: trimmed) else {
+            RexLog.warn(.network, "请求地址无效: \(url)")
             return errorJSON("bad url")
         }
         let t = min(max(Double(timeout) ?? 20, 1), 120)
+        let started = Date()
         var req = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: t + 3)
         let verb = method.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         req.httpMethod = verb.isEmpty ? "GET" : verb
@@ -365,10 +370,18 @@ final class RexModuleEngine {
         task.resume()
         if sem.wait(timeout: .now() + t + 5) == .timedOut {
             task.cancel()
+            RexLog.warn(.network, "请求超时 \(req.httpMethod ?? "GET") \(trimmed) \(Int(t))s")
             return errorJSON("timeout")
         }
+        let elapsed = Int(Date().timeIntervalSince(started) * 1000)
         if let err = box.error {
+            RexLog.warn(.network, "请求失败 \(req.httpMethod ?? "GET") \(trimmed) · \(err)")
             return errorJSON(err)
+        }
+        if (200..<300).contains(box.status) {
+            RexLog.debug(.network, "\(req.httpMethod ?? "GET") \(trimmed) -> \(box.status) \(elapsed)ms \(box.data.count)B")
+        } else {
+            RexLog.warn(.network, "请求异常 \(req.httpMethod ?? "GET") \(trimmed) -> HTTP \(box.status) \(elapsed)ms")
         }
         let text = decodeText(box.data)
         let payload: [String: Any] = [

@@ -74,11 +74,24 @@ final class CatSourceService {
         if let auth = auth {
             request.setValue(auth, forHTTPHeaderField: "Authorization")
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+        let started = Date()
+        let target = (url.host ?? "") + url.path
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            if (200..<300).contains(http.statusCode) {
+                RexLog.debug(.cat, "GET \(target) -> \(http.statusCode) \(elapsed)ms \(data.count)B")
+                return data
+            }
+            RexLog.warn(.cat, "GET \(target) -> HTTP \(http.statusCode) \(elapsed)ms")
             throw URLError(.badServerResponse)
+        } catch {
+            if (error as? URLError)?.code != .badServerResponse && !Task.isCancelled {
+                RexLog.warn(.cat, "请求失败 \(target): \(error.localizedDescription)")
+            }
+            throw error
         }
-        return data
     }
 
     // MARK: - 从 bundle 提取 MacCMS 接口
@@ -140,9 +153,13 @@ final class CatSourceService {
         }
         lock.unlock()
         guard let text = await jsSource(forRaw: raw) else { return nil }
+        let started = Date()
         let parsed = await Task.detached(priority: .userInitiated) {
             CatSourceBundle.parse(js: text)
         }.value
+        let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+        let host = URL(string: jsString)?.host ?? "猫源"
+        RexLog.info(.cat, "猫源解析 \(host): \(parsed.sites.count) 站源 · \(parsed.liveSites.count) 直播 · \(parsed.panEntries.count) 网盘登录 (\(elapsed)ms)")
         lock.lock()
         bundleCache[jsString] = parsed
         lock.unlock()
@@ -260,6 +277,7 @@ final class CatSourceService {
     func search(_ query: String) async -> [CatSourceHit] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
+        let started = Date()
         let cats: [RexResource] = await MainActor.run {
             RexResourceStore.shared.resources.filter { $0.kind == .catSource }
         }
@@ -287,13 +305,16 @@ final class CatSourceService {
         var unique: [CatSourceHit] = []
         for h in hits where seen.insert(h.id).inserted { unique.append(h) }
         let lower = q.lowercased()
-        return unique.sorted { a, b in
+        let sorted = unique.sorted { a, b in
             let ae = a.title.lowercased() == lower
             let be = b.title.lowercased() == lower
             if ae != be { return ae }
             if a.episodeCount != b.episodeCount { return a.episodeCount > b.episodeCount }
             return a.title < b.title
         }
+        let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+        RexLog.info(.cat, "猫源搜索 \"\(q)\": \(sorted.count) 条 · \(cats.count) 个猫源 · \(elapsed)ms")
+        return sorted
     }
 
     func hits(forTitle title: String) async -> [CatSourceHit] {
@@ -315,7 +336,10 @@ final class CatSourceService {
         ])
         comps?.queryItems = items
         guard let url = comps?.url, let data = try? await Self.fetch(url, auth: nil, timeout: 12) else { return nil }
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            RexLog.warn(.cat, "MacCMS 响应非 JSON: \(comps?.host ?? endpoint)")
+            return nil
+        }
         guard let list = json["list"] as? [[String: Any]] else { return nil }
         return list
     }
