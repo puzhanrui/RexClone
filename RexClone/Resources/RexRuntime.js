@@ -1154,11 +1154,73 @@
   if (typeof global.self === 'undefined') global.self = global;
   if (typeof global.navigator === 'undefined') global.navigator = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1' };
 
+  // ===================== ES 兼容层（iOS 15 JSC） =====================
+  if (!Array.prototype.at) {
+    Object.defineProperty(Array.prototype, 'at', {
+      value: function (n) {
+        var len = this.length >>> 0;
+        var k = Math.trunc(Number(n) || 0);
+        if (k < 0) k = len + k;
+        if (k < 0 || k >= len) return undefined;
+        return this[k];
+      }, writable: true, configurable: true
+    });
+  }
+  if (!String.prototype.at) {
+    Object.defineProperty(String.prototype, 'at', {
+      value: function (n) {
+        var s = String(this), len = s.length;
+        var k = Math.trunc(Number(n) || 0);
+        if (k < 0) k = len + k;
+        if (k < 0 || k >= len) return undefined;
+        var c = s.charCodeAt(k);
+        if (c >= 0xD800 && c <= 0xDBFF && k + 1 < len) return s.substr(k, 2);
+        return s.charAt(k);
+      }, writable: true, configurable: true
+    });
+  }
+  if (!Object.hasOwn) {
+    Object.hasOwn = function (obj, key) { return Object.prototype.hasOwnProperty.call(Object(obj), key); };
+  }
+
+  // 去掉 JSC(15.x) 不支持的正则后行断言 (?<!...) / (?<=...)
+  function stripLookbehind(pattern) {
+    if (typeof pattern !== 'string' || pattern.indexOf('(?<') < 0) return pattern;
+    var out = '', i = 0, n = pattern.length;
+    while (i < n) {
+      if (pattern.charAt(i) === '\\') { out += pattern.substr(i, 2); i += 2; continue; }
+      var head = pattern.substr(i, 4);
+      if (head === '(?<!' || head === '(?<=') {
+        var depth = 1, j = i + 4, inClass = false;
+        while (j < n && depth > 0) {
+          var ch = pattern.charAt(j);
+          if (ch === '\\') { j += 2; continue; }
+          if (inClass) { if (ch === ']') inClass = false; }
+          else if (ch === '[') inClass = true;
+          else if (ch === '(') depth++;
+          else if (ch === ')') depth--;
+          j++;
+        }
+        i = j;
+        continue;
+      }
+      out += pattern.charAt(i);
+      i++;
+    }
+    return out;
+  }
+  function RegExpShim(pattern, flags) {
+    if (typeof pattern === 'string') pattern = stripLookbehind(pattern);
+    return new RegExp(pattern, flags);
+  }
+  RegExpShim.prototype = RegExp.prototype;
+
   // ===================== module runner =====================
   function compileModule(src) {
+    src = stripLookbehind(src);
     var wrapper = src + '\n;return { meta: (typeof WidgetMetadata !== "undefined" ? WidgetMetadata : null), get: function (n) { try { return eval(n); } catch (e) { return undefined; } }, has: function (n) { try { return typeof eval(n) === "function"; } catch (e) { return false; } } };';
-    var factory = new Function('Widget', 'console', wrapper);
-    return factory(Widget, consoleShim);
+    var factory = new Function('Widget', 'console', 'RegExp', wrapper);
+    return factory(Widget, consoleShim, RegExpShim);
   }
 
   var state = { done: false, result: '', error: '' };
@@ -1213,10 +1275,12 @@
     },
     evalRaw: function (code) {
       track((function () {
-        try { return Promise.resolve((new Function(code))()); }
+        try { return Promise.resolve((new Function('RegExp', stripLookbehind(code)))(RegExpShim)); }
         catch (e) { return Promise.reject(e); }
       })());
     },
+    stripLookbehind: stripLookbehind,
+    RegExpShim: RegExpShim,
     base64Encode: function (s) { return bytesToBase64(utf8Encode(String(s))); },
     base64Decode: function (s) { return utf8Decode(base64ToBytes(String(s))); },
     md5: md5,

@@ -137,9 +137,10 @@
 
   // ---- 爬虫运行 ----
   function compileSpider(src) {
+    src = runtime.stripLookbehind ? runtime.stripLookbehind(src) : src;
     var wrapper = src + '\n;return { home: (typeof home === "function" ? home : null), homeVod: (typeof homeVod === "function" ? homeVod : null), category: (typeof category === "function" ? category : null), detail: (typeof detail === "function" ? detail : null), play: (typeof play === "function" ? play : null), search: (typeof search === "function" ? search : null), init: (typeof init === "function" ? init : null), rule: (typeof rule !== "undefined" ? rule : null) };';
-    var factory = new Function('req', 'pdfh', 'pdfa', 'pd', 'base64', 'md5', 'local', 'batchFetch', 'getProxy', 'aes', wrapper);
-    return factory(req, pdfh, pdfa, pd, base64, runtime.md5, local, batchFetch, getProxy, aes);
+    var factory = new Function('req', 'pdfh', 'pdfa', 'pd', 'base64', 'md5', 'local', 'batchFetch', 'getProxy', 'aes', 'RegExp', wrapper);
+    return factory(req, pdfh, pdfa, pd, base64, runtime.md5, local, batchFetch, getProxy, aes, runtime.RegExpShim || RegExp);
   }
 
   var spider = null;

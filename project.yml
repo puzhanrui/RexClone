@@ -26,8 +26,8 @@ targets:
       properties:
         CFBundleDisplayName: RexClone
         CFBundleName: RexClone
-        CFBundleShortVersionString: "1.7"
-        CFBundleVersion: "15"
+        CFBundleShortVersionString: "1.8"
+        CFBundleVersion: "16"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         UILaunchScreen: {}
@@ -43,8 +43,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.rexclone
-        MARKETING_VERSION: "1.7"
-        CURRENT_PROJECT_VERSION: 15
+        MARKETING_VERSION: "1.8"
+        CURRENT_PROJECT_VERSION: 16
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         IPHONEOS_DEPLOYMENT_TARGET: "15.0"

@@ -697,16 +697,18 @@ struct ModulesSettingsView: View {
                     }
                     .buttonStyle(RexPressStyle())
 
-                    VStack(spacing: 12) {
+                    RexSettingsSectionTitle(text: "模块源")
+
+                    VStack(spacing: 10) {
                         ForEach(visibleSources) { source in
                             SwipeToDeleteCard(onDelete: { deleteSource(source) }) {
-                                sourceCard(source)
+                                sourceRow(source)
                             }
                         }
 
                         ForEach(customModules) { module in
                             SwipeToDeleteCard(onDelete: { deleteCustom(module) }) {
-                                customCard(module)
+                                customRow(module)
                             }
                         }
                     }
@@ -790,54 +792,82 @@ struct ModulesSettingsView: View {
         }
     }
 
-    private func sourceCard(_ source: ModuleSourceItem) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(source.name)
-                .font(.rex(15.5, .semibold))
-                .foregroundColor(RexTheme.textPrimary)
-            Text(source.description)
-                .font(.rex(12, .regular))
-                .foregroundColor(RexTheme.textSecondary)
-            Text("来源：\(maskedURL(source.url))")
-                .font(.rex(11, .regular))
-                .foregroundColor(RexTheme.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let note = source.note {
-                Text(note)
-                    .font(.rex(11, .regular))
-                    .foregroundColor(Color(hex: 0xE8687A))
-                    .padding(.top, 2)
+    private func sourceRow(_ source: ModuleSourceItem) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(RexTheme.accent.opacity(0.12))
+                Image(systemName: source.description.contains("猫源") ? "pawprint.fill" : "shippingbox.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(RexTheme.accent)
             }
+            .frame(width: 40, height: 40)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(source.name)
+                    .font(.rex(15, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(1)
+                Text(source.description)
+                    .font(.rex(12, .regular))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .lineLimit(1)
+                Text(maskedURL(source.url))
+                    .font(.rex(10.5, .regular))
+                    .foregroundColor(RexTheme.textTertiary)
+                    .lineLimit(1)
+                if let note = source.note {
+                    Text(note)
+                        .font(.rex(10.5, .medium))
+                        .foregroundColor(Color(hex: 0xE8687A))
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
     }
 
-    private func customCard(_ module: CustomModuleItem) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(module.name)
-                .font(.rex(15.5, .semibold))
-                .foregroundColor(RexTheme.textPrimary)
-            Text("自定义模块")
-                .font(.rex(12, .regular))
-                .foregroundColor(RexTheme.textSecondary)
-            Text("来源：\(maskedURL(module.source))")
-                .font(.rex(11, .regular))
-                .foregroundColor(RexTheme.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
+    private func customRow(_ module: CustomModuleItem) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color(hex: 0x7A5AF8).opacity(0.12))
+                Image(systemName: "doc.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Color(hex: 0x7A5AF8))
+            }
+            .frame(width: 40, height: 40)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(module.name)
+                    .font(.rex(15, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(1)
+                Text("自定义模块")
+                    .font(.rex(12, .regular))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .lineLimit(1)
+                Text(maskedURL(module.source))
+                    .font(.rex(10.5, .regular))
+                    .foregroundColor(RexTheme.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
     }
 
+    /// 只把账号密码替换成圆点，避免 URLComponents 把 "••••" 再 percent-encode 成一大串 %E2%80%A2。
     private func maskedURL(_ raw: String) -> String {
-        guard var comps = URLComponents(string: raw) else { return raw }
-        if comps.user != nil || comps.password != nil {
-            comps.user = "••••"
-            comps.password = "••••"
-            return comps.string ?? raw
+        guard let schemeRange = raw.range(of: "://") else { return raw }
+        let rest = raw[schemeRange.upperBound...]
+        if let at = rest.firstIndex(of: "@") {
+            return String(raw[..<schemeRange.upperBound]) + "••••@" + rest[rest.index(after: at)...]
         }
         return raw
     }
@@ -1219,6 +1249,14 @@ struct AboutView: View {
     @EnvironmentObject private var router: RexRouter
     @State private var toast: String?
 
+    /// 从 Info.plist 读取真实版本，避免硬编码与打包版本不一致
+    private var appVersionText: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "—"
+        let build = info?["CFBundleVersion"] as? String ?? "—"
+        return "\(short) (\(build))"
+    }
+
     var body: some View {
         ZStack {
             RexPageBackground()
@@ -1239,7 +1277,7 @@ struct AboutView: View {
                         }
                         .frame(width: 84, height: 84)
 
-                        Text("版本：1.5 (13)")
+                        Text("版本：\(appVersionText)")
                             .font(.rex(13, .medium))
                             .foregroundColor(RexTheme.textSecondary)
 

@@ -57,29 +57,42 @@ struct LibraryView: View {
             }
             .padding(.top, 4)
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 12)], spacing: 12) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(enabledWidgets) { widget in
                     Button {
                         router.push(.widgetDetail(widget.url))
                     } label: {
-                        VStack(spacing: 8) {
+                        HStack(spacing: 10) {
                             RexRemoteImage(urlString: widget.icon)
-                                .frame(width: 52, height: 52)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            Text(widget.title.isEmpty ? widget.id : widget.title)
-                                .font(.rex(12, .medium))
-                                .foregroundColor(RexTheme.textPrimary)
-                                .lineLimit(1)
+                                .frame(width: 44, height: 44)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(widget.title.isEmpty ? widget.id : widget.title)
+                                    .font(.rex(13.5, .semibold))
+                                    .foregroundColor(RexTheme.textPrimary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                Text(widgetSubtitle(widget))
+                                    .font(.rex(10.5, .regular))
+                                    .foregroundColor(RexTheme.textTertiary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .padding(.horizontal, 6)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.7)))
                     }
                     .buttonStyle(RexPressStyle())
                 }
             }
         }
+    }
+
+    private func widgetSubtitle(_ widget: RexSubscriptionWidget) -> String {
+        if !widget.summary.isEmpty { return widget.summary }
+        if !widget.version.isEmpty { return "v\(widget.version)" }
+        return widget.author
     }
 
     private var header: some View {

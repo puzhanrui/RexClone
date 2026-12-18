@@ -116,12 +116,7 @@ final class CatSourceService {
             return cached
         }
         lock.unlock()
-        guard let (_, auth) = Self.splitCredentials(resource.address),
-              let jsURL = URL(string: jsString),
-              let data = try? await Self.fetch(jsURL, auth: auth) else {
-            return []
-        }
-        let text = String(data: data, encoding: .utf8) ?? ""
+        guard let text = await jsSource(forRaw: resource.address) else { return [] }
         let found = Self.extractMacCMSURLs(from: text)
         lock.lock()
         endpointCache[jsString] = found
@@ -131,11 +126,20 @@ final class CatSourceService {
 
     // MARK: - TVBox / CatVod JS 猫源
 
+    /// 网页版猫源 bundle（唐三 / 豆儿）里也有 UI 用的 `function search`，不能只凭单个函数名判定为 TVBox 爬虫。
+    /// 真正的爬虫会同时导出多个入口（home / category / detail / play / search 等）。
     static func looksLikeCatVodJS(_ text: String) -> Bool {
-        let pattern = "(?:function\\s+(?:home|homeVod|category|detail|play|search)\\b)|(?:(?:home|homeVod|category|detail|play|search)\\s*[:=]\\s*(?:async\\s*)?function)"
+        let pattern = "(?:function\\s+(home|homeVod|category|detail|play|search)\\b)|(?:(home|homeVod|category|detail|play|search)\\s*[:=]\\s*(?:async\\s*)?function)"
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
         let ns = text as NSString
-        return regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) != nil
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        var names = Set<String>()
+        for m in matches {
+            for i in 1...2 where m.range(at: i).location != NSNotFound {
+                names.insert(ns.substring(with: m.range(at: i)))
+            }
+        }
+        return names.count >= 2
     }
 
     private func jsSource(forRaw raw: String) async -> String? {
@@ -186,7 +190,7 @@ final class CatSourceService {
         let raw = String(hit.endpoint.dropFirst("catvod:".count))
         guard let src = await jsSource(forRaw: raw) else { return nil }
         guard let list = await catvodList(src: src, action: "detail", args: [hit.vodID]),
-              let dict = list.first(where: { "\($0["vod_id"] ?? $0["id"] ?? "")" == hit.vodID }) ?? list.first else {
+              let dict = list.first(where: { (($0["vod_id"] as? String) ?? ($0["id"] as? String) ?? "") == hit.vodID }) ?? list.first else {
             return nil
         }
         return makeHit(dict, sourceName: hit.sourceName, endpoint: hit.endpoint, fallback: hit)
@@ -239,13 +243,14 @@ final class CatSourceService {
         for resource in cats {
             if Self.macCMSBase(from: resource.address) == nil,
                let text = await jsSource(for: resource),
-               Self.looksLikeCatVodJS(text) {
-                if let list = await catvodList(src: text, action: "search", args: [q]) {
-                    let endpoint = "catvod:" + resource.address
-                    hits.append(contentsOf: list.map { makeHit($0, sourceName: resource.name, endpoint: endpoint) })
-                }
+               Self.looksLikeCatVodJS(text),
+               let list = await catvodList(src: text, action: "search", args: [q]),
+               !list.isEmpty {
+                let endpoint = "catvod:" + resource.address
+                hits.append(contentsOf: list.map { makeHit($0, sourceName: resource.name, endpoint: endpoint) })
                 continue
             }
+            // 网页版猫源 bundle（唐三 / 豆儿）：脚本里没有 TVBox 爬虫入口，改为提取内嵌的 MacCMS 采集接口
             let eps = await endpoints(for: resource)
             for endpoint in eps {
                 guard let list = await fetchList(endpoint: endpoint, query: q) else { continue }
