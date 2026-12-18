@@ -76,22 +76,18 @@ struct RootView: View {
     private var accessorySymbol: String {
         switch router.tab {
         case .discover: return "magnifyingglass"
-        case .me: return "square.and.pencil"
-        case .library: return "plus"
-        case .settings: return "gearshape"
+        case .me: return "magnifyingglass"
+        case .library: return "rectangle.stack.badge.plus"
+        case .settings: return "magnifyingglass"
         }
     }
 
     private func accessoryAction() {
         switch router.tab {
-        case .discover:
+        case .discover, .me, .settings:
             router.push(.search)
-        case .me:
-            router.push(.calendar)
         case .library:
             router.push(.addResource)
-        case .settings:
-            router.push(.about)
         }
     }
 

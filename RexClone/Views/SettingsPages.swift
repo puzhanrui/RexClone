@@ -994,7 +994,7 @@ struct AboutView: View {
                         }
                         .frame(width: 84, height: 84)
 
-                        Text("版本：1.2 (10)")
+                        Text("版本：1.3 (11)")
                             .font(.rex(13, .medium))
                             .foregroundColor(RexTheme.textSecondary)
 

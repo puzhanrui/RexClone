@@ -103,72 +103,81 @@ struct RexDockBar: View {
     var accessorySymbol: String
     var onAccessory: () -> Void
 
+    private var selectedFill: Color {
+        dark ? Color.white.opacity(0.16) : Color(hex: 0xDEDDE4)
+    }
+
+    private var capsuleFill: Color {
+        dark ? Color.white.opacity(0.10) : Color.white.opacity(0.86)
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 0) {
-                ForEach(RexTab.allCases) { item in
-                    Button {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                            tab = item
-                        }
-                    } label: {
-                        VStack(spacing: 5) {
-                            if item == .discover {
-                                dinoAvatar
-                            } else {
-                                Image(systemName: item.symbol)
-                                    .font(.system(size: 23, weight: .semibold))
-                                    .foregroundColor(item == tab ? (dark ? .white : RexTheme.textPrimary) : (dark ? .white.opacity(0.75) : RexTheme.textSecondary))
-                                    .frame(height: 28)
-                            }
-                            Text(item.title)
-                                .font(.system(size: 11.5, weight: item == tab ? .semibold : .medium))
-                                .foregroundColor(item == tab ? (dark ? .white : RexTheme.textPrimary) : (dark ? .white.opacity(0.7) : RexTheme.textSecondary))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(
-                            Capsule().fill(item == tab
-                                ? (dark ? Color.white.opacity(0.16) : Color(hex: 0xDEDDE4))
-                                : Color.clear)
-                        )
-                        .contentShape(Rectangle())
+        HStack(spacing: 0) {
+            ForEach(RexTab.allCases) { item in
+                Button {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                        tab = item
                     }
-                    .buttonStyle(.plain)
+                } label: {
+                    VStack(spacing: 3) {
+                        if item == .discover {
+                            dinoAvatar
+                        } else {
+                            Image(systemName: item.symbol)
+                                .font(.system(size: 21, weight: .semibold))
+                                .foregroundColor(item == tab ? (dark ? .white : RexTheme.textPrimary) : (dark ? .white.opacity(0.75) : RexTheme.textSecondary))
+                                .frame(height: 26)
+                        }
+                        Text(item.title)
+                            .font(.system(size: 10.5, weight: item == tab ? .semibold : .medium))
+                            .foregroundColor(item == tab ? (dark ? .white : RexTheme.textPrimary) : (dark ? .white.opacity(0.7) : RexTheme.textSecondary))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 54)
+                    .background(
+                        Capsule()
+                            .fill(item == tab ? selectedFill : Color.clear)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                    )
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
-            .padding(6)
-            .background(
-                Capsule().fill(dark ? Color.white.opacity(0.10) : Color.white.opacity(0.86))
-            )
-            .overlay(
-                Capsule().stroke(Color.white.opacity(dark ? 0.12 : 0.7), lineWidth: 1)
-            )
 
             Button(action: onAccessory) {
                 Image(systemName: accessorySymbol)
                     .font(.system(size: 21, weight: .semibold))
                     .foregroundColor(dark ? .white : RexTheme.textPrimary)
-                    .frame(width: 56, height: 56)
-                    .background(
-                        Circle().fill(dark ? Color.white.opacity(0.10) : Color.white.opacity(0.86))
-                    )
-                    .overlay(
-                        Circle().stroke(Color.white.opacity(dark ? 0.12 : 0.7), lineWidth: 1)
-                    )
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 54)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(RexPressStyle())
+            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(Capsule().fill(capsuleFill))
+        .overlay(Capsule().stroke(Color.white.opacity(dark ? 0.12 : 0.7), lineWidth: 1))
+        .padding(.horizontal, 22)
         .padding(.bottom, 6)
     }
 
     private var dinoAvatar: some View {
-        ZStack {
-            Circle().fill(Color(hex: 0x2F6BFF))
-            RexDinoBadge(asset: "RexDinoIcon-blue-medium-light.png", size: 28)
+        Group {
+            if let ui = RexArtLoader.image(named: "RexDinoTabAvatar.png") {
+                Image(uiImage: ui)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    Circle().fill(Color(hex: 0x2F6BFF))
+                    RexDinoBadge(asset: "RexDinoIcon-blue-medium-light.png", size: 28)
+                }
+            }
         }
         .frame(width: 28, height: 28)
+        .clipShape(Circle())
     }
 }
 
