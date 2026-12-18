@@ -29,6 +29,11 @@ enum RexRoute: Equatable {
     case remoteDetail(DoubanHit)
     case catDetail(CatSourceHit)
     case player(url: String, title: String)
+    case subscriptions
+    case subscriptionDetail(String)
+    case widgetDetail(String)
+    case widgetRun(String, String)
+    case widgetItem(String, RexWidgetItem)
 }
 
 final class RexRouter: ObservableObject {
@@ -165,6 +170,16 @@ struct RootView: View {
             CatDetailView(hit: hit)
         case .player(let url, let title):
             PlayerView(urlString: url, title: title)
+        case .subscriptions:
+            ModuleSubscriptionsView()
+        case .subscriptionDetail(let url):
+            ModuleSubscriptionDetailView(subscriptionURL: url)
+        case .widgetDetail(let url):
+            ModuleWidgetDetailView(widgetURL: url)
+        case .widgetRun(let url, let moduleID):
+            ModuleWidgetRunView(widgetURL: url, moduleID: moduleID)
+        case .widgetItem(let url, let item):
+            ModuleWidgetItemView(widgetURL: url, item: item)
         }
     }
 }

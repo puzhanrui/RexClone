@@ -103,6 +103,7 @@ struct SearchView: View {
     @State private var recentIDs: [String] = ["fanren", "doupo", "avengers5", "dune2", "interstellar"]
     @State private var remoteHits: [DoubanHit] = []
     @State private var catHits: [CatSourceHit] = []
+    @State private var widgetHits: [RexWidgetSearchHit] = []
     @State private var isSearching = false
     @State private var searchError: String?
     @FocusState private var searchFocused: Bool
@@ -193,7 +194,7 @@ struct SearchView: View {
     }
 
     private var showsNoResult: Bool {
-        isRemoteSearch && !isSearching && searchError == nil && remoteHits.isEmpty && catHits.isEmpty
+        isRemoteSearch && !isSearching && searchError == nil && remoteHits.isEmpty && catHits.isEmpty && widgetHits.isEmpty
     }
 
     var body: some View {
@@ -242,6 +243,7 @@ struct SearchView: View {
         if q.isEmpty {
             remoteHits = []
             catHits = []
+            widgetHits = []
             isSearching = false
             searchError = nil
             return
@@ -252,11 +254,13 @@ struct SearchView: View {
         if Task.isCancelled { return }
         async let doubanTask = Self.fetchDouban(q)
         async let catTask = CatSourceService.shared.search(q)
-        let (douban, cats) = await (doubanTask, catTask)
+        async let moduleTask = RexSubscriptionStore.shared.search(q)
+        let (douban, cats, modules) = await (doubanTask, catTask, moduleTask)
         if Task.isCancelled { return }
         remoteHits = douban ?? []
         catHits = cats
-        if douban == nil && cats.isEmpty {
+        widgetHits = modules
+        if douban == nil && cats.isEmpty && modules.isEmpty {
             searchError = "搜索失败，请检查网络后重试"
         } else {
             searchError = nil
@@ -334,6 +338,9 @@ struct SearchView: View {
             .frame(maxWidth: .infinity)
             .padding(.top, 30)
         } else {
+            if !widgetHits.isEmpty {
+                moduleSection
+            }
             if !catHits.isEmpty {
                 catSection
             }
@@ -344,12 +351,56 @@ struct SearchView: View {
             if !remoteSeries.isEmpty {
                 remoteMediaSection(title: "电视剧", hits: remoteSeries)
             }
-            if remoteHits.count > 0 && remoteMovies.isEmpty && remoteSeries.isEmpty && remotePeople.isEmpty && catHits.isEmpty {
+            if remoteHits.count > 0 && remoteMovies.isEmpty && remoteSeries.isEmpty && remotePeople.isEmpty && catHits.isEmpty && widgetHits.isEmpty {
                 Text("当前筛选条件下没有结果")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(RexTheme.textSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 30)
+            }
+        }
+    }
+
+    private var moduleSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text("模块")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Text("\(widgetHits.count)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(RexTheme.textSecondary)
+                Spacer()
+            }
+            .padding(.horizontal, 18)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(widgetHits) { hit in
+                        Button {
+                            router.push(.widgetItem(hit.widgetURL, hit.item))
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                RexRemoteImage(urlString: hit.item.imageURL)
+                                    .frame(width: 112, height: 160)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                Text(hit.item.displayTitle)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(RexTheme.textPrimary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(width: 112, alignment: .leading)
+                                Text(hit.widgetTitle)
+                                    .font(.system(size: 10.5, weight: .regular))
+                                    .foregroundColor(RexTheme.textSecondary)
+                                    .lineLimit(1)
+                                    .frame(width: 112, alignment: .leading)
+                            }
+                        }
+                        .buttonStyle(RexPressStyle())
+                    }
+                }
+                .padding(.horizontal, 18)
             }
         }
     }

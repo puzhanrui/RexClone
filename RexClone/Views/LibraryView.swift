@@ -3,7 +3,12 @@ import SwiftUI
 struct LibraryView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var resourceStore = RexResourceStore.shared
+    @ObservedObject private var subscriptionStore = RexSubscriptionStore.shared
     @State private var isEditing = false
+
+    private var enabledWidgets: [RexSubscriptionWidget] {
+        subscriptionStore.allWidgets.map { $0.widget }.filter { subscriptionStore.isEnabled($0) }
+    }
 
     var body: some View {
         ZStack {
@@ -23,10 +28,56 @@ struct LibraryView: View {
                         }
                     }
 
+                    moduleSection
+
                     Spacer(minLength: 120)
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var moduleSection: some View {
+        if !enabledWidgets.isEmpty {
+            HStack {
+                Text("模块")
+                    .font(.rex(17, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Spacer()
+                Button {
+                    router.push(.subscriptions)
+                } label: {
+                    Text("管理")
+                        .font(.rex(13, .semibold))
+                        .foregroundColor(RexTheme.accent)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.top, 4)
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 12)], spacing: 12) {
+                ForEach(enabledWidgets) { widget in
+                    Button {
+                        router.push(.widgetDetail(widget.url))
+                    } label: {
+                        VStack(spacing: 8) {
+                            RexRemoteImage(urlString: widget.icon)
+                                .frame(width: 52, height: 52)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            Text(widget.title.isEmpty ? widget.id : widget.title)
+                                .font(.rex(12, .medium))
+                                .foregroundColor(RexTheme.textPrimary)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .padding(.horizontal, 6)
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.7)))
+                    }
+                    .buttonStyle(RexPressStyle())
+                }
             }
         }
     }

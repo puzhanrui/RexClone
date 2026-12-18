@@ -670,6 +670,33 @@ struct ModulesSettingsView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header
 
+                    Button {
+                        router.push(.subscriptions)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "shippingbox.fill")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundColor(RexTheme.accent)
+                                .frame(width: 36, height: 36)
+                                .background(Circle().fill(RexTheme.accent.opacity(0.12)))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("模块订阅")
+                                    .font(.rex(15.5, .semibold))
+                                    .foregroundColor(RexTheme.textPrimary)
+                                Text("通过订阅地址添加与管理模块")
+                                    .font(.rex(12, .regular))
+                                    .foregroundColor(RexTheme.textSecondary)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(RexTheme.textTertiary)
+                        }
+                        .padding(14)
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
+                    }
+                    .buttonStyle(RexPressStyle())
+
                     VStack(spacing: 12) {
                         ForEach(visibleSources) { source in
                             SwipeToDeleteCard(onDelete: { deleteSource(source) }) {

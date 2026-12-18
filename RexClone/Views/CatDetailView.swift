@@ -6,36 +6,41 @@ import AVKit
 struct CatDetailView: View {
     let hit: CatSourceHit
     @EnvironmentObject private var router: RexRouter
+    @State private var detail: CatSourceHit?
+    @State private var didLoad = false
+    @State private var isResolving = false
+
+    private var current: CatSourceHit { detail ?? hit }
 
     var body: some View {
         ZStack {
             RexPageBackground()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: hit.title)
+                    RexNavHeader(title: current.title)
 
                     HStack(alignment: .top, spacing: 14) {
-                        RexRemoteImage(urlString: hit.pic)
+                        RexRemoteImage(urlString: current.pic)
                             .frame(width: 110, height: 156)
                             .clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(hit.title)
+                            Text(current.title)
                                 .font(.rex(20, .bold))
                                 .foregroundColor(RexTheme.textPrimary)
                                 .lineLimit(2)
-                            if !hit.metaLine.isEmpty {
-                                Text(hit.metaLine)
+                            if !current.metaLine.isEmpty {
+                                Text(current.metaLine)
                                     .font(.rex(13, .medium))
                                     .foregroundColor(RexTheme.textSecondary)
                                     .lineLimit(2)
                             }
-                            Text("来源：\(hit.sourceName)")
+                            Text("来源：\(current.sourceName)")
                                 .font(.rex(12.5, .medium))
                                 .foregroundColor(RexTheme.textSecondary)
-                            if hit.episodeCount > 0 {
-                                Text("共 \(hit.episodeCount) 个播放地址")
+                            if current.episodeCount > 0 {
+                                Text("共 \(current.episodeCount) 个播放地址")
                                     .font(.rex(12.5, .medium))
                                     .foregroundColor(RexTheme.textSecondary)
                             }
@@ -45,8 +50,12 @@ struct CatDetailView: View {
                     .padding(16)
                     .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.7)))
 
-                    if !hit.episodes.isEmpty {
+                    if !current.episodes.isEmpty {
                         episodeGrid
+                    } else if current.isCatVodJS && !didLoad {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 10)
                     } else {
                         Text("该资源暂无播放地址")
                             .font(.rex(13.5, .medium))
@@ -55,12 +64,12 @@ struct CatDetailView: View {
                             .padding(.top, 10)
                     }
 
-                    if !hit.content.isEmpty {
+                    if !current.content.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("简介")
                                 .font(.rex(19, .bold))
                                 .foregroundColor(RexTheme.textPrimary)
-                            Text(hit.content)
+                            Text(current.content)
                                 .font(.rex(13.5, .regular))
                                 .foregroundColor(RexTheme.textPrimary.opacity(0.86))
                                 .lineSpacing(5)
@@ -74,17 +83,48 @@ struct CatDetailView: View {
                 .padding(.top, 8)
             }
         }
+        .task {
+            await loadDetailIfNeeded()
+        }
+    }
+
+    private func loadDetailIfNeeded() async {
+        guard !didLoad else { return }
+        didLoad = true
+        guard current.isCatVodJS, current.episodes.isEmpty else { return }
+        if let loaded = await CatSourceService.shared.loadDetail(hit: hit) {
+            await MainActor.run { detail = loaded }
+        }
+    }
+
+    private func play(_ ep: CatSourceEpisode) {
+        let title = "\(current.title) \(ep.name)"
+        if ep.url.hasPrefix("catvod|") {
+            guard !isResolving else { return }
+            isResolving = true
+            Task {
+                let url = await CatSourceService.shared.resolvePlay(hit: current, episode: ep)
+                await MainActor.run {
+                    isResolving = false
+                    if let url = url {
+                        router.push(.player(url: url, title: title))
+                    }
+                }
+            }
+        } else {
+            router.push(.player(url: ep.url, title: title))
+        }
     }
 
     private var episodeGrid: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(hit.episodes.count > 1 ? "选集" : "播放")
+            Text(current.episodes.count > 1 ? "选集" : "播放")
                 .font(.rex(19, .bold))
                 .foregroundColor(RexTheme.textPrimary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
-                ForEach(hit.episodes) { ep in
+                ForEach(current.episodes) { ep in
                     Button {
-                        router.push(.player(url: ep.url, title: "\(hit.title) \(ep.name)"))
+                        play(ep)
                     } label: {
                         Text(ep.name)
                             .font(.rex(13, .medium))

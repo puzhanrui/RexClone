@@ -27,6 +27,9 @@ struct CatSourceHit: Identifiable, Hashable {
     }
 
     var episodeCount: Int { episodes.count }
+
+    /// 该条结果来自 TVBox / CatVod JS 爬虫（播放地址需再调 play 解析）。
+    var isCatVodJS: Bool { endpoint.hasPrefix("catvod:") }
 }
 
 /// 猫源（CatPaw bundle）里内嵌的是 MacCMS 采集接口。
@@ -35,6 +38,7 @@ final class CatSourceService {
     static let shared = CatSourceService()
 
     private var endpointCache: [String: [String]] = [:]
+    private var jsSourceCache: [String: String] = [:]
     private let lock = NSLock()
 
     private static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
@@ -125,6 +129,103 @@ final class CatSourceService {
         return found
     }
 
+    // MARK: - TVBox / CatVod JS 猫源
+
+    static func looksLikeCatVodJS(_ text: String) -> Bool {
+        let pattern = "(?:function\\s+(?:home|homeVod|category|detail|play|search)\\b)|(?:(?:home|homeVod|category|detail|play|search)\\s*[:=]\\s*(?:async\\s*)?function)"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return false }
+        let ns = text as NSString
+        return regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) != nil
+    }
+
+    private func jsSource(forRaw raw: String) async -> String? {
+        guard let jsString = Self.jsURLString(from: raw) else { return nil }
+        lock.lock()
+        if let cached = jsSourceCache[jsString] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        guard let (_, auth) = Self.splitCredentials(raw),
+              let jsURL = URL(string: jsString),
+              let data = try? await Self.fetch(jsURL, auth: auth) else { return nil }
+        let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+        lock.lock()
+        jsSourceCache[jsString] = text
+        lock.unlock()
+        return text
+    }
+
+    private func jsSource(for resource: RexResource) async -> String? {
+        await jsSource(forRaw: resource.address)
+    }
+
+    static func parseList(_ json: String) -> [[String: Any]]? {
+        guard let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        if let arr = obj as? [[String: Any]] { return arr }
+        if let dict = obj as? [String: Any] {
+            if let arr = dict["list"] as? [[String: Any]] { return arr }
+            if let d = dict["data"] as? [String: Any] {
+                if let arr = d["list"] as? [[String: Any]] { return arr }
+                return [d]
+            }
+            return [dict]
+        }
+        return nil
+    }
+
+    private func catvodList(src: String, action: String, args: [Any]) async -> [[String: Any]]? {
+        guard let json = try? await RexModuleEngine.shared.catvod(source: src, action: action, args: args) else { return nil }
+        return Self.parseList(json)
+    }
+
+    /// 详情页补充：JS 猫源搜索结果里没有剧集时，调用爬虫 detail(vodID) 补全。
+    func loadDetail(hit: CatSourceHit) async -> CatSourceHit? {
+        guard hit.endpoint.hasPrefix("catvod:") else { return nil }
+        let raw = String(hit.endpoint.dropFirst("catvod:".count))
+        guard let src = await jsSource(forRaw: raw) else { return nil }
+        guard let list = await catvodList(src: src, action: "detail", args: [hit.vodID]),
+              let dict = list.first(where: { "\($0["vod_id"] ?? $0["id"] ?? "")" == hit.vodID }) ?? list.first else {
+            return nil
+        }
+        return makeHit(dict, sourceName: hit.sourceName, endpoint: hit.endpoint, fallback: hit)
+    }
+
+    /// 播放：JS 猫源返回的剧集 url 形如 `catvod|<flag>|<id>`，需调爬虫 play(flag, id) 解析成可播地址。
+    func resolvePlay(hit: CatSourceHit, episode: CatSourceEpisode) async -> String? {
+        let url = episode.url
+        guard url.hasPrefix("catvod|") else {
+            return url.lowercased().hasPrefix("http") ? url : nil
+        }
+        let parts = url.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 3 else { return nil }
+        let flag = parts[1]
+        let vid = parts[2]
+        let raw = String(hit.endpoint.dropFirst("catvod:".count))
+        guard let src = await jsSource(forRaw: raw) else { return nil }
+        guard let json = try? await RexModuleEngine.shared.catvod(source: src, action: "play", args: [flag, vid]) else { return nil }
+        return Self.parsePlayResult(json)
+    }
+
+    static func parsePlayResult(_ json: String) -> String? {
+        let trimmed = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().hasPrefix("http") {
+            return trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+        }
+        guard let data = trimmed.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
+        if let s = obj as? String {
+            return s.lowercased().hasPrefix("http") ? s : nil
+        }
+        if let dict = obj as? [String: Any] {
+            for key in ["url", "playUrl", "data"] {
+                if let s = dict[key] as? String, s.lowercased().hasPrefix("http") { return s }
+            }
+        }
+        return nil
+    }
+
     // MARK: - 搜索 / 详情
 
     func search(_ query: String) async -> [CatSourceHit] {
@@ -136,6 +237,15 @@ final class CatSourceService {
         guard !cats.isEmpty else { return [] }
         var hits: [CatSourceHit] = []
         for resource in cats {
+            if Self.macCMSBase(from: resource.address) == nil,
+               let text = await jsSource(for: resource),
+               Self.looksLikeCatVodJS(text) {
+                if let list = await catvodList(src: text, action: "search", args: [q]) {
+                    let endpoint = "catvod:" + resource.address
+                    hits.append(contentsOf: list.map { makeHit($0, sourceName: resource.name, endpoint: endpoint) })
+                }
+                continue
+            }
             let eps = await endpoints(for: resource)
             for endpoint in eps {
                 guard let list = await fetchList(endpoint: endpoint, query: q) else { continue }
@@ -179,34 +289,57 @@ final class CatSourceService {
         return list
     }
 
-    private func makeHit(_ dict: [String: Any], sourceName: String, endpoint: String) -> CatSourceHit {
-        func str(_ key: String) -> String {
-            if let v = dict[key] as? String { return v.trimmingCharacters(in: .whitespacesAndNewlines) }
-            if let v = dict[key] as? NSNumber { return v.stringValue }
+    private func makeHit(_ dict: [String: Any], sourceName: String, endpoint: String, fallback: CatSourceHit? = nil) -> CatSourceHit {
+        func str(_ keys: String...) -> String {
+            for key in keys {
+                if let v = dict[key] as? String {
+                    let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !t.isEmpty { return t }
+                } else if let v = dict[key] as? NSNumber {
+                    return v.stringValue
+                }
+            }
             return ""
         }
-        let vodID = str("vod_id")
-        let title = str("vod_name")
-        let playURL = str("vod_play_url")
-        let playFrom = str("vod_play_from")
-        let groups = Self.parsePlayGroups(playURL: playURL, playFrom: playFrom, vodID: vodID)
+        let rawID = str("vod_id", "id")
+        let vodID = rawID.isEmpty ? (fallback?.vodID ?? "") : rawID
+        let rawTitle = str("vod_name", "name")
+        let title = rawTitle.isEmpty ? (fallback?.title ?? "") : rawTitle
+        let rawPic = str("vod_pic", "pic")
+        let pic = rawPic.isEmpty ? (fallback?.pic ?? "") : rawPic
+        let rawYear = str("vod_year", "year")
+        let year = rawYear.isEmpty ? (fallback?.year ?? "") : rawYear
+        let rawGenre = str("vod_class", "vod_type", "type")
+        let genre = rawGenre.isEmpty ? (fallback?.genre ?? "") : rawGenre
+        let rawRemarks = str("vod_remarks", "remarks", "note")
+        let remarks = rawRemarks.isEmpty ? (fallback?.remarks ?? "") : rawRemarks
+        let rawActor = str("vod_actor", "actor")
+        let actor = rawActor.isEmpty ? (fallback?.actor ?? "") : rawActor
+        let rawDirector = str("vod_director", "director")
+        let director = rawDirector.isEmpty ? (fallback?.director ?? "") : rawDirector
+        let rawContent = str("vod_content", "content", "desc")
+        let content = rawContent.isEmpty ? (fallback?.content ?? "") : Self.cleanHTML(rawContent)
+        let playURL = str("vod_play_url", "play_url")
+        let playFrom = str("vod_play_from", "play_from")
+        let groups = Self.parsePlayGroups(playURL: playURL, playFrom: playFrom, vodID: vodID, allowNonHTTP: endpoint.hasPrefix("catvod:"))
         let best = groups.max(by: { Self.rank($0.episodes) < Self.rank($1.episodes) })
-        let content = Self.cleanHTML(str("vod_content"))
+        let episodes = best?.episodes ?? (fallback?.episodes ?? [])
+        let resolvedFrom = best?.name ?? (playFrom.isEmpty ? (fallback?.playFrom ?? "") : playFrom)
         return CatSourceHit(
             id: "\(sourceName)|\(endpoint)|\(vodID)|\(title)",
             sourceName: sourceName,
             endpoint: endpoint,
             vodID: vodID,
             title: title,
-            pic: str("vod_pic"),
-            year: str("vod_year"),
-            genre: str("vod_class"),
-            remarks: str("vod_remarks"),
-            actor: str("vod_actor"),
-            director: str("vod_director"),
+            pic: pic,
+            year: year,
+            genre: genre,
+            remarks: remarks,
+            actor: actor,
+            director: director,
             content: content,
-            playFrom: best?.name ?? playFrom,
-            episodes: best?.episodes ?? []
+            playFrom: resolvedFrom,
+            episodes: episodes
         )
     }
 
@@ -215,11 +348,12 @@ final class CatSourceService {
         return m3u8 * 100000 + eps.count
     }
 
-    static func parsePlayGroups(playURL: String, playFrom: String, vodID: String) -> [(name: String, episodes: [CatSourceEpisode])] {
+    static func parsePlayGroups(playURL: String, playFrom: String, vodID: String, allowNonHTTP: Bool = false) -> [(name: String, episodes: [CatSourceEpisode])] {
         let froms = playFrom.components(separatedBy: "$$$")
         let urlGroups = playURL.components(separatedBy: "$$$")
         var groups: [(name: String, episodes: [CatSourceEpisode])] = []
         for (gi, group) in urlGroups.enumerated() {
+            let fromName = froms.indices.contains(gi) ? froms[gi] : "线路\(gi + 1)"
             var eps: [CatSourceEpisode] = []
             for (ei, raw) in group.components(separatedBy: "#").enumerated() {
                 let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -234,10 +368,13 @@ final class CatSourceService {
                     name = "第\(ei + 1)集"
                     url = line
                 }
-                guard url.lowercased().hasPrefix("http") else { continue }
-                eps.append(CatSourceEpisode(id: "\(vodID)-\(gi)-\(ei)", name: name.isEmpty ? "第\(ei + 1)集" : name, url: url))
+                let epName = name.isEmpty ? "第\(ei + 1)集" : name
+                if url.lowercased().hasPrefix("http") {
+                    eps.append(CatSourceEpisode(id: "\(vodID)-\(gi)-\(ei)", name: epName, url: url))
+                } else if allowNonHTTP && !url.isEmpty {
+                    eps.append(CatSourceEpisode(id: "\(vodID)-\(gi)-\(ei)", name: epName, url: "catvod|\(fromName)|\(url)"))
+                }
             }
-            let fromName = froms.indices.contains(gi) ? froms[gi] : "线路\(gi + 1)"
             if !eps.isEmpty { groups.append((name: fromName, episodes: eps)) }
         }
         return groups
