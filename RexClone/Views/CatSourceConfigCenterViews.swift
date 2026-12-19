@@ -106,7 +106,7 @@ struct CatSourceConfigCenterView: View {
                         sheet = .danmu
                     }
                 }
-                ForEach(config.options.webPages) { page in
+                ForEach(webPages) { page in
                     entryCard(title: page.name, subtitle: page.url, symbol: "globe", tint: 0x7A5CF0) {
                         sheet = .webPage(page)
                     }
@@ -198,8 +198,24 @@ struct CatSourceConfigCenterView: View {
         .buttonStyle(RexPressStyle())
     }
 
+    private var webPages: [CatSourceWebPage] {
+        let saved = config.options.webPages
+        if !saved.isEmpty { return saved }
+        return config.options.webPagesSeeded ? [] : bundle.defaultWebPages
+    }
+
     private func reloadConfig() {
-        config = CatSourceConfigStore.shared.config(forKey: sourceKey)
+        let store = CatSourceConfigStore.shared
+        var current = store.config(forKey: sourceKey)
+        // 首次进入时把猫源自带的网页入口（豆儿默认带 Apple Music）写入本地配置，方便后续管理
+        if mode == .webPages, !current.options.webPagesSeeded, !bundle.defaultWebPages.isEmpty {
+            current.options.webPages = bundle.defaultWebPages
+            current.options.webPagesSeeded = true
+            store.setOptions(current.options, forKey: sourceKey)
+            RexLog.info(.cat, "配置中心：写入源自带网页入口 \(bundle.defaultWebPages.count) 个")
+            current = store.config(forKey: sourceKey)
+        }
+        config = current
     }
 }
 

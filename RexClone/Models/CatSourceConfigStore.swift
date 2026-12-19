@@ -314,6 +314,8 @@ struct CatSourceOptions: Codable, Equatable {
     var webdavDir: String = "/wexfnw"
     // 豆儿 baseset 的自定义网页入口（通用配置 / 弹幕服务为内置，其余在这里）
     var webPages: [CatSourceWebPage] = []
+    // 是否已把猫源自带的网页入口（如 Apple Music）写入本地配置
+    var webPagesSeeded: Bool = false
     // 弹幕服务：API 列表 / 自动推送 / 调试信息
     var danmuURLs: [CatSourceDanmuAPI] = []
     var danmuAutoPush: Bool = true
@@ -325,7 +327,7 @@ struct CatSourceOptions: Codable, Equatable {
         case panFreeLogin, danmuDebug, danmuAPI, subAccount, subPassword
         case panelPasswordEnabled, panelPassword
         case webdavURL, webdavUser, webdavPassword, webdavDir
-        case webPages, danmuURLs, danmuAutoPush
+        case webPages, webPagesSeeded, danmuURLs, danmuAutoPush
     }
 
     init(from decoder: Decoder) throws {
@@ -347,6 +349,7 @@ struct CatSourceOptions: Codable, Equatable {
         webdavPassword = (try? c.decodeIfPresent(String.self, forKey: .webdavPassword)) ?? ""
         webdavDir = (try? c.decodeIfPresent(String.self, forKey: .webdavDir)) ?? "/wexfnw"
         webPages = (try? c.decodeIfPresent([CatSourceWebPage].self, forKey: .webPages)) ?? []
+        webPagesSeeded = (try? c.decodeIfPresent(Bool.self, forKey: .webPagesSeeded)) ?? false
         danmuURLs = (try? c.decodeIfPresent([CatSourceDanmuAPI].self, forKey: .danmuURLs)) ?? []
         danmuAutoPush = (try? c.decodeIfPresent(Bool.self, forKey: .danmuAutoPush)) ?? true
     }

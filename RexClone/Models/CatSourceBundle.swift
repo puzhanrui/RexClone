@@ -125,6 +125,8 @@ struct CatSourceBundle {
     let configCardTabs: [CatSourceConfigTab]
     /// 是否带内置弹幕服务
     let hasDanmuService: Bool
+    /// 豆儿等 web-pages 配置中心自带的网页入口（如 Apple Music）
+    let defaultWebPages: [CatSourceWebPage]
 
     var liveSites: [CatSourceSite] {
         sites.filter { $0.category == .live || $0.category == .sports }
@@ -237,11 +239,25 @@ extension CatSourceBundle {
             ))
         }
 
-        // 1.1) 豆儿等猫源：站源由配置中心里的 nodejs_* 设置项动态生成（meta 里只有极少数）
-        if sites.count < 5 {
-            let nodeSites = parseNodeSiteConfigs(text)
-            if nodeSites.count >= 5 {
-                sites = nodeSites
+        // 1.1) 豆儿等猫源：配置中心里有一张 nodejs_* 站点表，记录每个站点的配置类型
+        // （tg / domain-cookie / account / web-pages ...）。meta 里通常已有站点列表，
+        // 这里把类型合并进去；若 meta 缺失则用 nodejs 站点表兜底生成。
+        let nodeSites = parseNodeSiteConfigs(text)
+        var nodeTypeByKey: [String: String] = [:]
+        for node in nodeSites {
+            if let type = node.configType {
+                let raw = node.id.hasPrefix("nodejs_") ? String(node.id.dropFirst("nodejs_".count)) : node.id
+                nodeTypeByKey[raw] = type
+            }
+        }
+        if sites.count < 5 && nodeSites.count >= 5 {
+            sites = nodeSites
+        } else if !nodeTypeByKey.isEmpty {
+            sites = sites.map { site in
+                guard site.configType == nil else { return site }
+                let raw = site.id.hasPrefix("nodejs_") ? String(site.id.dropFirst("nodejs_".count)) : site.id
+                guard let type = nodeTypeByKey[raw] else { return site }
+                return CatSourceSite(id: site.id, name: site.name, type: site.type, category: site.category, configType: type)
             }
         }
 
@@ -309,18 +325,26 @@ extension CatSourceBundle {
         }
 
         // 5) 源自带的配置中心入口
+        // 豆儿：meta 里站点 key 是 baseset，但配置类型来自 nodejs_baseset 的 web-pages（选项页：通用配置/弹幕服务/网页入口）
+        // 唐三：meta 里站点 key 是 baseset，配置中心是 HTML 页（扫码配置 → 网盘登录/站源设置/综合设置/备份数据）
         var configSiteID: String? = nil
         var configMode: CatSourceConfigMode? = nil
         var configCards: [CatSourceConfigCard] = []
         var configCardTabs: [CatSourceConfigTab] = []
-        if sites.contains(where: { $0.id == "nodejs_baseset" }) {
-            configSiteID = "nodejs_baseset"
-            configMode = .webPages
-        } else if sites.contains(where: { $0.id == "baseset" }) {
-            configSiteID = "baseset"
-            configMode = .htmlCenter
-            configCards = parseConfigCards(text)
-            configCardTabs = tabs.map { CatSourceConfigTab(id: $0.id, title: $0.title, detail: $0.detail) }
+        var defaultWebPages: [CatSourceWebPage] = []
+        if let baseSite = sites.first(where: { $0.id == "nodejs_baseset" }) ?? sites.first(where: { $0.id == "baseset" }) {
+            configSiteID = baseSite.id
+            let webPagesMode = baseSite.configType == "web-pages"
+                || (nodeTypeByKey["baseset"] == "web-pages")
+                || (text.contains("nodejs_baseset") && text.contains("web-pages"))
+            if webPagesMode {
+                configMode = .webPages
+                defaultWebPages = parseDefaultWebPages(text)
+            } else {
+                configMode = .htmlCenter
+                configCards = parseConfigCards(text)
+                configCardTabs = tabs.map { CatSourceConfigTab(id: $0.id, title: $0.title, detail: $0.detail) }
+            }
         }
 
         return CatSourceBundle(
@@ -334,7 +358,8 @@ extension CatSourceBundle {
             configMode: configMode,
             configCards: configCards,
             configCardTabs: configCardTabs,
-            hasDanmuService: text.contains("danmuBundle")
+            hasDanmuService: text.contains("danmuBundle"),
+            defaultWebPages: defaultWebPages
         )
     }
 
@@ -425,6 +450,28 @@ extension CatSourceBundle {
             "alist-video": "Alist 服务器", "fenxiang": "分享"
         ]
         return names[rawKey] ?? rawKey
+    }
+
+    /// 豆儿 web-pages 配置里自带的网页入口数组，形如
+    /// `[{name:"Apple Music",url:"https://am-4u2.pages.dev/"}]`
+    private static func parseDefaultWebPages(_ text: String) -> [CatSourceWebPage] {
+        let arrayPattern = "\\[\\s*((?:\\{\\s*name\\s*:\\s*[\"'][^\"']+[\"']\\s*,\\s*url\\s*:\\s*[\"']https?://[^\"']+[\"']\\s*\\}\\s*,?\\s*)+)\\]"
+        guard let regex = try? NSRegularExpression(pattern: arrayPattern) else { return [] }
+        let itemPattern = "\\{\\s*name\\s*:\\s*[\"']([^\"']+)[\"']\\s*,\\s*url\\s*:\\s*[\"']([^\"']+)[\"']\\s*\\}"
+        guard let itemRegex = try? NSRegularExpression(pattern: itemPattern) else { return [] }
+        let ns = text as NSString
+        var out: [CatSourceWebPage] = []
+        var seen = Set<String>()
+        for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let body = ns.substring(with: m.range(at: 1)) as NSString
+            for item in itemRegex.matches(in: body as String, range: NSRange(location: 0, length: body.length)) {
+                let name = body.substring(with: item.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                let url = body.substring(with: item.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty, !url.isEmpty, seen.insert(url).inserted else { continue }
+                out.append(CatSourceWebPage(name: name, url: url))
+            }
+        }
+        return out
     }
 
     private static func parseCards(_ text: String) -> [Card] {
@@ -551,6 +598,11 @@ extension CatSourceBundle {
                     i += 6
                     continue
                 }
+                if next == 120, i + 3 < n, let v = hex2(units, i + 2) {
+                    out.append(v)
+                    i += 4
+                    continue
+                }
                 if next == 47 {
                     out.append(47)
                     i += 2
@@ -561,6 +613,22 @@ extension CatSourceBundle {
             i += 1
         }
         return String(decoding: out, as: UTF16.self)
+    }
+
+    private static func hex2(_ units: [UInt16], _ start: Int) -> UInt16? {
+        var value: UInt16 = 0
+        for k in 0..<2 {
+            let c = units[start + k]
+            let d: UInt16
+            switch c {
+            case 48...57: d = c - 48
+            case 65...70: d = c - 55
+            case 97...102: d = c - 87
+            default: return nil
+            }
+            value = (value << 4) | d
+        }
+        return value
     }
 
     private static func hex4(_ units: [UInt16], _ start: Int) -> UInt16? {

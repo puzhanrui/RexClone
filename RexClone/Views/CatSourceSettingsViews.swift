@@ -492,7 +492,11 @@ struct CatSourceSiteEditorView: View {
     private var type: String { site.configType ?? "" }
     private var isTG: Bool { type == "tg" }
     private var isTGFile: Bool { type == "tgfilebot" }
-    private var isTGChannel: Bool { site.id == "nodejs_tgchannel" }
+    private var isTGChannel: Bool { site.id == "tgchannel" || site.id == "nodejs_tgchannel" }
+    /// 豆儿 meta 里站点 key 不带 nodejs_ 前缀，唐三等带前缀；匹配源字段时统一去掉
+    private var rawSiteKey: String {
+        site.id.hasPrefix("nodejs_") ? String(site.id.dropFirst("nodejs_".count)) : site.id
+    }
     private var isWebPages: Bool { type == "web-pages" }
     private var isDomain: Bool { type == "domain" }
     private var isDomainCookie: Bool { type == "domain-cookie" }
@@ -1033,17 +1037,17 @@ struct CatSourceSiteEditorView: View {
     }
 
     private var cookieLabel: String {
-        switch site.id {
-        case "nodejs_guanying": return "app_auth"
-        case "nodejs_123ypzysq": return "bbs_token"
-        case "nodejs_doubi": return "SESSDATA"
+        switch rawSiteKey {
+        case "guanying": return "app_auth"
+        case "123ypzysq": return "bbs_token"
+        case "doubi": return "SESSDATA"
         default: return "Cookie"
         }
     }
 
     private var cookiePlaceholder: String {
-        switch site.id {
-        case "nodejs_doubi": return "SESSDATA=...; bili_jct=..."
+        switch rawSiteKey {
+        case "doubi": return "SESSDATA=...; bili_jct=..."
         default: return "粘贴该站点的 Cookie"
         }
     }
