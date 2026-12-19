@@ -112,8 +112,8 @@ struct RexTMDBItem: Identifiable, Hashable {
 
     var id: String { "\(mediaType):\(tmdbID)" }
     var isSeries: Bool { mediaType == "tv" }
-    var posterURL: String? { RexTMDBService.imageURL(path: posterPath, size: "w342") }
-    var backdropURL: String? { RexTMDBService.imageURL(path: backdropPath, size: "w780") }
+    var posterURL: String? { RexTMDBService.imageURL(path: posterPath, size: "w500") }
+    var backdropURL: String? { RexTMDBService.imageURL(path: backdropPath, size: "w1280") }
     var scoreText: String? { voteAverage > 0 ? String(format: "%.1f", voteAverage) : nil }
     var yearText: String { year.isEmpty ? "—" : year }
     var metaLine: String { [isSeries ? "剧集" : "电影", yearText].joined(separator: " · ") }
@@ -365,10 +365,67 @@ enum RexTMDBService {
         return try decode(RexTMDBDetail.self, from: data)
     }
 
+    // MARK: 目录条目的封面 / 背景查找
+
+    struct ArtworkLookup {
+        let tmdbID: Int
+        let mediaType: String
+        let title: String
+        let posterURL: String?
+        let backdropURL: String?
+    }
+
+    private static let lookupLock = NSLock()
+    private static var lookupCache: [String: ArtworkLookup] = [:]
+
+    /// 用片名在 TMDB 搜索最匹配的一部，拿到 poster_path / backdrop_path 并拼成
+    /// 封面 w500、背景 w1280 的地址；未配置 / 网络失败 / 无结果返回 nil，调用方回退本地图。
+    static func lookupArtwork(title: String, originalTitle: String? = nil) async -> ArtworkLookup? {
+        guard RexTMDBConfig.isConfigured else { return nil }
+        let norm = RexTitleMatcher.normalize(title)
+        guard norm.count >= 2 else { return nil }
+        let origNorm = RexTitleMatcher.normalize(originalTitle ?? "")
+        let cacheKey = "\(RexTMDBConfig.host)|\(RexTMDBConfig.maskedKey)|\(norm)|\(origNorm)"
+        lookupLock.lock()
+        let cached = lookupCache[cacheKey]
+        lookupLock.unlock()
+        if let cached = cached { return cached }
+
+        var queries = [title]
+        if let o = originalTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !o.isEmpty, RexTitleMatcher.normalize(o) != norm {
+            queries.append(o)
+        }
+        for q in queries {
+            guard let results = try? await search(q), !results.isEmpty else { continue }
+            let exact = results.first { item in
+                let t = RexTitleMatcher.normalize(item.title)
+                let o = RexTitleMatcher.normalize(item.originalTitle)
+                return t == norm || (origNorm.count >= 2 && (o == origNorm || t == origNorm))
+            }
+            let anchor = exact ?? results.first
+            let hasBackdrop: (RexTMDBItem) -> Bool = { !($0.backdropPath ?? "").isEmpty }
+            let chosen = (anchor.flatMap { hasBackdrop($0) ? $0 : nil }) ?? results.first(where: hasBackdrop) ?? anchor
+            guard let item = chosen else { continue }
+            let result = ArtworkLookup(
+                tmdbID: item.tmdbID,
+                mediaType: item.mediaType,
+                title: item.title,
+                posterURL: item.posterURL,
+                backdropURL: item.backdropURL
+            )
+            lookupLock.lock()
+            if lookupCache.count > 120 { lookupCache.removeAll() }
+            lookupCache[cacheKey] = result
+            lookupLock.unlock()
+            return result
+        }
+        return nil
+    }
+
     // MARK: 图片
 
-    /// 组装 TMDB 图片地址；开启「通过代理加载图片」后改走 wsrv.nl 图片代理
-    static func imageURL(path: String?, size: String = "w342") -> String? {
+    /// 组装 TMDB 图片地址（封面 w500、背景 w1280）；开启「通过代理加载图片」后改走 wsrv.nl 图片代理
+    static func imageURL(path: String?, size: String = "w500") -> String? {
         guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }

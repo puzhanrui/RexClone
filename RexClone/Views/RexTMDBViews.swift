@@ -628,14 +628,14 @@ struct RexTMDBDetailView: View {
 
     private var backdropURL: String? {
         if let path = detail?.backdropPath, !path.isEmpty {
-            return RexTMDBService.imageURL(path: path, size: "w780")
+            return RexTMDBService.imageURL(path: path, size: "w1280")
         }
         return item.backdropURL
     }
 
     private var posterURL: String? {
         if let path = detail?.posterPath, !path.isEmpty {
-            return RexTMDBService.imageURL(path: path, size: "w342")
+            return RexTMDBService.imageURL(path: path, size: "w500")
         }
         return item.posterURL
     }

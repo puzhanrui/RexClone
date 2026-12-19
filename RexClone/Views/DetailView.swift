@@ -1,4 +1,37 @@
 import SwiftUI
+import UIKit
+
+/// 详情页背景：先显示本地横版图兜底，TMDB backdrop（w1280）加载完成后淡入覆盖
+private struct RexHeroBackdrop: View {
+    let artName: String
+    let remoteURL: String?
+    @State private var remoteImage: UIImage?
+
+    var body: some View {
+        ZStack {
+            RexArt(name: artName, contentMode: .fill)
+            if let ui = remoteImage {
+                Image(uiImage: ui)
+                    .resizable()
+                    .scaledToFill()
+            }
+        }
+        .task(id: remoteURL) {
+            let raw = remoteURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !raw.isEmpty else {
+                remoteImage = nil
+                return
+            }
+            if let cached = RexRemoteImageCache.shared.image(for: raw) {
+                remoteImage = cached
+                return
+            }
+            if let loaded = await RexRemoteImageCache.shared.load(raw), !Task.isCancelled {
+                remoteImage = loaded
+            }
+        }
+    }
+}
 
 private enum DetailSheetItem: Identifiable {
     case playResources([PlayResourceItem], PlayPanSourceFilter)
@@ -57,6 +90,8 @@ struct DetailView: View {
     @State private var playSourceFilter: PlayPanSourceFilter = .all
     @ObservedObject private var panOrderStore = CatSourcePanOrderStore.shared
     @State private var panItems: [PlayResourceItem] = []
+    @State private var tmdbBackdropURL: String?
+    @State private var tmdbPosterURL: String?
     @State private var playResourceTab: PlayResourceTab = .pan
     @State private var liveSites: [CatSourceLiveSite] = []
     @State private var liveChannels: [CatSourceLiveChannel] = []
@@ -123,6 +158,9 @@ struct DetailView: View {
         .task(id: item.id) {
             await loadCatResources()
         }
+        .task(id: item.id) {
+            await loadTMDBArtwork()
+        }
         .sheet(item: $detailSheet) { sheet in
             switch sheet {
             case .playResources(let items, let filter):
@@ -164,6 +202,19 @@ struct DetailView: View {
             case .panOrder:
                 PanOrderSheet()
             }
+        }
+    }
+
+    /// 用 TMDB 的 backdrop_path（w1280）做背景、poster_path（w500）做封面；未配置时走本地图
+    private func loadTMDBArtwork() async {
+        tmdbBackdropURL = nil
+        tmdbPosterURL = nil
+        guard RexTMDBConfig.isConfigured else { return }
+        let lookup = await RexTMDBService.lookupArtwork(title: item.title, originalTitle: item.originalTitle)
+        guard !Task.isCancelled else { return }
+        await MainActor.run {
+            tmdbBackdropURL = lookup?.backdropURL
+            tmdbPosterURL = lookup?.posterURL
         }
     }
 
@@ -378,37 +429,68 @@ struct DetailView: View {
         GeometryReader { geo in
             let w = geo.size.width
             ZStack(alignment: .bottom) {
-                // 完整展示封面横图（不再重度模糊），让用户一眼能看到是哪部影片
-                RexArt(name: item.art, contentMode: .fill)
-                    .frame(width: w, height: 340)
+                // 背景大图优先 TMDB backdrop（w1280），没有则用本地横版图
+                RexHeroBackdrop(artName: item.art, remoteURL: tmdbBackdropURL)
+                    .frame(width: w, height: 360)
                     .clipped()
 
-                // 顶部轻微压暗保证状态栏/返回按钮可读，底部渐变过渡到浅色页面背景
+                // 顶部轻压暗保证状态栏/返回可读，底部渐变过渡到浅色页面背景
                 LinearGradient(
                     stops: [
                         .init(color: Color.black.opacity(0.36), location: 0.0),
-                        .init(color: Color.black.opacity(0.04), location: 0.28),
-                        .init(color: Color.black.opacity(0.0), location: 0.52),
-                        .init(color: Color.black.opacity(0.34), location: 0.78),
-                        .init(color: Color(hex: 0xF6EEF6).opacity(0.92), location: 0.96),
+                        .init(color: Color.black.opacity(0.05), location: 0.28),
+                        .init(color: Color.black.opacity(0.08), location: 0.52),
+                        .init(color: Color.black.opacity(0.52), location: 0.80),
+                        .init(color: Color(hex: 0xF6EEF6).opacity(0.94), location: 0.985),
                         .init(color: Color(hex: 0xF6EEF6), location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
 
-                Text(item.title)
-                    .font(.system(size: 34, weight: .heavy, design: .rounded))
-                    .foregroundColor(.white)
-                    .multilineTextAlignment(.center)
-                    .shadow(color: Color.black.opacity(0.65), radius: 12, x: 0, y: 4)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 16)
+                HStack(alignment: .bottom, spacing: 14) {
+                    heroPoster
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.title)
+                            .font(.system(size: 26, weight: .heavy, design: .rounded))
+                            .foregroundColor(.white)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.75)
+                            .shadow(color: Color.black.opacity(0.65), radius: 10, x: 0, y: 3)
+                        Text(item.detailMetaLine)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(.white.opacity(0.86))
+                            .lineLimit(2)
+                            .shadow(color: Color.black.opacity(0.55), radius: 6, x: 0, y: 2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 18)
             }
-            .frame(width: w, height: 340)
+            .frame(width: w, height: 360)
             .clipped()
         }
-        .frame(height: 340)
+        .frame(height: 360)
+    }
+
+    /// 竖版封面：TMDB poster（w500）优先，未配置时用本地 poster 兜底
+    private var heroPoster: some View {
+        Group {
+            if let url = tmdbPosterURL, !url.isEmpty {
+                RexRemoteImage(urlString: url)
+            } else {
+                RexArt(name: item.poster, contentMode: .fill)
+            }
+        }
+        .frame(width: 92, height: 132)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.white.opacity(0.28), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.38), radius: 12, x: 0, y: 6)
     }
 
     // MARK: - Top bar
@@ -486,11 +568,6 @@ struct DetailView: View {
 
     private var main: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(item.detailMetaLine)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(RexTheme.textSecondary)
-                .frame(maxWidth: .infinity, alignment: .center)
-
             actionRow
 
             Text(item.overview)
