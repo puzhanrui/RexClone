@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 import AVKit
 import UIKit
+import Photos
 
 // MARK: - AirPlay 投屏按钮
 
@@ -18,6 +19,62 @@ private struct AirPlayRouteButton: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
+// MARK: - 画中画控制
+
+final class PlayerSurfaceController: NSObject, ObservableObject, AVPictureInPictureControllerDelegate {
+    weak var playerLayer: AVPlayerLayer?
+    private var pipController: AVPictureInPictureController?
+
+    @Published var isPiPActive = false
+    @Published var isPiPSupported = false
+
+    func attach(layer: AVPlayerLayer) {
+        if playerLayer === layer, pipController != nil { return }
+        playerLayer = layer
+        let supported = AVPictureInPictureController.isPictureInPictureSupported()
+        if supported, pipController == nil {
+            let controller = AVPictureInPictureController(playerLayer: layer)
+            controller?.delegate = self
+            pipController = controller
+        }
+        DispatchQueue.main.async {
+            if self.isPiPSupported != supported {
+                self.isPiPSupported = supported
+            }
+        }
+    }
+
+    func updateAutoStart(_ enabled: Bool) {
+        pipController?.canStartPictureInPictureAutomaticallyFromInline = enabled
+    }
+
+    func toggle() {
+        guard let controller = pipController else { return }
+        if controller.isPictureInPictureActive {
+            controller.stopPictureInPicture()
+        } else if controller.isPictureInPicturePossible {
+            controller.startPictureInPicture()
+        }
+    }
+
+    func stop() {
+        guard let controller = pipController, controller.isPictureInPictureActive else { return }
+        controller.stopPictureInPicture()
+    }
+
+    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        DispatchQueue.main.async { self.isPiPActive = true }
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        DispatchQueue.main.async { self.isPiPActive = false }
+    }
+
+    func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        DispatchQueue.main.async { self.isPiPActive = false }
+    }
+}
+
 // MARK: - 播放画面层
 
 private final class PlayerSurfaceUIView: UIView {
@@ -27,12 +84,23 @@ private final class PlayerSurfaceUIView: UIView {
 
 private struct PlayerSurfaceView: UIViewRepresentable {
     let player: AVPlayer
+    let fitMode: Int
+    let controller: PlayerSurfaceController
+
+    private func gravity() -> AVLayerVideoGravity {
+        switch fitMode {
+        case 1: return .resizeAspectFill
+        case 2: return .resize
+        default: return .resizeAspect
+        }
+    }
 
     func makeUIView(context: Context) -> PlayerSurfaceUIView {
         let view = PlayerSurfaceUIView()
         view.backgroundColor = .black
-        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.videoGravity = gravity()
         view.playerLayer.player = player
+        controller.attach(layer: view.playerLayer)
         return view
     }
 
@@ -40,7 +108,212 @@ private struct PlayerSurfaceView: UIViewRepresentable {
         if uiView.playerLayer.player !== player {
             uiView.playerLayer.player = player
         }
+        uiView.playerLayer.videoGravity = gravity()
     }
+}
+
+// MARK: - 手势层（UIKit 手势，避免 SwiftUI 手势互相抢）
+
+private enum PlayerPanMode: Equatable {
+    case none
+    case seek
+    case brightness
+    case volume
+}
+
+private struct PlayerGestureOverlay: UIViewRepresentable {
+    var onSingleTap: () -> Void
+    var onDoubleTap: (CGPoint, CGSize) -> Void
+    var onPanBegan: (CGPoint, CGSize) -> Void
+    var onPanChanged: (CGPoint, CGPoint, CGSize) -> Void
+    var onPanEnded: () -> Void
+    var onPinch: () -> Void
+    var onLongPress: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isMultipleTouchEnabled = true
+        let coordinator = context.coordinator
+
+        let single = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.handleSingle(_:)))
+        let double = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.handleDouble(_:)))
+        double.numberOfTapsRequired = 2
+        single.require(toFail: double)
+
+        let pan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = coordinator
+
+        let pinch = UIPinchGestureRecognizer(target: coordinator, action: #selector(Coordinator.handlePinch(_:)))
+        let press = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.handleLongPress(_:)))
+        press.minimumPressDuration = 0.45
+        press.delegate = coordinator
+
+        [single, double, pan, pinch, press].forEach { view.addGestureRecognizer($0) }
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: PlayerGestureOverlay
+        private var longPressActive = false
+
+        init(_ parent: PlayerGestureOverlay) {
+            self.parent = parent
+        }
+
+        @objc func handleSingle(_ gesture: UITapGestureRecognizer) {
+            parent.onSingleTap()
+        }
+
+        @objc func handleDouble(_ gesture: UITapGestureRecognizer) {
+            guard let view = gesture.view else { return }
+            parent.onDoubleTap(gesture.location(in: view), view.bounds.size)
+        }
+
+        @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
+            guard !longPressActive, let view = gesture.view else { return }
+            let translation = gesture.translation(in: view)
+            let location = gesture.location(in: view)
+            let size = view.bounds.size
+            switch gesture.state {
+            case .began:
+                parent.onPanBegan(location, size)
+            case .changed:
+                parent.onPanChanged(translation, location, size)
+            case .ended, .cancelled, .failed:
+                parent.onPanEnded()
+            default:
+                break
+            }
+        }
+
+        @objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {
+            if gesture.state == .ended {
+                parent.onPinch()
+            }
+        }
+
+        @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+            switch gesture.state {
+            case .began:
+                longPressActive = true
+                parent.onLongPress(true)
+            case .ended, .cancelled, .failed:
+                if longPressActive {
+                    longPressActive = false
+                    parent.onLongPress(false)
+                }
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            false
+        }
+    }
+}
+
+// MARK: - 拖动进度预览
+
+private final class RexPreviewLoader: ObservableObject {
+    @Published var image: UIImage?
+    private var work: DispatchWorkItem?
+    private var token = 0
+
+    func request(asset: AVAsset, time: Double) {
+        work?.cancel()
+        token += 1
+        let current = token
+        let item = DispatchWorkItem { [weak self] in
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 320, height: 180)
+            generator.requestedTimeToleranceBefore = CMTime(seconds: 0.6, preferredTimescale: 600)
+            generator.requestedTimeToleranceAfter = CMTime(seconds: 0.6, preferredTimescale: 600)
+            let cg = try? generator.copyCGImage(at: CMTime(seconds: time, preferredTimescale: 600), actualTime: nil)
+            guard let cgImage = cg else { return }
+            let image = UIImage(cgImage: cgImage)
+            DispatchQueue.main.async {
+                guard let self = self, self.token == current, !item.isCancelled else { return }
+                self.image = image
+            }
+        }
+        work = item
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.07, execute: item)
+    }
+
+    func clear() {
+        work?.cancel()
+        work = nil
+        token += 1
+        image = nil
+    }
+}
+
+// MARK: - 进度条
+
+private struct PlayerProgressBar: View {
+    let value: Double
+    let duration: Double
+    let buffered: Double
+    let onEditingChanged: (Bool, Double) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = max(geo.size.width, 1)
+            let ratio = duration > 0 ? max(0, min(1, value / duration)) : 0
+            let bufferRatio = duration > 0 ? max(0, min(1, buffered / duration)) : 0
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.24))
+                    .frame(height: 4)
+                Capsule()
+                    .fill(Color.white.opacity(0.46))
+                    .frame(width: width * CGFloat(bufferRatio), height: 4)
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: width * CGFloat(ratio), height: 4)
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 13, height: 13)
+                    .shadow(color: Color.black.opacity(0.45), radius: 3, x: 0, y: 1)
+                    .offset(x: max(0, min(width - 13, width * CGFloat(ratio) - 6.5)))
+            }
+            .frame(width: width, height: 30)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let ratioX = max(0, min(1, Double(value.location.x / width)))
+                        onEditingChanged(true, ratioX * max(duration, 0))
+                    }
+                    .onEnded { value in
+                        let ratioX = max(0, min(1, Double(value.location.x / width)))
+                        onEditingChanged(false, ratioX * max(duration, 0))
+                    }
+            )
+        }
+        .frame(height: 30)
+    }
+}
+
+// MARK: - HUD
+
+private enum PlayerHud {
+    case seek(target: Double, delta: Double)
+    case brightness(Double)
+    case volume(Double)
+    case rate(Float)
+    case fit(String)
+    case text(String)
 }
 
 // MARK: - 播放器
@@ -49,6 +322,9 @@ struct PlayerView: View {
     let spec: RexPlayerSpec
 
     @EnvironmentObject private var router: RexRouter
+    @ObservedObject private var settings = RexPlayerSettings.shared
+    @StateObject private var surface = PlayerSurfaceController()
+    @StateObject private var previewLoader = RexPreviewLoader()
 
     init(spec: RexPlayerSpec) {
         self.spec = spec
@@ -89,75 +365,111 @@ struct PlayerView: View {
     @State private var lastInteraction = Date()
     @State private var currentTime: Double = 0
     @State private var duration: Double = 0
+    @State private var bufferedTime: Double = 0
     @State private var isPlaying = false
     @State private var isBuffering = false
     @State private var isSeeking = false
     @State private var rate: Float = 1.0
     @State private var showEpisodes = false
     @State private var showSpeed = false
+    @State private var showSubtitles = false
+    @State private var subtitleOptions: [AVMediaSelectionOption] = []
+    @State private var subtitleGroup: AVMediaSelectionGroup?
+    @State private var selectedSubtitleID: String?
+    @State private var didLoadSubtitleOptions = false
+    @State private var isLocked = false
     @State private var timeObserver: Any?
     @State private var didSetup = false
     @State private var currentStreamURL: String = ""
     @State private var lastSavedPosition: Double = -1
     @State private var notice: String?
+    @State private var sourceInfoText: String?
+    @State private var didShowSourceInfo = false
 
-    private let speedOptions: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
+    @State private var hud: PlayerHud?
+    @State private var hudToken = UUID()
+    @State private var isScrubbing = false
+    @State private var scrubTime: Double = 0
+    @State private var isLongPressing = false
+    @State private var panMode: PlayerPanMode = .none
+    @State private var panStartTime: Double = 0
+    @State private var panStartValue: Double = 0
+    @State private var panTargetTime: Double = 0
+
+    @State private var preloadedURL = ""
+    @State private var preloadedAsset: AVURLAsset?
+    @State private var brightnessBeforePlayer: CGFloat = 0.6
+    @State private var wasPlayingBeforeBackground = false
+
+    private let speedOptions: [Float] = RexPlayerSettings.speedValues
 
     private var hasEpisodes: Bool { episodes.count > 1 }
     private var hasNextEpisode: Bool {
         guard let index = currentIndex else { return false }
         return index + 1 < episodes.count
     }
+    private var hasPreviousEpisode: Bool {
+        guard let index = currentIndex else { return false }
+        return index > 0
+    }
+
+    private var displayedTime: Double {
+        isScrubbing ? scrubTime : currentTime
+    }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if let player = player {
-                PlayerSurfaceView(player: player)
+            if let activePlayer = player {
+                PlayerSurfaceView(player: activePlayer, fitMode: settings.fitMode, controller: surface)
                     .ignoresSafeArea()
             }
 
-            if loadFailed {
-                VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 28))
-                        .foregroundColor(.white.opacity(0.75))
-                    Text("无法播放该地址")
-                        .font(.rex(14, .medium))
-                        .foregroundColor(.white.opacity(0.85))
-                    Button {
-                        router.pop()
-                    } label: {
-                        Text("返回")
-                            .font(.rex(14, .semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 22)
-                            .frame(height: 36)
-                            .background(Capsule().fill(Color.white.opacity(0.18)))
-                    }
-                    .buttonStyle(.plain)
-                }
-            } else if player == nil {
-                VStack(spacing: 10) {
-                    ProgressView().tint(.white)
-                    Text("正在加载…")
-                        .font(.rex(13.5, .medium))
-                        .foregroundColor(.white.opacity(0.8))
-                }
+            if player != nil && !loadFailed {
+                PlayerGestureOverlay(
+                    onSingleTap: handleSingleTap,
+                    onDoubleTap: handleDoubleTap,
+                    onPanBegan: handlePanBegan,
+                    onPanChanged: handlePanChanged,
+                    onPanEnded: handlePanEnded,
+                    onPinch: handlePinch,
+                    onLongPress: handleLongPress
+                )
+                .ignoresSafeArea()
             }
 
-            // 点击画面显示/隐藏控制栏
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        controlsVisible.toggle()
-                        if controlsVisible { lastInteraction = Date() }
-                    }
-                }
+            if loadFailed {
+                failureOverlay
+            } else if player == nil {
+                loadingOverlay
+            }
 
-            if controlsVisible {
+            if let info = sourceInfoText, !isLocked, !info.isEmpty {
+                VStack {
+                    HStack {
+                        Text(info)
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundColor(.white.opacity(0.9))
+                            .padding(.horizontal, 10)
+                            .frame(height: 26)
+                            .background(Capsule().fill(Color.black.opacity(0.45)))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 58)
+                    Spacer()
+                }
+                .transition(.opacity)
+            }
+
+            if let activeHud = hud {
+                hudOverlay(activeHud)
+            }
+
+            if isLocked {
+                lockedOverlay
+            } else if controlsVisible {
                 controlsOverlay
                     .transition(.opacity)
             }
@@ -168,22 +480,16 @@ struct PlayerView: View {
             if showSpeed {
                 speedPanel
             }
+            if showSubtitles {
+                subtitlePanel
+            }
+
             if let notice = notice {
-                VStack {
-                    Text(notice)
-                        .font(.rex(13, .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 16)
-                        .frame(height: 36)
-                        .background(Capsule().fill(Color.black.opacity(0.72)))
-                        .padding(.top, 64)
-                    Spacer()
-                }
-                .transition(.opacity)
+                noticeOverlay(notice)
             }
         }
         .onAppear {
-            OrientationManager.shared.enterPlayer()
+            OrientationManager.shared.enterPlayer(followDevice: settings.followDeviceRotation)
             if !didSetup {
                 didSetup = true
                 setup()
@@ -193,10 +499,31 @@ struct PlayerView: View {
             persistProgress(force: true)
             removeTimeObserver()
             player?.pause()
+            surface.stop()
+            if settings.adjustBrightness {
+                UIScreen.main.brightness = brightnessBeforePlayer
+            }
             OrientationManager.shared.exitPlayer()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             persistProgress(force: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            wasPlayingBeforeBackground = isPlaying
+            if !settings.backgroundAudio && !settings.autoPiP && !surface.isPiPActive {
+                player?.pause()
+                isPlaying = false
+                persistProgress(force: true)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            if settings.autoResume && wasPlayingBeforeBackground {
+                wasPlayingBeforeBackground = false
+                if let p = player, p.timeControlStatus == .paused, !loadFailed {
+                    p.playImmediately(atRate: rate)
+                    isPlaying = true
+                }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { note in
             guard let item = note.object as? AVPlayerItem,
@@ -210,16 +537,172 @@ struct PlayerView: View {
                 showControls()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime)) { note in
+            guard let item = note.object as? AVPlayerItem,
+                  item === player?.currentItem else { return }
+            showNotice("播放中断，请检查网络")
+        }
         .task(id: lastInteraction) {
             guard controlsVisible, isPlaying else { return }
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             if Task.isCancelled { return }
-            if isPlaying && !isSeeking && !showEpisodes && !showSpeed {
+            let panelOpen = showEpisodes || showSpeed || showSubtitles
+            if isPlaying && !isSeeking && !isScrubbing && !isLongPressing && !panelOpen && hud == nil && !isLocked {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     controlsVisible = false
                 }
             }
         }
+    }
+
+    // MARK: - 覆盖层
+
+    private var failureOverlay: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 28))
+                .foregroundColor(.white.opacity(0.75))
+            Text("无法播放该地址")
+                .font(.rex(14, .medium))
+                .foregroundColor(.white.opacity(0.85))
+            Button {
+                router.pop()
+            } label: {
+                Text("返回")
+                    .font(.rex(14, .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 22)
+                    .frame(height: 36)
+                    .background(Capsule().fill(Color.white.opacity(0.18)))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var loadingOverlay: some View {
+        VStack(spacing: 10) {
+            ProgressView().tint(.white)
+            Text("正在加载…")
+                .font(.rex(13.5, .medium))
+                .foregroundColor(.white.opacity(0.8))
+        }
+    }
+
+    private var lockedOverlay: some View {
+        VStack {
+            HStack {
+                Button {
+                    unlock()
+                } label: {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 38, height: 38)
+                        .background(Circle().fill(Color.black.opacity(0.45)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("解锁")
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            Spacer()
+        }
+    }
+
+    private func noticeOverlay(_ text: String) -> some View {
+        VStack {
+            Text(text)
+                .font(.rex(13, .semibold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 16)
+                .frame(height: 36)
+                .background(Capsule().fill(Color.black.opacity(0.72)))
+                .padding(.top, 64)
+            Spacer()
+        }
+        .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private func hudOverlay(_ value: PlayerHud) -> some View {
+        VStack {
+            Spacer()
+            hudContent(value)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.black.opacity(0.68))
+                )
+                .padding(.bottom, 96)
+            Spacer()
+        }
+        .allowsHitTesting(false)
+        .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private func hudContent(_ value: PlayerHud) -> some View {
+        switch value {
+        case .seek(let target, let delta):
+            VStack(spacing: 8) {
+                if settings.progressPreview, let image = previewLoader.image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: 180, maxHeight: 102)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                Text(seekHudTitle(target: target, delta: delta))
+                    .font(.system(size: 22, weight: .bold).monospacedDigit())
+                    .foregroundColor(.white)
+                Text("\(formatTime(target)) / \(formatTime(duration))")
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundColor(.white.opacity(0.8))
+            }
+        case .brightness(let v):
+            hudSliderContent(symbol: "sun.max.fill", title: "亮度", value: v)
+        case .volume(let v):
+            hudSliderContent(symbol: "speaker.wave.2.fill", title: "音量", value: v)
+        case .rate(let v):
+            Text(String(format: "%.1fx 快进中", v))
+                .font(.system(size: 22, weight: .bold))
+                .foregroundColor(.white)
+        case .fit(let text):
+            Text(text)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundColor(.white)
+        case .text(let text):
+            Text(text)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white)
+        }
+    }
+
+    private func hudSliderContent(symbol: String, title: String, value: Double) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 22)
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.25)).frame(width: 120, height: 5)
+                Capsule().fill(Color.white).frame(width: 120 * CGFloat(max(0, min(1, value))), height: 5)
+            }
+            Text("\(Int((max(0, min(1, value)) * 100).rounded()))%")
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .foregroundColor(.white.opacity(0.9))
+                .frame(width: 38, alignment: .trailing)
+        }
+    }
+
+    private func seekHudTitle(target: Double, delta: Double) -> String {
+        let sign = delta >= 0 ? "+" : "-"
+        return "\(sign)\(Int(abs(delta).rounded()))秒"
     }
 
     // MARK: - 控制层
@@ -235,14 +718,14 @@ struct PlayerView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             Button {
                 router.pop()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundColor(.white)
-                    .frame(width: 38, height: 38)
+                    .frame(width: 36, height: 36)
                     .background(Circle().fill(Color.black.opacity(0.35)))
             }
             .buttonStyle(.plain)
@@ -251,49 +734,63 @@ struct PlayerView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(.white)
                 .lineLimit(1)
+                .padding(.trailing, 4)
+
             Spacer(minLength: 0)
 
             if isResolvingEpisode {
                 ProgressView().tint(.white)
             }
 
+            if settings.snapshotButton {
+                topIconButton("camera", label: "截图") {
+                    showControls()
+                    captureSnapshot()
+                }
+            }
+
             if canDownloadCurrent {
-                Button {
+                topIconButton("arrow.down.circle", label: "下载") {
                     showControls()
                     enqueueDownload()
-                } label: {
-                    Image(systemName: "arrow.down.circle")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(width: 38, height: 38)
-                        .background(Circle().fill(Color.black.opacity(0.35)))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("下载")
             }
 
-            Button {
-                showControls()
-                OrientationManager.shared.toggleOrientation()
-            } label: {
-                Image(systemName: "rotate.right")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(.white)
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(Color.black.opacity(0.35)))
+            if settings.pipButton && surface.isPiPSupported {
+                topIconButton(surface.isPiPActive ? "pip.exit" : "pip.enter", label: "画中画") {
+                    showControls()
+                    surface.toggle()
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("旋转屏幕")
+
+            if settings.showRotateButton {
+                topIconButton("rotate.right", label: "旋转屏幕") {
+                    showControls()
+                    OrientationManager.shared.toggleOrientation()
+                }
+            }
 
             ZStack {
-                Circle().fill(Color.black.opacity(0.35)).frame(width: 38, height: 38)
+                Circle().fill(Color.black.opacity(0.35)).frame(width: 36, height: 36)
                 AirPlayRouteButton()
-                    .frame(width: 24, height: 24)
+                    .frame(width: 23, height: 23)
             }
             .accessibilityLabel("AirPlay 投屏")
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
         .padding(.top, 8)
+    }
+
+    private func topIconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(Color.black.opacity(0.35)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     @ViewBuilder
@@ -305,104 +802,153 @@ struct PlayerView: View {
         } else if loadFailed || player == nil {
             EmptyView()
         } else {
-            Button {
-                togglePlay()
-            } label: {
-                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundColor(.white)
-                    .frame(width: 64, height: 64)
-                    .background(Circle().fill(Color.black.opacity(0.4)))
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var bottomBar: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Text(formatTime(currentTime))
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundColor(.white.opacity(0.9))
-                    .frame(minWidth: 44, alignment: .leading)
-                Slider(value: seekBinding, in: 0...max(duration, 1), onEditingChanged: { editing in
-                    showControls()
-                    isSeeking = editing
-                    if !editing {
-                        let target = CMTime(seconds: currentTime, preferredTimescale: 600)
-                        player?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-                        persistProgress(force: true)
+            HStack(spacing: 34) {
+                if settings.seekButtons {
+                    centerSeekButton(symbol: "gobackward", seconds: settings.backwardSeconds, label: "快退") {
+                        skip(by: -settings.backwardSeconds)
                     }
-                })
-                .tint(.white)
-                Text(formatTime(duration))
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundColor(.white.opacity(0.9))
-                    .frame(minWidth: 44, alignment: .trailing)
-            }
-
-            HStack(spacing: 22) {
+                }
                 Button {
                     togglePlay()
                 } label: {
                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 26, weight: .semibold))
                         .foregroundColor(.white)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 64, height: 64)
+                        .background(Circle().fill(Color.black.opacity(0.4)))
                 }
                 .buttonStyle(.plain)
+                if settings.seekButtons {
+                    centerSeekButton(symbol: "goforward", seconds: settings.forwardSeconds, label: "快进") {
+                        skip(by: settings.forwardSeconds)
+                    }
+                }
+            }
+        }
+    }
 
-                if hasNextEpisode {
-                    Button {
+    private func centerSeekButton(symbol: String, seconds: Double, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 1) {
+                Image(systemName: symbol)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundColor(.white)
+                Text("\(Int(seconds))秒")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.85))
+            }
+            .frame(width: 58, height: 58)
+            .background(Circle().fill(Color.black.opacity(0.3)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(label)\(Int(seconds))秒")
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 10) {
+                Text(formatTime(displayedTime))
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundColor(.white.opacity(0.92))
+                    .frame(minWidth: 44, alignment: .leading)
+
+                PlayerProgressBar(
+                    value: displayedTime,
+                    duration: duration,
+                    buffered: bufferedTime,
+                    onEditingChanged: handleProgressEditing
+                )
+
+                Text(trailingTimeText)
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundColor(.white.opacity(0.92))
+                    .frame(minWidth: 44, alignment: .trailing)
+            }
+
+            HStack(spacing: 18) {
+                bottomTextButton(isLocked ? "lock.fill" : "lock.open") {
+                    lockScreen()
+                }
+                .accessibilityLabel("锁定屏幕")
+
+                bottomIconButton(isPlaying ? "pause.fill" : "play.fill") {
+                    togglePlay()
+                }
+
+                if hasPreviousEpisode && settings.nextEpisodeButton {
+                    bottomIconButton("backward.end.fill") {
+                        showControls()
+                        if let index = currentIndex { selectEpisode(index - 1) }
+                    }
+                    .accessibilityLabel("上一集")
+                }
+
+                if hasNextEpisode && settings.nextEpisodeButton {
+                    bottomIconButton("forward.end.fill") {
                         showControls()
                         if let index = currentIndex { selectEpisode(index + 1) }
-                    } label: {
-                        Image(systemName: "forward.end.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(width: 36, height: 36)
                     }
-                    .buttonStyle(.plain)
                     .accessibilityLabel("下一集")
                 }
 
                 Spacer(minLength: 0)
 
-                Button {
-                    showControls()
-                    showSpeed = true
-                } label: {
-                    Text(rateLabel)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(height: 34)
-                        .padding(.horizontal, 4)
+                if !subtitleOptions.isEmpty {
+                    bottomTextButton("subtitle", isActive: selectedSubtitleID != nil) {
+                        showControls()
+                        showSubtitles = true
+                    }
+                    .accessibilityLabel("字幕")
                 }
-                .buttonStyle(.plain)
 
                 if hasEpisodes {
-                    Button {
+                    bottomTextButton("选集", isActive: false) {
                         showControls()
                         showEpisodes = true
-                    } label: {
-                        Text("选集")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(height: 34)
-                            .padding(.horizontal, 4)
                     }
-                    .buttonStyle(.plain)
                 }
 
-                Text("原画")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.85))
-                    .frame(height: 34)
-                    .padding(.horizontal, 4)
+                bottomTextButton(rateLabel, isActive: abs(rate - 1.0) > 0.001) {
+                    showControls()
+                    showSpeed = true
+                }
+
+                bottomTextButton(fitShortTitle, isActive: settings.fitMode != 0) {
+                    cycleFitMode()
+                }
+                .accessibilityLabel("画面比例")
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.bottom, 12)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+    }
+
+    private func bottomIconButton(_ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 36, height: 36)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func bottomTextButton(_ text: String, isActive: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundColor(isActive ? RexTheme.accentSoft : .white)
+                .frame(height: 34)
+                .padding(.horizontal, 4)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var trailingTimeText: String {
+        if settings.showRemaining == 1, duration > 0 {
+            return "-\(formatTime(max(0, duration - displayedTime)))"
+        }
+        return formatTime(duration)
     }
 
     private var rateLabel: String {
@@ -410,12 +956,26 @@ struct PlayerView: View {
         return rateText(rate)
     }
 
+    private var fitShortTitle: String {
+        switch settings.fitMode {
+        case 1: return "填充"
+        case 2: return "拉伸"
+        default: return "适应"
+        }
+    }
+
     private func rateText(_ value: Float) -> String {
         if value == value.rounded() { return String(format: "%.1fx", value) }
         return String(format: "%.2fx", value)
     }
 
-    // MARK: - 选集 / 倍速 面板
+    private func cycleFitMode() {
+        let next = (settings.fitMode + 1) % 3
+        settings.fitMode = next
+        flashHUD(.fit(RexPlayerSettings.fitTitles[next]))
+    }
+
+    // MARK: - 选集 / 倍速 / 字幕 面板
 
     private var episodePanel: some View {
         ZStack {
@@ -522,9 +1082,280 @@ struct PlayerView: View {
         }
     }
 
+    private var subtitlePanel: some View {
+        ZStack {
+            Color.black.opacity(0.72)
+                .ignoresSafeArea()
+                .onTapGesture { showSubtitles = false }
+
+            VStack(spacing: 8) {
+                HStack {
+                    Text("字幕")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white)
+                    Spacer()
+                    Button {
+                        showSubtitles = false
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(Color.white.opacity(0.16)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 4)
+                .padding(.bottom, 4)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        subtitleRow(title: "关闭", selected: selectedSubtitleID == nil) {
+                            applySubtitle(nil)
+                        }
+                        ForEach(subtitleOptions, id: \.self) { option in
+                            subtitleRow(title: subtitleTitle(option), selected: selectedSubtitleID == option.displayName) {
+                                applySubtitle(option)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: 440, maxHeight: 340)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color(hex: 0x16161C).opacity(0.96))
+            )
+            .padding(.horizontal, 24)
+        }
+    }
+
+    private func subtitleRow(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 14, weight: selected ? .bold : .medium))
+                    .foregroundColor(selected ? RexTheme.accentSoft : .white.opacity(0.9))
+                    .lineLimit(1)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(RexTheme.accentSoft)
+                }
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func subtitleTitle(_ option: AVMediaSelectionOption) -> String {
+        let name = option.displayName
+        let locale = option.locale.flatMap { Locale.current.localizedString(forIdentifier: $0.identifier) }
+        if let locale = locale, !locale.isEmpty, !name.contains(locale) {
+            return "\(name)（\(locale)）"
+        }
+        return name
+    }
+
     private func rateTitle(_ value: Float) -> String {
         if abs(value - 1.0) < 0.001 { return "1.0x 正常" }
         return rateText(value)
+    }
+
+    // MARK: - 手势处理
+
+    private func handleSingleTap() {
+        if isLocked {
+            flashHUD(.text("屏幕已锁定"), duration: 0.8)
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.18)) {
+            controlsVisible.toggle()
+            if controlsVisible { lastInteraction = Date() }
+        }
+    }
+
+    private func handleDoubleTap(_ point: CGPoint, _ size: CGSize) {
+        guard !isLocked, size.width > 0 else { return }
+        showControls()
+        let ratio = point.x / size.width
+        if ratio < 0.33 {
+            if settings.doubleTapSides == 0 { skip(by: -settings.backwardSeconds) }
+        } else if ratio > 0.67 {
+            if settings.doubleTapSides == 0 { skip(by: settings.forwardSeconds) }
+        } else {
+            if settings.doubleTapMiddle == 0 { togglePlay() }
+        }
+    }
+
+    private func handlePanBegan(_ location: CGPoint, _ size: CGSize) {
+        panMode = .none
+        panStartTime = currentTime
+        panTargetTime = currentTime
+    }
+
+    private func handlePanChanged(_ translation: CGPoint, _ location: CGPoint, _ size: CGSize) {
+        guard !isLocked, size.width > 0, size.height > 0 else { return }
+        if panMode == .none {
+            let dx = abs(translation.x)
+            let dy = abs(translation.y)
+            guard max(dx, dy) > 10 else { return }
+            if dx > dy {
+                panMode = .seek
+                isScrubbing = true
+                isSeeking = true
+                scrubTime = currentTime
+                panTargetTime = currentTime
+                showControls()
+            } else if settings.swipeVolumeBrightness {
+                if location.x < size.width / 2 {
+                    panMode = .brightness
+                    panStartValue = Double(UIScreen.main.brightness)
+                } else {
+                    panMode = .volume
+                    panStartValue = Double(player?.volume ?? 1)
+                }
+            } else {
+                return
+            }
+        }
+
+        switch panMode {
+        case .seek:
+            var target = panStartTime + Double(translation.x) * 0.35
+            if duration > 0 {
+                target = max(0, min(duration, target))
+            } else {
+                target = max(0, target)
+            }
+            panTargetTime = target
+            scrubTime = target
+            withAnimation(.easeOut(duration: 0.1)) {
+                hud = .seek(target: target, delta: target - panStartTime)
+            }
+            if settings.progressPreview, let asset = player?.currentItem?.asset {
+                previewLoader.request(asset: asset, time: target)
+            }
+        case .brightness:
+            let value = max(0.0, min(1.0, panStartValue - Double(translation.y) / (Double(size.height) * 0.55)))
+            UIScreen.main.brightness = CGFloat(value)
+            hud = .brightness(value)
+        case .volume:
+            let value = max(0.0, min(1.0, panStartValue - Double(translation.y) / (Double(size.height) * 0.55)))
+            player?.volume = Float(value)
+            hud = .volume(value)
+        case .none:
+            break
+        }
+    }
+
+    private func handlePanEnded() {
+        let mode = panMode
+        panMode = .none
+        switch mode {
+        case .seek:
+            if isScrubbing {
+                let target = panTargetTime
+                isScrubbing = false
+                isSeeking = false
+                previewLoader.clear()
+                performSeek(to: target)
+                persistProgress(force: true)
+            }
+        case .brightness, .volume:
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .none:
+            break
+        }
+        clearHUDAfter(0.5)
+    }
+
+    private func handlePinch() {
+        guard !isLocked, settings.pinchZoom else { return }
+        cycleFitMode()
+    }
+
+    private func handleLongPress(_ began: Bool) {
+        if began {
+            if isLocked && !settings.lockAllowLongPress { return }
+            guard settings.longPressSpeed, let p = player, p.timeControlStatus != .paused else { return }
+            isLongPressing = true
+            let value = settings.longPressRate
+            if p.rate != value { p.rate = value }
+            withAnimation(.easeOut(duration: 0.1)) { hud = .rate(value) }
+            if !isLocked { showControls() }
+        } else {
+            guard isLongPressing else { return }
+            isLongPressing = false
+            if let p = player, p.timeControlStatus != .paused {
+                p.rate = rate
+            }
+            clearHUDAfter(0.2)
+        }
+    }
+
+    private func skip(by delta: Double) {
+        guard duration > 0 else { return }
+        let before = currentTime
+        let target = max(0, min(duration, before + delta))
+        performSeek(to: target)
+        flashHUD(.seek(target: target, delta: target - before), duration: 0.7)
+    }
+
+    private func lockScreen() {
+        showControls()
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isLocked = true
+            controlsVisible = false
+        }
+    }
+
+    private func unlock() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isLocked = false
+            controlsVisible = true
+            lastInteraction = Date()
+        }
+    }
+
+    private func flashHUD(_ value: PlayerHud, duration: Double = 0.7) {
+        withAnimation(.easeOut(duration: 0.12)) { hud = value }
+        clearHUDAfter(duration)
+    }
+
+    private func clearHUDAfter(_ seconds: Double) {
+        let token = UUID()
+        hudToken = token
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            if hudToken == token && panMode == .none && !isLongPressing && !isScrubbing {
+                withAnimation(.easeIn(duration: 0.18)) { hud = nil }
+            }
+        }
+    }
+
+    // MARK: - 进度条回调
+
+    private func handleProgressEditing(_ editing: Bool, _ time: Double) {
+        if editing {
+            if !isScrubbing {
+                isScrubbing = true
+                isSeeking = true
+                scrubTime = time
+                showControls()
+            } else {
+                scrubTime = time
+            }
+        } else {
+            let target = time
+            isScrubbing = false
+            isSeeking = false
+            performSeek(to: target)
+            persistProgress(force: true)
+        }
     }
 
     // MARK: - 播放控制
@@ -533,9 +1364,13 @@ struct PlayerView: View {
         currentIndex = episodeIndex
         currentTitle = title
         currentStreamURL = urlString
+        rate = settings.defaultSpeed
+        brightnessBeforePlayer = UIScreen.main.brightness
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
-        load(urlString: urlString, title: title, startAt: spec.startPosition)
+        let start = settings.playFromStart ? 0 : spec.startPosition
+        load(urlString: urlString, title: title, startAt: start)
+        surface.updateAutoStart(settings.autoPiP)
     }
 
     private func load(urlString raw: String, title: String, startAt: Double = 0) {
@@ -548,12 +1383,20 @@ struct PlayerView: View {
             return
         }
         loadFailed = false
-        var options: [String: Any] = [:]
-        if !headers.isEmpty {
-            // 部分 CDN 校验 Referer / User-Agent，带上网盘与站点要求的请求头
-            options["AVURLAssetHTTPHeaderFieldsKey"] = headers
+
+        let asset: AVAsset
+        if preloadedURL == trimmed, let cached = preloadedAsset {
+            asset = cached
+            preloadedAsset = nil
+            preloadedURL = ""
+        } else {
+            var options: [String: Any] = [:]
+            if !headers.isEmpty {
+                // 部分 CDN 校验 Referer / User-Agent，带上网盘与站点要求的请求头
+                options["AVURLAssetHTTPHeaderFieldsKey"] = headers
+            }
+            asset = AVURLAsset(url: url, options: options.isEmpty ? nil : options)
         }
-        let asset = AVURLAsset(url: url, options: options.isEmpty ? nil : options)
         let item = AVPlayerItem(asset: asset)
         let p: AVPlayer
         if let existing = player {
@@ -569,8 +1412,17 @@ struct PlayerView: View {
         currentStreamURL = trimmed
         currentTime = max(0, startAt)
         duration = 0
+        bufferedTime = 0
+        sourceInfoText = nil
+        didShowSourceInfo = false
+        didLoadSubtitleOptions = false
+        subtitleOptions = []
+        subtitleGroup = nil
+        selectedSubtitleID = nil
+        previewLoader.clear()
         if startAt > 0.5 {
-            p.seek(to: CMTime(seconds: startAt, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            let tolerance = settings.preciseSeek ? CMTime.zero : CMTime(seconds: 1, preferredTimescale: 600)
+            p.seek(to: CMTime(seconds: startAt, preferredTimescale: 600), toleranceBefore: tolerance, toleranceAfter: tolerance)
         }
         p.playImmediately(atRate: rate)
         isPlaying = true
@@ -583,16 +1435,38 @@ struct PlayerView: View {
     private func attachTimeObserver(to p: AVPlayer) {
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
         timeObserver = p.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
-            guard !isSeeking else { return }
-            if time.seconds.isFinite { currentTime = max(0, time.seconds) }
-            if let d = p.currentItem?.duration.seconds, d.isFinite, d > 0 {
-                duration = d
+            if !isSeeking && !isScrubbing, time.seconds.isFinite {
+                currentTime = max(0, time.seconds)
+            }
+            if let item = p.currentItem {
+                let d = item.duration.seconds
+                if d.isFinite, d > 0, abs(d - duration) > 0.2 {
+                    duration = d
+                }
+                if let range = item.loadedTimeRanges.last?.timeRangeValue {
+                    let end = range.start.seconds + range.duration.seconds
+                    if end.isFinite {
+                        let limit = duration > 0 ? duration : end
+                        let clamped = max(0, min(limit, end))
+                        if clamped > bufferedTime + 0.5 { bufferedTime = clamped }
+                    }
+                }
+                if !didLoadSubtitleOptions, item.status == .readyToPlay {
+                    loadSubtitleOptionsIfNeeded(item: item)
+                }
+                if !didShowSourceInfo, item.status == .readyToPlay, item.presentationSize.width > 0 {
+                    didShowSourceInfo = true
+                    showSourceInfoIfNeeded(item: item)
+                }
             }
             let playing = p.timeControlStatus != .paused
             if isPlaying != playing { isPlaying = playing }
             let buffering = p.timeControlStatus == .waitingToPlayAtSpecifiedRate
             if isBuffering != buffering { isBuffering = buffering }
             if duration > 0.5 { persistProgress() }
+            if duration > 30, currentTime > 1, currentTime > duration * 0.5 {
+                preloadNextIfNeeded()
+            }
         }
     }
 
@@ -601,6 +1475,88 @@ struct PlayerView: View {
             player?.removeTimeObserver(observer)
             timeObserver = nil
         }
+    }
+
+    private func loadSubtitleOptionsIfNeeded(item: AVPlayerItem) {
+        didLoadSubtitleOptions = true
+        guard let group = item.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) else { return }
+        subtitleGroup = group
+        subtitleOptions = group.options
+        if let current = item.currentMediaSelection.selectedMediaOption(in: group) {
+            selectedSubtitleID = current.displayName
+        }
+    }
+
+    private func applySubtitle(_ option: AVMediaSelectionOption?) {
+        guard let item = player?.currentItem, let group = subtitleGroup else { return }
+        item.select(option, in: group)
+        selectedSubtitleID = option?.displayName
+        showSubtitles = false
+        showControls()
+        flashHUD(.text(option == nil ? "字幕已关闭" : "已切换字幕"), duration: 0.8)
+    }
+
+    private func showSourceInfoIfNeeded(item: AVPlayerItem) {
+        guard settings.showSourceInfo else {
+            sourceInfoText = ""
+            return
+        }
+        let size = item.presentationSize
+        let width = Int(size.width)
+        let height = Int(size.height)
+        guard width > 0, height > 0 else { return }
+        var parts: [String] = ["\(width)×\(height)"]
+        if let track = item.asset.tracks(withMediaType: .video).first {
+            let fps = track.nominalFrameRate
+            if fps > 1 { parts.append(String(format: "%.0ffps", fps)) }
+            if let desc = track.formatDescriptions.first {
+                let format = desc as! CMFormatDescription
+                let code = CMFormatDescriptionGetMediaSubType(format)
+                let raw = fourCC(code)
+                switch raw {
+                case "avc1", "avc3": parts.append("H.264")
+                case "hvc1", "hev1": parts.append("HEVC")
+                case "vp09": parts.append("VP9")
+                case "av01": parts.append("AV1")
+                default: if !raw.isEmpty { parts.append(raw) }
+                }
+            }
+        }
+        if let url = URL(string: currentStreamURL), let host = url.host {
+            parts.append(host)
+        }
+        let text = parts.joined(separator: " · ")
+        sourceInfoText = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            if sourceInfoText == text {
+                withAnimation(.easeIn(duration: 0.25)) { sourceInfoText = nil }
+            }
+        }
+    }
+
+    private func fourCC(_ code: FourCharCode) -> String {
+        let bytes: [UInt8] = [
+            UInt8((code >> 24) & 0xFF),
+            UInt8((code >> 16) & 0xFF),
+            UInt8((code >> 8) & 0xFF),
+            UInt8(code & 0xFF)
+        ]
+        return String(bytes: bytes, encoding: .ascii) ?? ""
+    }
+
+    private func preloadNextIfNeeded() {
+        guard preloadedAsset == nil, let idx = currentIndex, idx + 1 < episodes.count else { return }
+        let next = episodes[idx + 1]
+        let raw = next.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard raw.hasPrefix("http"), let url = URL(string: raw) else { return }
+        var options: [String: Any] = [:]
+        if !headers.isEmpty {
+            options["AVURLAssetHTTPHeaderFieldsKey"] = headers
+        }
+        let asset = AVURLAsset(url: url, options: options.isEmpty ? nil : options)
+        preloadedAsset = asset
+        preloadedURL = raw
+        asset.loadValuesAsynchronously(forKeys: ["playable", "duration"]) {}
     }
 
     private func togglePlay() {
@@ -626,6 +1582,17 @@ struct PlayerView: View {
         if p.timeControlStatus != .paused {
             p.rate = value
         }
+        showControls()
+    }
+
+    private func performSeek(to seconds: Double) {
+        let limit = duration > 0 ? duration : seconds
+        let target = max(0, min(limit, seconds))
+        currentTime = target
+        scrubTime = target
+        let time = CMTime(seconds: target, preferredTimescale: 600)
+        let tolerance = settings.preciseSeek ? CMTime.zero : CMTime(seconds: 1, preferredTimescale: 600)
+        player?.seek(to: time, toleranceBefore: tolerance, toleranceAfter: tolerance)
         showControls()
     }
 
@@ -655,7 +1622,7 @@ struct PlayerView: View {
         }
     }
 
-    // MARK: - 历史进度 / 下载
+    // MARK: - 历史进度 / 下载 / 截图
 
     private var historyKey: String? {
         spec.resolvedHistoryKey
@@ -717,20 +1684,46 @@ struct PlayerView: View {
         showNotice(added ? "已加入下载列表" : "已在下载列表中")
     }
 
-    private func showNotice(_ text: String) {
-        withAnimation(.easeOut(duration: 0.18)) { notice = text }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            withAnimation(.easeIn(duration: 0.2)) {
-                if notice == text { notice = nil }
+    private func captureSnapshot() {
+        guard let item = player?.currentItem else { return }
+        let asset = item.asset
+        let time = CMTime(seconds: max(0, currentTime), preferredTimescale: 600)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let cgImage: CGImage? = try? generator.copyCGImage(at: time, actualTime: nil)
+            guard let cg = cgImage else {
+                DispatchQueue.main.async { self.showNotice("截图失败") }
+                return
+            }
+            let image = UIImage(cgImage: cg)
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+                DispatchQueue.main.async {
+                    guard status == .authorized || status == .limited else {
+                        self.showNotice("需要相册权限才能保存截图")
+                        return
+                    }
+                    PHPhotoLibrary.shared().performChanges({
+                        PHAssetChangeRequest.creationRequestForAsset(from: image)
+                    }) { success, _ in
+                        DispatchQueue.main.async {
+                            self.showNotice(success ? "截图已保存到相册" : "截图保存失败")
+                        }
+                    }
+                }
             }
         }
     }
 
-    private var seekBinding: Binding<Double> {
-        Binding(
-            get: { currentTime },
-            set: { newValue in currentTime = newValue }
-        )
+    private func showNotice(_ text: String) {
+        withAnimation(.easeOut(duration: 0.18)) { notice = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            withAnimation(.easeIn(duration: 0.2)) {
+                if notice == text { notice = nil }
+            }
+        }
     }
 
     private func showControls() {

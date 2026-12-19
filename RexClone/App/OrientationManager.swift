@@ -8,10 +8,30 @@ final class OrientationManager {
     /// 当前允许的屏幕方向（供 AppDelegate 的 supportedInterfaceOrientationsFor 使用）
     static var supportedMask: UIInterfaceOrientationMask = .portrait
 
-    /// 进入播放页：允许竖屏 + 横屏，默认旋转到横屏播放
-    func enterPlayer() {
+    /// 进入播放页：允许竖屏 + 横屏；默认旋转到横屏播放，开启「跟随设备旋转」时保持当前方向
+    func enterPlayer(followDevice: Bool = false) {
         Self.supportedMask = .allButUpsideDown
-        Self.apply(.landscapeRight)
+        if followDevice {
+            Self.refreshSupported(.allButUpsideDown)
+        } else {
+            Self.apply(.landscapeRight)
+        }
+    }
+
+    /// 仅刷新页面支持的方向，不强制旋转到某个方向
+    private static func refreshSupported(_ mask: UIInterfaceOrientationMask) {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        if #available(iOS 16.0, *) {
+            for window in scene.windows {
+                window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
+            let prefs = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: mask)
+            scene.requestGeometryUpdate(prefs) { error in
+                RexLog.debug(.app, "旋转失败: \(error.localizedDescription)")
+            }
+        } else {
+            UIViewController.attemptRotationToDeviceOrientation()
+        }
     }
 
     /// 退出播放页：恢复竖屏

@@ -66,6 +66,11 @@ struct ControlsSettingsView: View {
     @State private var swipeSpeedWhileSeeking = true
     @State private var swipeUpLock = true
     @State private var releaseRestore = 0
+    @ObservedObject private var playerSettings = RexPlayerSettings.shared
+
+    private func bind<T>(_ keyPath: ReferenceWritableKeyPath<RexPlayerSettings, T>) -> Binding<T> {
+        Binding(get: { playerSettings[keyPath: keyPath] }, set: { playerSettings[keyPath: keyPath] = $0 })
+    }
 
     private let secondsOptions = ["5 秒", "10 秒", "15 秒", "30 秒"]
     private let speedOptions = ["0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x", "3.0x"]
@@ -78,49 +83,49 @@ struct ControlsSettingsView: View {
                     RexNavHeader(title: "设置")
 
                     RexSettingsGroup {
-                        RexToggleRow(title: "跟随设备旋转", subtitle: "关闭后以横屏方向播放", isOn: $followDeviceRotation)
+                        RexToggleRow(title: "跟随设备旋转", subtitle: "关闭后以横屏方向播放", isOn: bind(\.followDeviceRotation))
                         RexDivider()
-                        RexToggleRow(title: "显示转屏按钮", isOn: $showRotateButton)
+                        RexToggleRow(title: "显示转屏按钮", isOn: bind(\.showRotateButton))
                     }
 
                     RexSettingsSectionTitle(text: "播放器按钮")
 
                     RexSettingsGroup {
-                        RexToggleRow(title: "App 内画中画", isOn: $pipInApp)
+                        RexToggleRow(title: "App 内画中画", isOn: bind(\.pipButton))
                         RexDivider()
-                        RexToggleRow(title: "下一集按钮", isOn: $nextEpisodeButton)
+                        RexToggleRow(title: "下一集按钮", isOn: bind(\.nextEpisodeButton))
                         RexDivider()
-                        RexToggleRow(title: "快进与快退按钮", isOn: $seekButtons)
+                        RexToggleRow(title: "快进与快退按钮", isOn: bind(\.seekButtons))
                         RexDivider()
-                        RexToggleRow(title: "截图按钮", isOn: $screenshotButton)
+                        RexToggleRow(title: "截图按钮", isOn: bind(\.snapshotButton))
                         RexDivider()
-                        RexSettingsPickerRow(title: "快进时长", options: secondsOptions, selection: $forwardSeconds)
+                        RexSettingsPickerRow(title: "快进时长", options: secondsOptions, selection: bind(\.forwardIndex))
                         RexDivider()
-                        RexSettingsPickerRow(title: "快退时长", options: secondsOptions, selection: $backwardSeconds)
+                        RexSettingsPickerRow(title: "快退时长", options: secondsOptions, selection: bind(\.backwardIndex))
                     }
 
                     RexSettingsSectionTitle(text: "手势操作")
 
                     RexSettingsGroup {
-                        RexSettingsPickerRow(title: "双击中间触发", options: ["播放 / 暂停", "无操作"], selection: $doubleTapMiddle)
+                        RexSettingsPickerRow(title: "双击中间触发", options: ["播放 / 暂停", "无操作"], selection: bind(\.doubleTapMiddle))
                         RexDivider()
-                        RexSettingsPickerRow(title: "双击两侧触发", options: ["快进 / 快退", "无操作"], selection: $doubleTapSides)
+                        RexSettingsPickerRow(title: "双击两侧触发", options: ["快进 / 快退", "无操作"], selection: bind(\.doubleTapSides))
                         RexDivider()
-                        RexToggleRow(title: "全屏上下滑动调整音量和亮度", isOn: $swipeVolumeBrightness)
+                        RexToggleRow(title: "全屏上下滑动调整音量和亮度", isOn: bind(\.swipeVolumeBrightness))
                         RexDivider()
-                        RexToggleRow(title: "双指缩放画面", isOn: $pinchZoom)
+                        RexToggleRow(title: "双指缩放画面", isOn: bind(\.pinchZoom))
                         RexDivider()
-                        RexToggleRow(title: "锁定时允许长按和双击操作", isOn: $lockAllowLongPress)
+                        RexToggleRow(title: "锁定时允许长按和双击操作", isOn: bind(\.lockAllowLongPress))
                     }
 
                     RexSettingsSectionTitle(text: "倍速与快进")
 
                     RexSettingsGroup {
-                        RexSettingsPickerRow(title: "默认播放速度", options: speedOptions, selection: $defaultSpeed)
+                        RexSettingsPickerRow(title: "默认播放速度", options: speedOptions, selection: bind(\.defaultSpeedIndex))
                         RexDivider()
-                        RexToggleRow(title: "长按快进", isOn: $longPressSpeed)
+                        RexToggleRow(title: "长按快进", isOn: bind(\.longPressSpeed))
                         RexDivider()
-                        RexSettingsPickerRow(title: "默认长按倍速", options: ["1.5x", "2.0x", "3.0x"], selection: $longPressRate)
+                        RexSettingsPickerRow(title: "默认长按倍速", options: ["1.5x", "2.0x", "3.0x"], selection: bind(\.longPressRateIndex))
                         RexDivider()
                         RexToggleRow(title: "快进时左右滑动调整速度", isOn: $swipeSpeedWhileSeeking)
                         RexDivider()

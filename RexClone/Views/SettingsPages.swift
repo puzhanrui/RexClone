@@ -100,6 +100,7 @@ struct RexSettingsSectionTitle: View {
 
 struct PlaybackSettingsView: View {
     @State private var kernel = 0
+    @ObservedObject private var playerSettings = RexPlayerSettings.shared
     @State private var startDirection = 0
     @State private var fitMode = 0
     @State private var adjustBrightness = false
@@ -133,6 +134,10 @@ struct PlaybackSettingsView: View {
     @State private var subtitleHdr = false
     @State private var ignoreAssStyle = false
 
+    private func bind<T>(_ keyPath: ReferenceWritableKeyPath<RexPlayerSettings, T>) -> Binding<T> {
+        Binding(get: { playerSettings[keyPath: keyPath] }, set: { playerSettings[keyPath: keyPath] = $0 })
+    }
+
     private let kernels: [(String, String)] = [
         ("内核 1.0", "使用 App 自带播放内核，支持音轨 AI 识别字幕，字幕、弹幕、画质增强和播放控制更完整，推荐默认使用。"),
         ("内核 2.0", "新一代直通引擎：原生 HDR 与多声道音频、更快的拖动响应；异常时自动回退 App 内核。"),
@@ -164,9 +169,9 @@ struct PlaybackSettingsView: View {
                     RexSettingsGroup {
                         RexSettingsPickerRow(title: "视频起播方向", options: ["自适应", "跟随系统"], selection: $startDirection)
                         RexDivider()
-                        RexSettingsPickerRow(title: "画面适配方式", options: ["适应屏幕", "填充屏幕", "拉伸"], selection: $fitMode)
+                        RexSettingsPickerRow(title: "画面适配方式", options: ["适应屏幕", "填充屏幕", "拉伸"], selection: bind(\.fitMode))
                         RexDivider()
-                        RexToggleRow(title: "单独调整播放亮度", isOn: $adjustBrightness)
+                        RexToggleRow(title: "单独调整播放亮度", isOn: bind(\.adjustBrightness))
                         RexDivider()
                         RexSettingsPickerRow(title: "HDR 动态映射", options: ["自动", "开启", "关闭"], selection: $hdrDynamic)
                         RexDivider()
@@ -216,15 +221,15 @@ struct PlaybackSettingsView: View {
                     RexSettingsSectionTitle(text: "播放习惯")
 
                     RexSettingsGroup {
-                        RexToggleRow(title: "每次从头播放", isOn: $playFromStart)
+                        RexToggleRow(title: "每次从头播放", isOn: bind(\.playFromStart))
                         RexDivider()
-                        RexToggleRow(title: "精确定位进度", subtitle: "更准确地跳转到指定位置，跳转时可能需要多等片刻。", isOn: $preciseSeek)
+                        RexToggleRow(title: "精确定位进度", subtitle: "更准确地跳转到指定位置，跳转时可能需要多等片刻。", isOn: bind(\.preciseSeek))
                         RexDivider()
-                        RexSettingsPickerRow(title: "显示剩余时长", options: ["关闭", "动态"], selection: $showRemaining)
+                        RexSettingsPickerRow(title: "显示剩余时长", options: ["关闭", "动态"], selection: bind(\.showRemaining))
                         RexDivider()
-                        RexToggleRow(title: "起播时显示片源规格", subtitle: "开始播放后在左上角显示分辨率、范围、编码与音频。", isOn: $showSourceInfo)
+                        RexToggleRow(title: "起播时显示片源规格", subtitle: "开始播放后在左上角显示分辨率、范围、编码与音频。", isOn: bind(\.showSourceInfo))
                         RexDivider()
-                        RexToggleRow(title: "进度预览", subtitle: "拖动时预览画面。", isOn: $progressPreview)
+                        RexToggleRow(title: "进度预览", subtitle: "拖动时预览画面。", isOn: bind(\.progressPreview))
                     }
 
                     RexSettingsGroup {
@@ -250,11 +255,11 @@ struct PlaybackSettingsView: View {
                     RexSettingsSectionTitle(text: "后台播放")
 
                     RexSettingsGroup {
-                        RexToggleRow(title: "后台继续播放音频", isOn: $backgroundAudio)
+                        RexToggleRow(title: "后台继续播放音频", isOn: bind(\.backgroundAudio))
                         RexDivider()
-                        RexToggleRow(title: "后台恢复时自动播放", isOn: $autoResume)
+                        RexToggleRow(title: "后台恢复时自动播放", isOn: bind(\.autoResume))
                         RexDivider()
-                        RexToggleRow(title: "自动开启画中画", isOn: $autoPiP)
+                        RexToggleRow(title: "自动开启画中画", isOn: bind(\.autoPiP))
                     }
 
                     RexSettingsNote(text: "系统设置中开启自动画中画后，向上轻扫返回桌面将以画中画模式继续。")
