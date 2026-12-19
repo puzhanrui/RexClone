@@ -443,14 +443,14 @@ struct CatSourceSettingsPanelView: View {
         }
     }
 
-    private func generalRow(icon: String, tint: UInt, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+    private func generalRow(icon: String, tint: UInt32, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             generalRowLabel(icon: icon, tint: tint, title: title, subtitle: subtitle)
         }
         .buttonStyle(.plain)
     }
 
-    private func generalRowLabel(icon: String, tint: UInt, title: String, subtitle: String) -> some View {
+    private func generalRowLabel(icon: String, tint: UInt32, title: String, subtitle: String) -> some View {
         HStack(spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
