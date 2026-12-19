@@ -4,6 +4,7 @@ private enum DetailSheetItem: Identifiable {
     case resourceGroups([CatSourceResourceGroup])
     case moduleHits([RexWidgetSearchHit])
     case web(title: String, url: URL)
+    case panOrder
 
     var id: String {
         switch self {
@@ -14,6 +15,8 @@ private enum DetailSheetItem: Identifiable {
             return "module-\(hits.count)-\(hits.first?.id ?? "")"
         case .web(let title, let url):
             return "web-\(title)-\(url.absoluteString)"
+        case .panOrder:
+            return "pan-order"
         }
     }
 }
@@ -40,7 +43,8 @@ struct DetailView: View {
     @State private var widgetLoading = false
     @State private var playResources: [CatSourcePlayResource] = []
     @State private var playResLoading = false
-    @State private var playResourceQuality: CatSourceQuality = .uhd4k
+    @State private var playResourcePan: CatSourcePanCategory = .pan115
+    @ObservedObject private var panOrderStore = CatSourcePanOrderStore.shared
     @State private var playResourceTab: PlayResourceTab = .catSource
     @State private var detailSheet: DetailSheetItem?
     @State private var resolvingResourceID: String?
@@ -109,6 +113,8 @@ struct DetailView: View {
                 }
             case .web(let title, let url):
                 ResourceLinkWebSheet(title: title, url: url)
+            case .panOrder:
+                PanOrderSheet()
             }
         }
     }
@@ -156,7 +162,7 @@ struct DetailView: View {
             Task { @MainActor in
                 if !Task.isCancelled {
                     playResources = partial
-                    syncPlayResourceQuality()
+                    syncPlayResourcePan()
                 }
             }
         }
@@ -167,22 +173,22 @@ struct DetailView: View {
                 Task { @MainActor in
                     if !Task.isCancelled {
                         playResources = partial
-                        syncPlayResourceQuality()
+                        syncPlayResourcePan()
                     }
                 }
             }
         }
         if Task.isCancelled { return }
         playResources = found
-        syncPlayResourceQuality()
+        syncPlayResourcePan()
         playResLoading = false
     }
 
     @MainActor
-    private func syncPlayResourceQuality() {
-        if playResources.contains(where: { $0.quality == playResourceQuality }) { return }
-        if let first = CatSourceQuality.allCases.first(where: { q in playResources.contains { $0.quality == q } }) {
-            playResourceQuality = first
+    private func syncPlayResourcePan() {
+        if playResources.contains(where: { $0.panCategory == playResourcePan }) { return }
+        if let first = panOrderStore.order.first(where: { p in playResources.contains { $0.panCategory == p } }) {
+            playResourcePan = first
         }
     }
 
@@ -374,12 +380,12 @@ struct DetailView: View {
 
     // MARK: - 播放资源（猫源网盘 / 频道资源，对应猫源详情页的资源卡片交互）
 
-    private var availablePlayQualities: [CatSourceQuality] {
-        CatSourceQuality.allCases.filter { q in playResources.contains { $0.quality == q } }
+    private var availablePlayPans: [CatSourcePanCategory] {
+        panOrderStore.order.filter { p in playResources.contains { $0.panCategory == p } }
     }
 
     private var playResourceGroups: [CatSourceResourceGroup] {
-        let list = playResources.filter { $0.quality == playResourceQuality }
+        let list = playResources.filter { $0.panCategory == playResourcePan }
         var order: [String] = []
         var map: [String: [CatSourcePlayResource]] = [:]
         for item in list {
@@ -409,7 +415,7 @@ struct DetailView: View {
     }
 
     private var currentQualityResources: [CatSourcePlayResource] {
-        playResources.filter { $0.quality == playResourceQuality }
+        playResources.filter { $0.panCategory == playResourcePan }
     }
 
     private var hasPlaySectionContent: Bool {
@@ -474,7 +480,7 @@ struct DetailView: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundColor(RexTheme.textSecondary)
         } else {
-            playQualityTabs
+            playPanTabs
             let groups = currentQualityGroups
             if let first = currentQualityResources.first {
                 Button {
@@ -484,7 +490,7 @@ struct DetailView: View {
                 }
                 .buttonStyle(RexPressStyle())
                 if groups.isEmpty {
-                    Text("该清晰度下暂无资源，可切换上方清晰度")
+                    Text("该网盘下暂无资源，可切换上方网盘标签")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(RexTheme.textSecondary)
                 } else if playResLoading {
@@ -493,7 +499,7 @@ struct DetailView: View {
                         .foregroundColor(RexTheme.textSecondary)
                 }
             } else {
-                Text("该清晰度下暂无资源，可切换上方清晰度")
+                Text("该网盘下暂无资源，可切换上方网盘标签")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(RexTheme.textSecondary)
             }
@@ -516,30 +522,43 @@ struct DetailView: View {
         }
     }
 
-    private var playQualityTabs: some View {
+    private var playPanTabs: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(availablePlayQualities) { quality in
-                    let count = playResources.filter { $0.quality == quality }.count
+                ForEach(availablePlayPans) { pan in
+                    let count = playResources.filter { $0.panCategory == pan }.count
                     Button {
-                        withAnimation(.easeInOut(duration: 0.15)) { playResourceQuality = quality }
+                        withAnimation(.easeInOut(duration: 0.15)) { playResourcePan = pan }
                     } label: {
                         HStack(spacing: 4) {
-                            Text(quality.rawValue)
-                                .font(.system(size: 13, weight: playResourceQuality == quality ? .bold : .medium))
+                            Text(pan.rawValue)
+                                .font(.system(size: 13, weight: playResourcePan == pan ? .bold : .medium))
                             Text("\(count)")
                                 .font(.system(size: 11, weight: .semibold))
                                 .opacity(0.7)
                         }
-                        .foregroundColor(playResourceQuality == quality ? RexTheme.textPrimary : RexTheme.textSecondary)
+                        .foregroundColor(playResourcePan == pan ? RexTheme.textPrimary : RexTheme.textSecondary)
                         .padding(.horizontal, 14)
                         .frame(height: 34)
                         .background(
-                            Capsule().fill(playResourceQuality == quality ? Color.white.opacity(0.55) : Color.white.opacity(0.26))
+                            Capsule().fill(playResourcePan == pan ? Color.white.opacity(0.55) : Color.white.opacity(0.26))
                         )
                     }
                     .buttonStyle(.plain)
+                    .onLongPressGesture(minimumDuration: 0.45) {
+                        detailSheet = .panOrder
+                    }
                 }
+                Button {
+                    detailSheet = .panOrder
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(Color.white.opacity(0.26)))
+                }
+                .buttonStyle(.plain)
                 Spacer(minLength: 0)
             }
         }

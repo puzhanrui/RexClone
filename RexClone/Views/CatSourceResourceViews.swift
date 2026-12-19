@@ -39,10 +39,10 @@ struct CatSourceResourceSheet: View {
 
     private var subtitleText: String {
         let source = groups.first?.sourceName ?? ""
-        let quality = groups.first?.quality.rawValue ?? ""
+        let pan = groups.first?.panName ?? ""
         var parts: [String] = []
         if !source.isEmpty { parts.append(source) }
-        if !quality.isEmpty { parts.append(quality) }
+        if !pan.isEmpty { parts.append(pan) }
         parts.append("共 \(allResources.count) 条")
         return parts.joined(separator: " · ")
     }
@@ -258,6 +258,116 @@ struct CatSourceResourceSheet: View {
         }
         .padding(4)
         .background(Capsule().fill(Color.white.opacity(0.28)))
+    }
+}
+
+// MARK: - 播放资源网盘标签排序（上移 / 下移，自动保存）
+
+struct PanOrderSheet: View {
+    @ObservedObject private var store = CatSourcePanOrderStore.shared
+    @Environment(\.presentationMode) private var presentationMode
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("资源标签排序")
+                            .font(.rex(19, .bold))
+                            .foregroundColor(RexTheme.textPrimary)
+                            .lineLimit(1)
+                        Text("调整详情页播放资源的网盘标签顺序，自动保存")
+                            .font(.rex(12, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        presentationMode.wrappedValue.dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(Color.white.opacity(0.42)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 8) {
+                        ForEach(Array(store.order.enumerated()), id: \.element) { index, category in
+                            orderRow(index: index, category: category)
+                        }
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.15)) { store.reset() }
+                        } label: {
+                            Text("恢复默认顺序")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(RexTheme.textSecondary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 38)
+                                .background(Capsule().fill(Color.white.opacity(0.28)))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 6)
+                        Spacer(minLength: 12)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 4)
+                }
+            }
+        }
+    }
+
+    private func orderRow(index: Int, category: CatSourcePanCategory) -> some View {
+        HStack(spacing: 10) {
+            Text("\(index + 1)")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(RexTheme.textTertiary)
+                .frame(width: 20, alignment: .leading)
+            Text(category.rawValue)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+            Spacer(minLength: 0)
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { store.moveUp(category) }
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(index == 0 ? RexTheme.textTertiary.opacity(0.4) : RexTheme.textPrimary.opacity(0.8))
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(Color.white.opacity(0.34)))
+            }
+            .buttonStyle(.plain)
+            .disabled(index == 0)
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { store.moveDown(category) }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(index == store.order.count - 1 ? RexTheme.textTertiary.opacity(0.4) : RexTheme.textPrimary.opacity(0.8))
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(Color.white.opacity(0.34)))
+            }
+            .buttonStyle(.plain)
+            .disabled(index == store.order.count - 1)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 48)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white.opacity(0.34))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.white.opacity(0.42), lineWidth: 1)
+        )
     }
 }
 

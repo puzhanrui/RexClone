@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -10,6 +11,82 @@ enum CatSourceQuality: String, CaseIterable, Identifiable, Hashable {
     case other = "其他"
 
     var id: String { rawValue }
+}
+
+/// 播放资源网盘分类（对应详情页播放资源的标签：115 / 夸克 / UC / 百度 / 阿里 / 迅雷 / 移动 / 天翼 / 光鸭 / 123 / 其他）
+enum CatSourcePanCategory: String, CaseIterable, Identifiable, Hashable {
+    case pan115 = "115"
+    case quark = "夸克"
+    case uc = "UC"
+    case baidu = "百度"
+    case ali = "阿里"
+    case xunlei = "迅雷"
+    case yidong = "移动"
+    case tianyi = "天翼"
+    case guangya = "光鸭"
+    case pan123 = "123"
+    case other = "其他"
+
+    var id: String { rawValue }
+
+    /// 从识别出的网盘名映射到分类
+    static func from(panName: String) -> CatSourcePanCategory {
+        switch panName {
+        case "115": return .pan115
+        case "夸克": return .quark
+        case "UC": return .uc
+        case "百度": return .baidu
+        case "阿里": return .ali
+        case "迅雷": return .xunlei
+        case "移动": return .yidong
+        case "天翼": return .tianyi
+        case "光鸭": return .guangya
+        case "123": return .pan123
+        default: return .other
+        }
+    }
+}
+
+/// 播放资源网盘标签顺序（用户可在标签栏调整顺序，持久化到 UserDefaults）
+final class CatSourcePanOrderStore: ObservableObject {
+    static let shared = CatSourcePanOrderStore()
+    private let defaultsKey = "rex.playResource.panOrder"
+
+    @Published var order: [CatSourcePanCategory] {
+        didSet { save() }
+    }
+
+    private init() {
+        let saved = UserDefaults.standard.stringArray(forKey: defaultsKey) ?? []
+        var list: [CatSourcePanCategory] = []
+        for raw in saved {
+            if let cat = CatSourcePanCategory(rawValue: raw), !list.contains(cat) {
+                list.append(cat)
+            }
+        }
+        for cat in CatSourcePanCategory.allCases where !list.contains(cat) {
+            list.append(cat)
+        }
+        order = list
+    }
+
+    private func save() {
+        UserDefaults.standard.set(order.map { $0.rawValue }, forKey: defaultsKey)
+    }
+
+    func moveUp(_ category: CatSourcePanCategory) {
+        guard let index = order.firstIndex(of: category), index > 0 else { return }
+        order.swapAt(index, index - 1)
+    }
+
+    func moveDown(_ category: CatSourcePanCategory) {
+        guard let index = order.firstIndex(of: category), index < order.count - 1 else { return }
+        order.swapAt(index, index + 1)
+    }
+
+    func reset() {
+        order = CatSourcePanCategory.allCases
+    }
 }
 
 /// 从猫源内置搜索站点（盘搜 / TG搜 / 迷影 / 盘迷 …）返回的一条播放资源
@@ -35,6 +112,9 @@ struct CatSourcePlayResource: Identifiable, Hashable {
     let isAudio: Bool
 
     var groupKey: String { "\(sourceKey)|\(siteID)|\(groupName)|\(panName)" }
+
+    /// 网盘分类（未识别出的归到「其他」）
+    var panCategory: CatSourcePanCategory { CatSourcePanCategory.from(panName: panName) }
 
     /// 卡片主标题（对应视频里的 Dolby Vision / HDR 10 / 4K）
     var badgeTitle: String {
@@ -371,7 +451,9 @@ final class CatSourceResourceService {
         let rawPic = str(item, "vod_pic") ?? ""
         let pic = rawPic.lowercased().hasPrefix("data:") ? "" : rawPic
         let joined = [title, remarks, groupName, site.name].joined(separator: " ")
-        let pan = detectPan(joined)
+        let metaText = [remarks, groupName, site.name].joined(separator: " ")
+        var pan = detectPan(metaText, allowWeak: true)
+        if pan == "网盘" { pan = detectPan(title, allowWeak: false) }
         let trimmedGroup = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
         let group = trimmedGroup.isEmpty ? (remarks.isEmpty ? pan : remarks) : trimmedGroup
         return CatSourcePlayResource(
@@ -406,29 +488,41 @@ final class CatSourceResourceService {
         return false
     }
 
-    private static func detectPan(_ text: String) -> String {
+    private static func detectPan(_ text: String, allowWeak: Bool = true) -> String {
         let lowered = text.lowercased()
+        // 明确的网盘标记（任意位置都认）
         let rules: [(String, [String])] = [
-            ("115", ["115"]),
-            ("夸克", ["夸克", "quark"]),
-            ("百度", ["百度", "baidu"]),
-            ("迅雷", ["迅雷", "xunlei", "thunder"]),
-            ("阿里", ["阿里", "aliyun", "alipan"]),
-            ("UC", ["uc网盘", "uc 网盘", "drive.uc.cn", "uc:"]),
-            ("天翼", ["天翼", "189", "tianyi"]),
-            ("123", ["123网盘", "123 网盘", "123pan", "123云盘"]),
-            ("光鸭", ["光鸭", "guangya"]),
-            ("移动", ["移动", "139", "yidong"]),
-            ("夸克", ["pansou_group@@@quark"]),
-            ("百度", ["pansou_group@@@baidu"]),
-            ("迅雷", ["pansou_group@@@xunlei"]),
-            ("115", ["pansou_group@@@115"]),
-            ("阿里", ["pansou_group@@@ali"])
+            ("115", ["115网盘", "115.com", "115cdn", "pansou_group@@@115", "115:"]),
+            ("夸克", ["夸克", "quark", "pansou_group@@@quark"]),
+            ("UC", ["uc网盘", "uc 网盘", "drive.uc.cn", "pansou_group@@@uc", "uc:"]),
+            ("百度", ["百度", "baidu", "pansou_group@@@baidu"]),
+            ("阿里", ["阿里", "aliyun", "alipan", "pansou_group@@@ali"]),
+            ("迅雷", ["迅雷", "xunlei", "thunder", "pansou_group@@@xunlei"]),
+            ("天翼", ["天翼", "tianyi", "cloud.189", "189云盘", "pansou_group@@@189"]),
+            ("123", ["123网盘", "123 网盘", "123云盘", "123pan", "pansou_group@@@123"]),
+            ("光鸭", ["光鸭", "guangya", "pansou_group@@@guangya"]),
+            ("移动", ["移动云盘", "中国移动", "139云盘", "caiyun.139", "pansou_group@@@139", "yidong"])
         ]
         for (name, keys) in rules {
-            for key in keys where lowered.contains(key.lowercased()) {
+            for key in keys where lowered.contains(key) {
                 return name
             }
+        }
+        guard allowWeak else { return "网盘" }
+        // 弱标记（只在备注 / 分组名 / 站点名里匹配，避免影片标题误判，如「移动迷宫」）
+        let weakRules: [(String, String)] = [
+            ("115", #"(?<![0-9])115(?![0-9])"#),
+            ("UC", #"(?<![a-z])uc(?![a-z])"#),
+            ("百度", #"百度"#),
+            ("阿里", #"阿里"#),
+            ("迅雷", #"迅雷"#),
+            ("移动", #"移动|(?<![0-9])139(?![0-9])"#),
+            ("天翼", #"天翼|(?<![0-9])189(?![0-9])"#),
+            ("光鸭", #"光鸭"#),
+            ("123", #"(?<![0-9])123(?![0-9])"#)
+        ]
+        for (name, pattern) in weakRules where has(pattern, in: text) {
+            return name
         }
         return "网盘"
     }
