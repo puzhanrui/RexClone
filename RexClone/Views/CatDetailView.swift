@@ -142,7 +142,7 @@ struct CatDetailView: View {
             url: url,
             title: title,
             mediaTitle: current.title,
-            headers: [],
+            headers: [:],
             historyKey: historyKey,
             mediaID: matchedMediaID,
             coverURL: current.pic,
