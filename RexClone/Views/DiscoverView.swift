@@ -363,10 +363,15 @@ struct DiscoverView: View {
 struct WatchProgressCard: View {
     let record: RexWatchRecord
     @ObservedObject private var coverStore = RexCoverOverrideStore.shared
+    @ObservedObject private var posterStore = RexMediaPosterStore.shared
 
-    /// 详情页搜到的猫源真实海报优先于历史记录里旧的 coverURL
+    /// TMDB 海报 > 详情页猫源真实海报 > 历史记录里的 coverURL
     private var overrideCover: String? {
-        record.mediaID.flatMap { coverStore.url(for: $0) }
+        if let id = record.mediaID {
+            if let poster = posterStore.url(for: id) { return poster }
+            if let cover = coverStore.url(for: id) { return cover }
+        }
+        return nil
     }
 
     var body: some View {
@@ -419,6 +424,10 @@ struct WatchProgressCard: View {
         .frame(width: 236, height: 132)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .shadow(color: Color.black.opacity(0.35), radius: 10, x: 0, y: 5)
+        .task(id: record.mediaID) {
+            guard let id = record.mediaID, let item = record.catalogItem else { return }
+            await posterStore.resolve(id: id, title: item.title, originalTitle: item.originalTitle)
+        }
     }
 }
 

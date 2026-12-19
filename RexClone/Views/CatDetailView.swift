@@ -104,7 +104,10 @@ struct CatDetailView: View {
     }
 
     private func absorbCover() {
-        guard let id = matchedMediaID, !current.pic.isEmpty else { return }
+        guard let id = matchedMediaID else { return }
+        RexRecentOpenedStore.shared.record(id)
+        Task { await RexMediaPosterStore.shared.resolve(id: id, title: current.title) }
+        guard !current.pic.isEmpty else { return }
         coverStore.set(current.pic, for: id)
         historyStore.backfillCover(mediaID: id, title: current.title, coverURL: current.pic, overwrite: true)
     }

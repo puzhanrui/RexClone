@@ -746,6 +746,13 @@ struct RexTMDBDetailView: View {
                 let value = try await RexTMDBService.detail(mediaType: item.mediaType, id: item.tmdbID)
                 detail = value
                 loading = false
+                if let mediaID = RexCatalog.matchID(title: value.displayTitle) {
+                    RexRecentOpenedStore.shared.record(mediaID)
+                    if let path = value.posterPath, !path.isEmpty,
+                       let poster = RexTMDBService.imageURL(path: path, size: "w500") {
+                        RexMediaPosterStore.shared.set(poster, for: mediaID)
+                    }
+                }
                 RexLog.info(.app, "TMDB 详情加载完成：\(value.displayTitle)")
             } catch {
                 loading = false

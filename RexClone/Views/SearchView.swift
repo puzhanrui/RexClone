@@ -223,10 +223,10 @@ struct SearchView: View {
     @EnvironmentObject private var router: RexRouter
 
     @ObservedObject private var store = RexSearchStore.shared
+    @ObservedObject private var recentStore = RexRecentOpenedStore.shared
     @State private var typeFilter = "不限"
     @State private var genreFilter = "不限"
     @State private var yearFilter = "不限"
-    @State private var recentIDs: [String] = ["fanren", "doupo", "avengers5", "dune2", "interstellar"]
     @State private var expandedSections: Set<String> = []
     @FocusState private var searchFocused: Bool
 
@@ -310,7 +310,7 @@ struct SearchView: View {
     }
 
     private var recentItems: [MediaItem] {
-        recentIDs.compactMap { id in RexCatalog.all.first(where: { $0.id == id }) }
+        recentStore.items
     }
 
     private var showsRecent: Bool {
@@ -333,7 +333,9 @@ struct SearchView: View {
                         if isRemoteSearch {
                             remoteContent
                         } else {
-                            peopleSection
+                            if showsRecent {
+                                peopleSection
+                            }
                             movieSection
                             tvSection
                             if showsRecent {
@@ -493,7 +495,7 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 18)
             }
-            if !store.tmdbHits.isEmpty {
+            if !filteredTMDBHits.isEmpty {
                 tmdbSection
             }
             if !store.widgetHits.isEmpty {
@@ -525,8 +527,17 @@ struct SearchView: View {
         return Array(all.prefix(collapsedLimit))
     }
 
+    private var filteredTMDBHits: [RexTMDBItem] {
+        store.tmdbHits.filter { item in
+            if typeFilter == "电影" && item.isSeries { return false }
+            if typeFilter == "剧集" && !item.isSeries { return false }
+            if yearFilter != "不限" && item.year != yearFilter { return false }
+            return true
+        }
+    }
+
     private var visibleTMDbHits: [RexTMDBItem] {
-        let all = store.tmdbHits
+        let all = filteredTMDBHits
         if isExpanded("tmdb") || all.count <= collapsedLimit { return all }
         return Array(all.prefix(collapsedLimit))
     }
@@ -537,7 +548,7 @@ struct SearchView: View {
                 Text("TMDB")
                     .font(.system(size: 19, weight: .bold))
                     .foregroundColor(RexTheme.textPrimary)
-                Text("\(store.tmdbHits.count)")
+                Text("\(filteredTMDBHits.count)")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(RexTheme.textSecondary)
                 Spacer()
@@ -558,8 +569,8 @@ struct SearchView: View {
                 .padding(.horizontal, 18)
             }
 
-            if store.tmdbHits.count > collapsedLimit {
-                expandButton("tmdb", total: store.tmdbHits.count)
+            if filteredTMDBHits.count > collapsedLimit {
+                expandButton("tmdb", total: filteredTMDBHits.count)
             }
         }
     }
@@ -864,9 +875,9 @@ struct SearchView: View {
                     .font(.system(size: 19, weight: .bold))
                     .foregroundColor(RexTheme.textPrimary)
                 Spacer()
-                if !recentIDs.isEmpty {
+                if !recentStore.ids.isEmpty {
                     Button {
-                        recentIDs.removeAll()
+                        recentStore.clear()
                     } label: {
                         Text("清空")
                             .font(.system(size: 13, weight: .medium))
@@ -1116,24 +1127,25 @@ struct SearchResultCard: View {
         return min(5, max(0, Int((v / 2.0).rounded())))
     }
 
+    private var subtitle: String {
+        let kind = item.isSeries ? "剧集" : "电影"
+        let genre = item.genres.prefix(2).joined(separator: " / ")
+        return [kind, String(item.year), genre.isEmpty ? item.region : genre].joined(separator: " · ")
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            LinearGradient(
-                colors: [Color(hex: 0x2E2A45), Color(hex: 0x14121F)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .overlay(RexArt(name: item.poster, contentMode: .fill))
-            .frame(width: 76, height: 108)
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            RexMediaCover(item: item)
+                .frame(width: 76, height: 108)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.title)
                     .font(.system(size: 17, weight: .bold))
                     .foregroundColor(RexTheme.textPrimary)
                     .lineLimit(1)
-                Text("\(item.isSeries ? "剧集" : "电影") · \(item.year) · 暂无分类")
+                Text(subtitle)
                     .font(.system(size: 11.5))
                     .foregroundColor(RexTheme.textSecondary)
                     .lineLimit(1)

@@ -68,11 +68,12 @@ private struct RexRecordCover: View {
     var height: CGFloat = 88
     var radius: CGFloat = 10
     @ObservedObject private var coverStore = RexCoverOverrideStore.shared
+    @ObservedObject private var posterStore = RexMediaPosterStore.shared
 
     var body: some View {
         ZStack {
             Color(hex: 0x2E2A45)
-            if let override = record.mediaID.flatMap({ coverStore.url(for: $0) }) {
+            if let override = record.mediaID.flatMap({ posterStore.url(for: $0) ?? coverStore.url(for: $0) }) {
                 RexRemoteImage(urlString: override)
             } else if let art = record.displayArtName {
                 RexArt(name: art, contentMode: .fill)

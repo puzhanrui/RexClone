@@ -156,6 +156,7 @@ struct DetailView: View {
             }
         }
         .task(id: item.id) {
+            RexRecentOpenedStore.shared.record(item.id)
             await loadCatResources()
         }
         .task(id: item.id) {
@@ -215,6 +216,9 @@ struct DetailView: View {
         await MainActor.run {
             tmdbBackdropURL = lookup?.backdropURL
             tmdbPosterURL = lookup?.posterURL
+            if let poster = lookup?.posterURL, !poster.isEmpty {
+                RexMediaPosterStore.shared.set(poster, for: item.id)
+            }
         }
     }
 
