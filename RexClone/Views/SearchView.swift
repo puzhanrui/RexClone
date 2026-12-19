@@ -96,23 +96,17 @@ struct RexRemoteImage: View {
 struct SearchView: View {
     @EnvironmentObject private var router: RexRouter
 
-    @State private var query = ""
+    @ObservedObject private var store = RexSearchStore.shared
     @State private var typeFilter = "不限"
     @State private var genreFilter = "不限"
     @State private var yearFilter = "不限"
     @State private var recentIDs: [String] = ["fanren", "doupo", "avengers5", "dune2", "interstellar"]
-    @State private var remoteHits: [DoubanHit] = []
-    @State private var catHits: [CatSourceHit] = []
-    @State private var widgetHits: [RexWidgetSearchHit] = []
-    @State private var isSearching = false
-    @State private var isSearchingModules = false
-    @State private var searchError: String?
     @FocusState private var searchFocused: Bool
 
     private let typeOptions = ["不限", "电影", "剧集"]
 
     private var trimmedQuery: String {
-        query.trimmingCharacters(in: .whitespacesAndNewlines)
+        store.query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var isRemoteSearch: Bool { !trimmedQuery.isEmpty }
@@ -136,7 +130,7 @@ struct SearchView: View {
             seen.insert(item.year)
             out.append(String(item.year))
         }
-        for hit in remoteHits {
+        for hit in store.remoteHits {
             if let y = hit.year, !y.isEmpty, !out.contains(y) {
                 out.append(y)
             }
@@ -165,7 +159,7 @@ struct SearchView: View {
     }
 
     private var remoteMovies: [DoubanHit] {
-        remoteHits.filter { hit in
+        store.remoteHits.filter { hit in
             guard !hit.isCelebrity, !hit.isSeries else { return false }
             if typeFilter == "剧集" { return false }
             if yearFilter != "不限" && hit.year != yearFilter { return false }
@@ -174,7 +168,7 @@ struct SearchView: View {
     }
 
     private var remoteSeries: [DoubanHit] {
-        remoteHits.filter { hit in
+        store.remoteHits.filter { hit in
             guard !hit.isCelebrity, hit.isSeries else { return false }
             if typeFilter == "电影" { return false }
             if yearFilter != "不限" && hit.year != yearFilter { return false }
@@ -183,7 +177,7 @@ struct SearchView: View {
     }
 
     private var remotePeople: [DoubanHit] {
-        remoteHits.filter { $0.isCelebrity }
+        store.remoteHits.filter { $0.isCelebrity }
     }
 
     private var recentItems: [MediaItem] {
@@ -195,7 +189,7 @@ struct SearchView: View {
     }
 
     private var showsNoResult: Bool {
-        isRemoteSearch && !isSearching && !isSearchingModules && searchError == nil && remoteHits.isEmpty && catHits.isEmpty && widgetHits.isEmpty
+        isRemoteSearch && !store.isSearching && !store.isSearchingModules && store.searchError == nil && store.remoteHits.isEmpty && store.catHits.isEmpty && store.widgetHits.isEmpty
     }
 
     var body: some View {
@@ -232,85 +226,23 @@ struct SearchView: View {
             }
         }
         .onAppear {
-            // 从详情页返回时恢复上次的搜索词
-            if query.isEmpty && !router.searchQuery.isEmpty {
-                query = router.searchQuery
+            // 从详情页返回时恢复上次的搜索词与结果（结果保存在 RexSearchStore，不会重新搜索）
+            if store.query.isEmpty && !router.searchQuery.isEmpty {
+                store.query = router.searchQuery
             }
+            store.searchIfNeeded(trimmedQuery)
         }
-        .onChange(of: query) { newValue in
+        .onChange(of: store.query) { newValue in
             router.searchQuery = newValue
         }
         .task(id: trimmedQuery) {
-            await runSearch()
-        }
-    }
-
-    // MARK: - Remote search flow
-
-    @MainActor
-    private func runSearch() async {
-        let q = trimmedQuery
-        if q.isEmpty {
-            remoteHits = []
-            catHits = []
-            widgetHits = []
-            isSearching = false
-            isSearchingModules = false
-            searchError = nil
-            return
-        }
-        isSearching = true
-        isSearchingModules = false
-        searchError = nil
-        widgetHits = []
-        try? await Task.sleep(nanoseconds: 350_000_000)
-        if Task.isCancelled { return }
-        let started = Date()
-        RexLog.info(.search, "搜索 \"\(q)\" 开始")
-        // 豆瓣 + 猫源通常很快，先拿到先展示，不再被慢的模块搜索拖住
-        async let doubanTask = Self.fetchDouban(q)
-        async let catTask = CatSourceService.shared.search(q)
-        let (douban, cats) = await (doubanTask, catTask)
-        if Task.isCancelled { return }
-        remoteHits = douban ?? []
-        catHits = cats
-        isSearching = false
-        let firstMs = Int(Date().timeIntervalSince(started) * 1000)
-        RexLog.info(.search, "搜索 \"\(q)\" 首批: 豆瓣 \(douban?.count ?? 0) · 猫源 \(cats.count) · \(firstMs)ms")
-
-        isSearchingModules = true
-        // 模块并行搜索，每完成一个模块就把累计结果刷到界面，不必等最慢的模块
-        let modules = await RexSubscriptionStore.shared.search(q) { partial in
-            if !Task.isCancelled {
-                widgetHits = partial
-            }
-        }
-        if Task.isCancelled { return }
-        widgetHits = modules
-        isSearchingModules = false
-        let totalMs = Int(Date().timeIntervalSince(started) * 1000)
-        RexLog.info(.search, "搜索 \"\(q)\" 完成: 模块 \(modules.count) · 总计 \(totalMs)ms")
-        if douban == nil && cats.isEmpty && modules.isEmpty {
-            searchError = "搜索失败，请检查网络后重试"
-        } else {
-            searchError = nil
-        }
-    }
-
-    private static func fetchDouban(_ q: String) async -> [DoubanHit]? {
-        do {
-            return try await DoubanSearchService.suggest(q)
-        } catch {
-            if !Task.isCancelled {
-                RexLog.warn(.search, "豆瓣搜索失败 \"\(q)\": \(error.localizedDescription)")
-            }
-            return nil
+            store.searchIfNeeded(trimmedQuery)
         }
     }
 
     @ViewBuilder
     private var remoteContent: some View {
-        if (isSearching || isSearchingModules) && remoteHits.isEmpty && catHits.isEmpty && widgetHits.isEmpty {
+        if (store.isSearching || store.isSearchingModules) && store.remoteHits.isEmpty && store.catHits.isEmpty && store.widgetHits.isEmpty {
             VStack(spacing: 10) {
                 ProgressView()
                 Text("正在搜索…")
@@ -319,13 +251,13 @@ struct SearchView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 40)
-        } else if let error = searchError {
+        } else if let error = store.searchError {
             VStack(spacing: 12) {
                 Text(error)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundColor(RexTheme.textSecondary)
                 Button {
-                    Task { await runSearch() }
+                    store.retry(trimmedQuery)
                 } label: {
                     Text("重试")
                         .font(.system(size: 13, weight: .semibold))
@@ -352,7 +284,7 @@ struct SearchView: View {
                     HStack(spacing: 8) {
                         ForEach(["凡人修仙传", "斗破苍穹", "复仇者联盟", "沙丘"], id: \.self) { word in
                             Button {
-                                query = word
+                                store.query = word
                             } label: {
                                 Text(word)
                                     .font(.system(size: 13, weight: .medium))
@@ -370,7 +302,7 @@ struct SearchView: View {
             .frame(maxWidth: .infinity)
             .padding(.top, 30)
         } else {
-            if isSearchingModules {
+            if store.isSearchingModules {
                 HStack(spacing: 8) {
                     ProgressView()
                     Text("正在搜索模块…")
@@ -379,10 +311,10 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 18)
             }
-            if !widgetHits.isEmpty {
+            if !store.widgetHits.isEmpty {
                 moduleSection
             }
-            if !catHits.isEmpty {
+            if !store.catHits.isEmpty {
                 catSection
             }
             remotePeopleSection
@@ -392,7 +324,7 @@ struct SearchView: View {
             if !remoteSeries.isEmpty {
                 remoteMediaSection(title: "电视剧", hits: remoteSeries)
             }
-            if remoteHits.count > 0 && remoteMovies.isEmpty && remoteSeries.isEmpty && remotePeople.isEmpty && catHits.isEmpty && widgetHits.isEmpty {
+            if store.remoteHits.count > 0 && remoteMovies.isEmpty && remoteSeries.isEmpty && remotePeople.isEmpty && store.catHits.isEmpty && store.widgetHits.isEmpty {
                 Text("当前筛选条件下没有结果")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(RexTheme.textSecondary)
@@ -408,7 +340,7 @@ struct SearchView: View {
                 Text("模块")
                     .font(.system(size: 19, weight: .bold))
                     .foregroundColor(RexTheme.textPrimary)
-                Text("\(widgetHits.count)")
+                Text("\(store.widgetHits.count)")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(RexTheme.textSecondary)
                 Spacer()
@@ -417,7 +349,7 @@ struct SearchView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
-                    ForEach(widgetHits) { hit in
+                    ForEach(store.widgetHits) { hit in
                         Button {
                             router.push(.widgetItem(hit.widgetURL, hit.item))
                         } label: {
@@ -522,7 +454,7 @@ struct SearchView: View {
                 Text("猫源")
                     .font(.system(size: 19, weight: .bold))
                     .foregroundColor(RexTheme.textPrimary)
-                Text("\(catHits.count)")
+                Text("\(store.catHits.count)")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(RexTheme.textSecondary)
                 Spacer()
@@ -531,7 +463,7 @@ struct SearchView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
-                    ForEach(catHits) { hit in
+                    ForEach(store.catHits) { hit in
                         Button {
                             router.push(.catDetail(hit))
                         } label: {
@@ -587,7 +519,7 @@ struct SearchView: View {
         }
     }
 
-    // MARK: - People (local, empty query)
+    // MARK: - People (local, empty store.query)
 
     private var peopleSection: some View {
         let people = matchedPeople
@@ -734,14 +666,14 @@ struct SearchView: View {
                 Image(systemName: "line.3.horizontal.decrease.circle")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(RexTheme.textSecondary)
-                TextField("搜索", text: $query)
+                TextField("搜索", text: $store.query)
                     .font(.system(size: 16, weight: .medium))
                     .foregroundColor(RexTheme.textPrimary)
                     .focused($searchFocused)
                     .submitLabel(.search)
-                if !query.isEmpty {
+                if !store.query.isEmpty {
                     Button {
-                        query = ""
+                        store.query = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 17))
@@ -756,9 +688,9 @@ struct SearchView: View {
             .background(Capsule().fill(Color.white.opacity(0.86)))
             .overlay(Capsule().stroke(Color.white.opacity(0.8), lineWidth: 1))
 
-            if !query.isEmpty {
+            if !store.query.isEmpty {
                 Button {
-                    query = ""
+                    store.query = ""
                     searchFocused = false
                 } label: {
                     Image(systemName: "xmark")
