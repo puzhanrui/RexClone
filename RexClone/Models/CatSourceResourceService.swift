@@ -599,7 +599,7 @@ final class CatSourceResourceService {
         return String(text[r])
     }
 
-    private static func parsePlayTarget(_ json: [String: Any], origin: String) -> CatSourcePlayTarget? {
+    static func parsePlayTarget(_ json: [String: Any], origin: String) -> CatSourcePlayTarget? {
         var headers: [String: String] = [:]
         if let h = json["header"] as? [String: Any] {
             for (k, v) in h {
@@ -704,7 +704,7 @@ final class CatSourceResourceService {
         return false
     }
 
-    private static func detectPan(_ text: String, allowWeak: Bool = true) -> String {
+    static func detectPan(_ text: String, allowWeak: Bool = true) -> String {
         let lowered = text.lowercased()
         // 明确的网盘标记（任意位置都认）
         let rules: [(String, [String])] = [
@@ -747,7 +747,7 @@ final class CatSourceResourceService {
         text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
-    private static func detectQuality(_ text: String) -> CatSourceQuality {
+    static func detectQuality(_ text: String) -> CatSourceQuality {
         if has(#"2160p?"#, in: text)
             || has(#"(?<![a-z0-9])4k(?![a-z0-9])"#, in: text)
             || has(#"(?<![a-z])uhd(?![a-z])"#, in: text)
@@ -762,7 +762,7 @@ final class CatSourceResourceService {
         return .other
     }
 
-    private static func detectTags(_ text: String) -> [String] {
+    static func detectTags(_ text: String) -> [String] {
         let rules: [(String, String)] = [
             ("Dolby Vision", #"dolby\s*vision|杜比视界"#),
             ("HDR 10+", #"hdr\s*10\+|hdr10\+"#),
@@ -789,19 +789,19 @@ final class CatSourceResourceService {
         return out
     }
 
-    private static func detectSize(_ text: String) -> String? {
+    static func detectSize(_ text: String) -> String? {
         guard let range = text.range(of: #"\d+(?:\.\d+)?\s*(?:TB|GB|MB)"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
         let raw = String(text[range]).replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
         return raw.uppercased()
     }
 
-    private static func detectBitrate(_ text: String) -> String? {
+    static func detectBitrate(_ text: String) -> String? {
         guard let range = text.range(of: #"\d+(?:\.\d+)?\s*Mbps"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
         let raw = String(text[range]).replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
         return raw
     }
 
-    private static func detectAudio(_ text: String) -> Bool {
+    static func detectAudio(_ text: String) -> Bool {
         let lower = text.lowercased()
         let extensions = [".mp3", ".flac", ".wav", ".m4a", ".aac", ".ape", ".ogg"]
         if extensions.contains(where: { lower.contains($0) }) { return true }
@@ -811,7 +811,7 @@ final class CatSourceResourceService {
 
     // MARK: - JSON / HTTP
 
-    private static func postJSONRaw(_ urlString: String, body: [String: Any], timeout: TimeInterval) async -> (json: [String: Any]?, status: Int, message: String?) {
+    static func postJSONRaw(_ urlString: String, body: [String: Any], timeout: TimeInterval) async -> (json: [String: Any]?, status: Int, message: String?) {
         guard let url = URL(string: urlString) else { return (nil, -1, "地址无效") }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -838,20 +838,20 @@ final class CatSourceResourceService {
         }
     }
 
-    private static func postJSON(_ urlString: String, body: [String: Any], timeout: TimeInterval) async -> [String: Any]? {
+    static func postJSON(_ urlString: String, body: [String: Any], timeout: TimeInterval) async -> [String: Any]? {
         let result = await postJSONRaw(urlString, body: body, timeout: timeout)
         guard (200..<300).contains(result.status) else { return nil }
         return result.json
     }
 
-    private static func listItems(from obj: [String: Any]) -> [[String: Any]]? {
+    static func listItems(from obj: [String: Any]) -> [[String: Any]]? {
         if let list = obj["list"] as? [[String: Any]] { return list }
         if let data = obj["data"] as? [String: Any], let list = data["list"] as? [[String: Any]] { return list }
         if let data = obj["data"] as? [[String: Any]] { return data }
         return nil
     }
 
-    private static func str(_ dict: [String: Any], _ key: String) -> String? {
+    static func str(_ dict: [String: Any], _ key: String) -> String? {
         if let s = dict[key] as? String { return s }
         if let n = dict[key] as? NSNumber { return n.stringValue }
         return nil

@@ -724,3 +724,646 @@ private struct ResourceLinkWebView: UIViewRepresentable {
 
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
+
+// MARK: - 新版播放资源：网盘合并列表（猫源网盘 + 模块结果）
+
+struct PlayResourcePanGroup: Identifiable {
+    let pan: CatSourcePanCategory
+    let items: [PlayResourceItem]
+    var id: String { pan.rawValue }
+}
+
+struct PlayResourceListSheet: View {
+    let items: [PlayResourceItem]
+    let resolvingID: String?
+    let onPickCat: (CatSourcePlayResource) -> Void
+    let onPickModule: (RexWidgetSearchHit) -> Void
+
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var sourceFilter: PlayPanSourceFilter
+    @State private var mediaKind: MediaKind = .video
+    @ObservedObject private var panOrderStore = CatSourcePanOrderStore.shared
+
+    init(
+        items: [PlayResourceItem],
+        initialSourceFilter: PlayPanSourceFilter = .all,
+        resolvingID: String?,
+        onPickCat: @escaping (CatSourcePlayResource) -> Void,
+        onPickModule: @escaping (RexWidgetSearchHit) -> Void
+    ) {
+        self.items = items
+        self.resolvingID = resolvingID
+        self.onPickCat = onPickCat
+        self.onPickModule = onPickModule
+        _sourceFilter = State(initialValue: initialSourceFilter)
+    }
+
+    enum MediaKind: String, CaseIterable, Identifiable {
+        case video = "视频"
+        case audio = "音频"
+        var id: String { rawValue }
+    }
+
+    private var sourceCounts: (all: Int, cat: Int, module: Int) {
+        let cat = items.filter { $0.kind == .catSource }.count
+        return (items.count, cat, items.count - cat)
+    }
+
+    private var sourceFiltered: [PlayResourceItem] {
+        switch sourceFilter {
+        case .all: return items
+        case .catSource: return items.filter { $0.kind == .catSource }
+        case .module: return items.filter { $0.kind == .module }
+        }
+    }
+
+    private var mediaFiltered: [PlayResourceItem] {
+        sourceFiltered.filter { mediaKind == .video ? !$0.isAudio : $0.isAudio }
+    }
+
+    private var videoCount: Int { sourceFiltered.filter { !$0.isAudio }.count }
+    private var audioCount: Int { sourceFiltered.filter { $0.isAudio }.count }
+
+    private var grouped: [PlayResourcePanGroup] {
+        panOrderStore.order.compactMap { pan in
+            let list = mediaFiltered.filter { $0.panCategory == pan }
+            return list.isEmpty ? nil : PlayResourcePanGroup(pan: pan, items: list)
+        }
+    }
+
+    private var sourceBadgeCount: Int {
+        Set(items.map { $0.sourceBadge }).count
+    }
+
+    private var subtitleText: String {
+        "共 \(items.count) 条 · \(sourceBadgeCount) 个来源"
+    }
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+
+            VStack(spacing: 0) {
+                header
+                    .padding(.horizontal, 18)
+                    .padding(.top, 14)
+                    .padding(.bottom, 10)
+
+                filterBar
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+
+                if grouped.isEmpty {
+                    VStack(spacing: 10) {
+                        Spacer()
+                        Image(systemName: mediaKind == .video ? "film" : "music.note")
+                            .font(.system(size: 26, weight: .medium))
+                            .foregroundColor(RexTheme.textTertiary)
+                        Text(mediaKind == .video ? "该筛选下暂无视频资源" : "该筛选下暂无音频资源")
+                            .font(.rex(14, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(spacing: 10) {
+                            ForEach(grouped) { entry in
+                                HStack(spacing: 6) {
+                                    Image(systemName: "externaldrive.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(RexTheme.textSecondary)
+                                    Text(entry.pan.rawValue)
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundColor(RexTheme.textPrimary)
+                                    Text("\(entry.items.count)")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(RexTheme.textTertiary)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.top, 4)
+                                .padding(.leading, 4)
+                                ForEach(entry.items) { res in
+                                    Button {
+                                        pick(res)
+                                    } label: {
+                                        resourceRow(res)
+                                    }
+                                    .buttonStyle(RexPressStyle())
+                                    .disabled(resolvingID != nil)
+                                }
+                            }
+                            Spacer(minLength: 12)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 2)
+                    }
+                }
+            }
+        }
+        .onAppear {
+            if videoCount == 0 && audioCount > 0 { mediaKind = .audio }
+        }
+    }
+
+    private func pick(_ item: PlayResourceItem) {
+        switch item.kind {
+        case .catSource:
+            if let cat = item.catResource { onPickCat(cat) }
+        case .module:
+            if let hit = item.moduleHit { onPickModule(hit) }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("网盘资源")
+                    .font(.rex(19, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(1)
+                Text(subtitleText)
+                    .font(.rex(12, .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Button {
+                presentationMode.wrappedValue.dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(Color.white.opacity(0.42)))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var filterBar: some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    sourceChip(.all, count: sourceCounts.all)
+                    sourceChip(.catSource, count: sourceCounts.cat)
+                    sourceChip(.module, count: sourceCounts.module)
+                }
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                ForEach(MediaKind.allCases) { kind in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) { mediaKind = kind }
+                    } label: {
+                        Text(kind.rawValue)
+                            .font(.system(size: 11.5, weight: mediaKind == kind ? .bold : .medium))
+                            .foregroundColor(mediaKind == kind ? RexTheme.textPrimary : RexTheme.textSecondary)
+                            .padding(.horizontal, 10)
+                            .frame(height: 26)
+                            .background(
+                                Group {
+                                    if mediaKind == kind {
+                                        Capsule().fill(Color.white.opacity(0.62))
+                                    }
+                                }
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .background(Capsule().fill(Color.white.opacity(0.26)))
+        }
+    }
+
+    private func sourceChip(_ filter: PlayPanSourceFilter, count: Int) -> some View {
+        let active = sourceFilter == filter
+        let color: Color = filter == .catSource ? Color(hex: 0x7A5CF0) : (filter == .module ? Color(hex: 0x4E9BF0) : RexTheme.textPrimary)
+        return Button {
+            withAnimation(.easeInOut(duration: 0.15)) { sourceFilter = filter }
+        } label: {
+            HStack(spacing: 3) {
+                Text(filter.rawValue)
+                Text("\(count)")
+                    .opacity(0.7)
+            }
+            .font(.system(size: 11.5, weight: active ? .bold : .medium))
+            .foregroundColor(active ? color : RexTheme.textSecondary)
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(Capsule().fill(active ? Color.white.opacity(0.6) : Color.white.opacity(0.22)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func resourceRow(_ res: PlayResourceItem) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill((res.kind == .module ? Color(hex: 0x4E9BF0) : Color(hex: 0x7A5CF0)).opacity(0.14))
+                Image(systemName: res.isAudio ? "music.note" : "play.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(res.kind == .module ? Color(hex: 0x4E9BF0) : Color(hex: 0x7A5CF0))
+            }
+            .frame(width: 36, height: 36)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(res.title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                if !res.metaLine.isEmpty {
+                    Text(res.metaLine)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            if let rid = resolvingID, rid == res.catResource?.id || rid == res.moduleHit?.id || rid.hasPrefix((res.catResource?.id ?? "") + "|") {
+                ProgressView().scaleEffect(0.7)
+            } else {
+                Text(res.sourceBadge)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(res.kind == .module ? Color(hex: 0x4E9BF0) : Color(hex: 0x7A5CF0))
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .frame(height: 20)
+                    .background(
+                        Capsule().fill((res.kind == .module ? Color(hex: 0x4E9BF0) : Color(hex: 0x7A5CF0)).opacity(0.12))
+                    )
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white.opacity(0.34))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.white.opacity(0.45), lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - 新版播放资源：采集线路行 / 全部采集线路
+
+struct CollectLineRow: View {
+    let hit: CatSourceHit
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(hex: 0x7A5CF0).opacity(0.14))
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Color(hex: 0x7A5CF0))
+            }
+            .frame(width: 36, height: 36)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(hit.playFrom.isEmpty ? hit.sourceName : hit.playFrom)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .lineLimit(1)
+                    Text("猫源 · \(hit.sourceName)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(Color(hex: 0x7A5CF0))
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .frame(height: 18)
+                        .background(Capsule().fill(Color(hex: 0x7A5CF0).opacity(0.12)))
+                }
+                Text(metaText)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Text("在线播放")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(RexTheme.textPrimary.opacity(0.72))
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(RexTheme.textTertiary)
+        }
+        .padding(.vertical, 8)
+    }
+
+    private var metaText: String {
+        var parts: [String] = []
+        if !hit.remarks.isEmpty { parts.append(hit.remarks) }
+        if hit.episodeCount > 0 {
+            parts.append(hit.remarks.isEmpty ? "共 \(hit.episodeCount) 集" : "\(hit.episodeCount) 个播放地址")
+        }
+        if !hit.title.isEmpty { parts.append(hit.title) }
+        parts.append("在线播放")
+        return parts.joined(separator: " · ")
+    }
+}
+
+struct CatSourceCollectSheet: View {
+    let hits: [CatSourceHit]
+    let onPick: (CatSourceHit) -> Void
+
+    @Environment(\.presentationMode) private var presentationMode
+
+    private var sourceCount: Int { Set(hits.map { $0.sourceName }).count }
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("采集线路")
+                            .font(.rex(19, .bold))
+                            .foregroundColor(RexTheme.textPrimary)
+                        Text("共 \(hits.count) 条 · \(sourceCount) 个猫源")
+                            .font(.rex(12, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        presentationMode.wrappedValue.dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(Color.white.opacity(0.42)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(spacing: 10) {
+                        ForEach(hits) { hit in
+                            Button {
+                                onPick(hit)
+                            } label: {
+                                CollectLineRow(hit: hit)
+                                    .padding(.horizontal, 12)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .fill(Color.white.opacity(0.34))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(RexPressStyle())
+                        }
+                        Spacer(minLength: 12)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 2)
+                    .padding(.bottom, 16)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 新版播放资源：直播频道行 / 直播站点频道列表 / 全部直播频道
+
+struct LiveChannelRow: View {
+    let channel: CatSourceLiveChannel
+    var showsThumbnail: Bool = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if showsThumbnail {
+                RexRemoteImage(urlString: channel.pic)
+                    .frame(width: 58, height: 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(hex: 0xE8687A).opacity(0.14))
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(Color(hex: 0xE8687A))
+                }
+                .frame(width: 36, height: 36)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(channel.title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .lineLimit(1)
+                    Text("猫源 · \(channel.site.sourceName)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(Color(hex: 0xE8687A))
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .frame(height: 18)
+                        .background(Capsule().fill(Color(hex: 0xE8687A).opacity(0.12)))
+                }
+                Text(channel.subtitle)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Text("直播中")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(Color(hex: 0xE8687A))
+                .padding(.horizontal, 7)
+                .frame(height: 20)
+                .background(Capsule().fill(Color(hex: 0xE8687A).opacity(0.12)))
+            Image(systemName: "chevron.right")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(RexTheme.textTertiary)
+        }
+        .padding(.vertical, 7)
+    }
+}
+
+struct CatSourceLiveChannelsSheet: View {
+    let channels: [CatSourceLiveChannel]
+    let onPick: (CatSourceLiveChannel) -> Void
+
+    @Environment(\.presentationMode) private var presentationMode
+
+    private var sourceCount: Int { Set(channels.map { $0.site.sourceName }).count }
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("直播频道")
+                            .font(.rex(19, .bold))
+                            .foregroundColor(RexTheme.textPrimary)
+                        Text("共 \(channels.count) 个 · \(sourceCount) 个猫源")
+                            .font(.rex(12, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        presentationMode.wrappedValue.dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(Color.white.opacity(0.42)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(spacing: 10) {
+                        ForEach(channels) { channel in
+                            Button {
+                                onPick(channel)
+                            } label: {
+                                LiveChannelRow(channel: channel, showsThumbnail: true)
+                                    .padding(.horizontal, 12)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .fill(Color.white.opacity(0.34))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                            .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(RexPressStyle())
+                        }
+                        Spacer(minLength: 12)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 2)
+                    .padding(.bottom, 16)
+                }
+            }
+        }
+    }
+}
+
+struct CatSourceLiveSiteSheet: View {
+    let site: CatSourceLiveSite
+    let onPick: (CatSourceLiveChannel) -> Void
+
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var channels: [CatSourceLiveChannel] = []
+    @State private var loading = true
+    @State private var failedText: String?
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(site.siteName)
+                            .font(.rex(19, .bold))
+                            .foregroundColor(RexTheme.textPrimary)
+                            .lineLimit(1)
+                        Text("\(site.category) · 猫源 · \(site.sourceName)" + (channels.isEmpty ? "" : " · 共 \(channels.count) 个频道"))
+                            .font(.rex(12, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        presentationMode.wrappedValue.dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(Color.white.opacity(0.42)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+
+                if loading {
+                    VStack(spacing: 10) {
+                        Spacer()
+                        ProgressView()
+                        Text("正在加载直播频道…")
+                            .font(.rex(13, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                } else if channels.isEmpty {
+                    VStack(spacing: 10) {
+                        Spacer()
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 26, weight: .medium))
+                            .foregroundColor(RexTheme.textTertiary)
+                        Text(failedText ?? "该直播站点暂无频道")
+                            .font(.rex(13.5, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(spacing: 10) {
+                            ForEach(channels) { channel in
+                                Button {
+                                    onPick(channel)
+                                } label: {
+                                    LiveChannelRow(channel: channel, showsThumbnail: true)
+                                        .padding(.horizontal, 12)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                .fill(Color.white.opacity(0.34))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                                        )
+                                }
+                                .buttonStyle(RexPressStyle())
+                            }
+                            Spacer(minLength: 12)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 2)
+                        .padding(.bottom, 16)
+                    }
+                }
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        let resources: [RexResource] = await MainActor.run {
+            RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+        }
+        let list = await CatSourceLiveService.shared.hotChannels(site: site, catResources: resources)
+        await MainActor.run {
+            channels = list
+            loading = false
+            if list.isEmpty { failedText = "该直播站点暂无频道，可能需要在猫源配置里先配置直播源" }
+        }
+    }
+}
