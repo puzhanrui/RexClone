@@ -46,7 +46,8 @@ final class RexModuleEngine {
 
         init(index: Int) {
             self.index = index
-            self.queue = DispatchQueue(label: "rex.module.engine.\(index)", qos: .userInitiated)
+            // 低一档 QoS：模块 JS 解析放到后台优先级，避免抢占主线程导致页面滑动/输入掉帧
+            self.queue = DispatchQueue(label: "rex.module.engine.\(index)", qos: .utility)
         }
     }
 
@@ -85,7 +86,7 @@ final class RexModuleEngine {
     }
 
     /// 同时执行的模块数量（每个占用一个独立 JS 虚拟机）。
-    static let maxConcurrentWorkers = 4
+    static let maxConcurrentWorkers = 3
     private let pool: WorkerPool
 
     private init() {

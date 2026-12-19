@@ -45,6 +45,7 @@ struct DetailView: View {
     @State private var episodePage = 0
     @ObservedObject private var personalStore = RexPersonalStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
+    @ObservedObject private var coverStore = RexCoverOverrideStore.shared
     @State private var toast: String?
     @State private var catHits: [CatSourceHit] = []
     @State private var catLoading = false
@@ -55,6 +56,7 @@ struct DetailView: View {
     @State private var playResourcePan: CatSourcePanCategory? = nil
     @State private var playSourceFilter: PlayPanSourceFilter = .all
     @ObservedObject private var panOrderStore = CatSourcePanOrderStore.shared
+    @State private var panItems: [PlayResourceItem] = []
     @State private var playResourceTab: PlayResourceTab = .pan
     @State private var liveSites: [CatSourceLiveSite] = []
     @State private var liveChannels: [CatSourceLiveChannel] = []
@@ -175,15 +177,19 @@ struct DetailView: View {
         catHits = []
         widgetHits = []
         playResources = []
+        rebuildPanItems()
         liveSites = []
         liveChannels = []
         liveLoading = true
         let catResources = RexResourceStore.shared.resources.filter { $0.kind == .catSource }
         // 猫源、模块、猫源网盘/频道资源同时搜索：模块每完成一个就刷新一次，不必等最慢的模块
         async let catTask = CatSourceService.shared.hits(forTitle: title)
-        async let modTask = RexSubscriptionStore.shared.search(title, timeout: 10, totalLimit: 18) { partial in
+        async let modTask = RexSubscriptionStore.shared.search(title, timeout: 8, totalLimit: 12) { partial in
             Task { @MainActor in
-                if !Task.isCancelled { widgetHits = partial }
+                if !Task.isCancelled {
+                    widgetHits = partial
+                    rebuildPanItems()
+                }
             }
         }
         async let playTask: Void = loadPlayResources(title: title, resources: catResources)
@@ -191,9 +197,11 @@ struct DetailView: View {
         if Task.isCancelled { return }
         catHits = hits
         catLoading = false
+        absorbCover(from: hits)
         let mods = await modTask
         if Task.isCancelled { return }
         widgetHits = mods
+        rebuildPanItems()
         widgetLoading = false
         RexLog.info(.module, "详情页模块搜索 \"\(title)\": \(mods.count) 条")
         await playTask
@@ -201,10 +209,30 @@ struct DetailView: View {
         await loadLiveResources(title: title, resources: catResources)
     }
 
+    /// 从猫源搜索结果里挑出真实海报：缓存起来并补齐历史记录里缺失的封面
+    private func absorbCover(from hits: [CatSourceHit]) {
+        let lower = item.title.lowercased()
+        let exact = hits.first { !$0.pic.isEmpty && $0.title.lowercased() == lower }?.pic
+        let fallback = hits.first { !$0.pic.isEmpty }?.pic
+        guard let pic = exact ?? fallback, !pic.isEmpty else { return }
+        coverStore.set(pic, for: item.id)
+        historyStore.backfillCover(mediaID: item.id, title: item.title, coverURL: pic)
+    }
+
+    private var bestKnownCoverURL: String {
+        if let cached = coverStore.url(for: item.id) { return cached }
+        let lower = item.title.lowercased()
+        if let pic = catHits.first(where: { !$0.pic.isEmpty && $0.title.lowercased() == lower })?.pic { return pic }
+        if let pic = catHits.first(where: { !$0.pic.isEmpty })?.pic { return pic }
+        if let pic = widgetHits.first(where: { !($0.item.imageURL.isEmpty) })?.item.imageURL { return pic }
+        return ""
+    }
+
     @MainActor
     private func loadPlayResources(title: String, resources: [RexResource]) async {
         playResLoading = true
         playResources = []
+        rebuildPanItems()
         guard !resources.isEmpty else {
             playResLoading = false
             return
@@ -213,6 +241,7 @@ struct DetailView: View {
             Task { @MainActor in
                 if !Task.isCancelled {
                     playResources = partial
+                    rebuildPanItems()
                     syncPlayResourcePan()
                 }
             }
@@ -224,6 +253,7 @@ struct DetailView: View {
                 Task { @MainActor in
                     if !Task.isCancelled {
                         playResources = partial
+                        rebuildPanItems()
                         syncPlayResourcePan()
                     }
                 }
@@ -231,6 +261,7 @@ struct DetailView: View {
         }
         if Task.isCancelled { return }
         playResources = found
+        rebuildPanItems()
         syncPlayResourcePan()
         playResLoading = false
     }
@@ -308,6 +339,7 @@ struct DetailView: View {
                        rec.episodeName == epName {
                         startPosition = rec.position
                     }
+                    let cover = !res.pic.isEmpty ? res.pic : bestKnownCoverURL
                     let spec = RexPlayerSpec(
                         url: url,
                         title: title,
@@ -315,7 +347,7 @@ struct DetailView: View {
                         headers: headers,
                         historyKey: "media:\(item.id)",
                         mediaID: item.id,
-                        coverURL: "",
+                        coverURL: cover,
                         episodeName: epName,
                         episodeIndex: episode.index,
                         sourceName: res.sourceName,
@@ -597,8 +629,8 @@ struct DetailView: View {
 
     // MARK: - 播放资源（网盘 / 采集 / 直播）
 
-    private var panItems: [PlayResourceItem] {
-        playResources.map { PlayResourceItem.cat($0) } + widgetHits.map { PlayResourceItem.module($0) }
+    private func rebuildPanItems() {
+        panItems = playResources.map { PlayResourceItem.cat($0) } + widgetHits.map { PlayResourceItem.module($0) }
     }
 
     private var availablePanCategories: [CatSourcePanCategory] {

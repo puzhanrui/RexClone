@@ -15,6 +15,10 @@ final class RexSubscriptionStore: ObservableObject {
     @Published private(set) var widgetOrder: [String] = []
 
     private var sourceCache: [String: String] = [:]
+    /// 搜索结果短时缓存与同词并发合并：搜索页、详情页用同一个词时不再重复跑模块
+    private var searchCache: [String: (hits: [RexWidgetSearchHit], at: Date)] = [:]
+    private var activeSearches: [String: (id: UUID, task: Task<[RexWidgetSearchHit], Never>)] = [:]
+    private let searchCacheTTL: TimeInterval = 180
 
     private let keySubscriptions = "rex.subscriptions.v1"
     private let keyDisabled = "rex.subscriptions.disabled.v1"
@@ -317,12 +321,45 @@ final class RexSubscriptionStore: ObservableObject {
     /// 每完成一个模块就通过 onUpdate 把当前累计结果推给界面。
     func search(
         _ keyword: String,
-        timeout: TimeInterval = 12,
-        totalLimit: TimeInterval = 25,
+        timeout: TimeInterval = 8,
+        totalLimit: TimeInterval = 14,
         onUpdate: (([RexWidgetSearchHit]) -> Void)? = nil
     ) async -> [RexWidgetSearchHit] {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
+        if let cached = searchCache[trimmed], Date().timeIntervalSince(cached.at) < searchCacheTTL {
+            onUpdate?(cached.hits)
+            return cached.hits
+        }
+        if let running = activeSearches[trimmed] {
+            return await running.task.value
+        }
+        let token = UUID()
+        let task = Task { [weak self] () async -> [RexWidgetSearchHit] in
+            guard let self = self else { return [] }
+            let result = await self.performSearch(trimmed, timeout: timeout, totalLimit: totalLimit, onUpdate: onUpdate)
+            if !Task.isCancelled {
+                self.searchCache[trimmed] = (result, Date())
+            }
+            if self.activeSearches[trimmed]?.id == token {
+                self.activeSearches.removeValue(forKey: trimmed)
+            }
+            return result
+        }
+        activeSearches[trimmed] = (token, task)
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private func performSearch(
+        _ trimmed: String,
+        timeout: TimeInterval,
+        totalLimit: TimeInterval,
+        onUpdate: (([RexWidgetSearchHit]) -> Void)?
+    ) async -> [RexWidgetSearchHit] {
         let started = Date()
         let deadline = started.addingTimeInterval(totalLimit)
         let enabled = allWidgets.filter { isEnabled($0.widget) }
@@ -432,6 +469,7 @@ final class RexSubscriptionStore: ObservableObject {
     }
 
     private func persistState() {
+        searchCache.removeAll()
         let defaults = UserDefaults.standard
         if let data = try? JSONEncoder().encode(subscriptions) {
             defaults.set(data, forKey: keySubscriptions)

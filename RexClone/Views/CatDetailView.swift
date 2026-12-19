@@ -7,6 +7,7 @@ struct CatDetailView: View {
     let hit: CatSourceHit
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
+    @ObservedObject private var coverStore = RexCoverOverrideStore.shared
     @State private var detail: CatSourceHit?
     @State private var didLoad = false
     @State private var isResolving = false
@@ -90,12 +91,22 @@ struct CatDetailView: View {
     }
 
     private func loadDetailIfNeeded() async {
+        await MainActor.run { absorbCover() }
         guard !didLoad else { return }
         didLoad = true
         guard current.isCatVodJS, current.episodes.isEmpty else { return }
         if let loaded = await CatSourceService.shared.loadDetail(hit: hit) {
-            await MainActor.run { detail = loaded }
+            await MainActor.run {
+                detail = loaded
+                absorbCover()
+            }
         }
+    }
+
+    private func absorbCover() {
+        guard let id = matchedMediaID, !current.pic.isEmpty else { return }
+        coverStore.set(current.pic, for: id)
+        historyStore.backfillCover(mediaID: id, title: current.title, coverURL: current.pic)
     }
 
     private var historyKey: String {
@@ -145,7 +156,7 @@ struct CatDetailView: View {
             headers: [:],
             historyKey: historyKey,
             mediaID: matchedMediaID,
-            coverURL: current.pic,
+            coverURL: current.pic.isEmpty ? (matchedMediaID.flatMap { coverStore.url(for: $0) } ?? "") : current.pic,
             episodeName: ep.name,
             episodeIndex: index,
             sourceName: current.sourceName,

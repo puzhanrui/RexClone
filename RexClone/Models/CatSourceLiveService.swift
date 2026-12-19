@@ -42,6 +42,10 @@ enum CatSourceLivePlayResult {
 final class CatSourceLiveService {
     static let shared = CatSourceLiveService()
 
+    private var channelCache: [String: (channels: [CatSourceLiveChannel], at: Date)] = [:]
+    private let cacheLock = NSLock()
+    private let cacheTTL: TimeInterval = 150
+
     private init() {}
 
     /// 汇总所有已启用猫源里的直播站点
@@ -75,6 +79,13 @@ final class CatSourceLiveService {
     func searchChannels(title: String, sites: [CatSourceLiveSite], catResources: [RexResource]) async -> [CatSourceLiveChannel] {
         let q = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !sites.isEmpty else { return [] }
+        let key = q + "#" + sites.map { $0.id }.joined(separator: "|")
+        cacheLock.lock()
+        if let cached = channelCache[key], Date().timeIntervalSince(cached.at) < cacheTTL {
+            cacheLock.unlock()
+            return cached.channels
+        }
+        cacheLock.unlock()
         // 串行处理站点：本地 Node 运行时同一时间只驻留一个猫源，避免并发切换端口
         var out: [CatSourceLiveChannel] = []
         var seen = Set<String>()
@@ -84,6 +95,11 @@ final class CatSourceLiveService {
             for channel in list where seen.insert(channel.id).inserted {
                 out.append(channel)
             }
+        }
+        if !Task.isCancelled {
+            cacheLock.lock()
+            channelCache[key] = (out, Date())
+            cacheLock.unlock()
         }
         return out
     }

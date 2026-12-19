@@ -48,8 +48,9 @@ final class RexRouter: ObservableObject {
     /// 真正的导航栈：push 入栈、pop 出栈，返回时会回到来源页（搜索页 / 详情页 / 猫源页）。
     @Published private(set) var stack: [RexRoute] = []
     @Published var tab: RexTab = .discover
-    /// 搜索页的搜索词，离开搜索页再返回时用于恢复结果
-    @Published var searchQuery: String = ""
+    /// 搜索页的搜索词，离开搜索页再返回时用于恢复结果。
+    /// 不发布变更：逐字输入时不应触发根视图整体重建，否则键盘输入和滚动会发涩。
+    var searchQuery: String = ""
 
     var route: RexRoute? { stack.last }
     var canPop: Bool { !stack.isEmpty }

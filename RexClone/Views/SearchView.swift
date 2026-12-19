@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 
 // MARK: - Douban search
 
@@ -42,18 +43,68 @@ final class RexRemoteImageCache {
     static let shared = RexRemoteImageCache()
     private let cache = NSCache<NSString, UIImage>()
 
+    private init() {
+        cache.totalCostLimit = 80 * 1024 * 1024
+    }
+
     func image(for key: String) -> UIImage? {
         cache.object(forKey: key as NSString)
     }
 
     func store(_ image: UIImage, for key: String) {
-        cache.setObject(image, forKey: key as NSString)
+        let pixels = image.size.width * image.size.height * image.scale * image.scale
+        cache.setObject(image, forKey: key as NSString, cost: max(1, Int(pixels * 4)))
+    }
+
+    /// 后台线程下载 + 下采样解码，完成后写入缓存；视图层只在主线程接收结果
+    func load(_ raw: String) async -> UIImage? {
+        if let cached = image(for: raw) { return cached }
+        guard let url = URL(string: raw) else { return nil }
+        let decoded: UIImage? = await Task.detached(priority: .utility) { () -> UIImage? in
+            var request = URLRequest(url: url)
+            request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+            request.setValue("https://movie.douban.com/", forHTTPHeaderField: "Referer")
+            request.timeoutInterval = 20
+            guard let (data, _) = try? await URLSession.shared.data(for: request), !data.isEmpty else { return nil }
+            return Self.downsample(data: data, maxPixel: 520)
+        }.value
+        if let decoded = decoded {
+            store(decoded, for: raw)
+        }
+        return decoded
+    }
+
+    static func downsample(data: Data, maxPixel: CGFloat) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return UIImage(data: data)
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel
+        ]
+        if let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+            return UIImage(cgImage: thumb)
+        }
+        return UIImage(data: data)
     }
 }
 
 struct RexRemoteImage: View {
     let urlString: String?
     @State private var image: UIImage?
+
+    init(urlString: String?) {
+        self.urlString = urlString
+        if let key = urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !key.isEmpty,
+           let cached = RexRemoteImageCache.shared.image(for: key) {
+            _image = State(initialValue: cached)
+        } else {
+            _image = State(initialValue: nil)
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -74,20 +125,10 @@ struct RexRemoteImage: View {
     }
 
     private func load() async {
-        guard let urlString = urlString, !urlString.isEmpty else { return }
-        if let cached = RexRemoteImageCache.shared.image(for: urlString) {
-            image = cached
-            return
-        }
-        guard let url = URL(string: urlString) else { return }
-        var request = URLRequest(url: url)
-        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-        request.setValue("https://movie.douban.com/", forHTTPHeaderField: "Referer")
-        request.timeoutInterval = 20
-        guard let (data, _) = try? await URLSession.shared.data(for: request),
-              let ui = UIImage(data: data) else { return }
-        RexRemoteImageCache.shared.store(ui, for: urlString)
-        image = ui
+        guard let raw = urlString?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return }
+        // 下载 + 下采样解码全部放到后台线程，避免滚动/刷新时在主线程序列化解码图片造成掉帧
+        guard let decoded = await RexRemoteImageCache.shared.load(raw), !Task.isCancelled else { return }
+        image = decoded
     }
 }
 

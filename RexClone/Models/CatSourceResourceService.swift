@@ -191,6 +191,11 @@ enum CatSourceEpisodePlayResult {
 final class CatSourceResourceService {
     static let shared = CatSourceResourceService()
 
+    private var searchCache: [String: (items: [CatSourcePlayResource], at: Date)] = [:]
+    private let cacheLock = NSLock()
+    private let searchCacheTTL: TimeInterval = 180
+    private let maxStoredResources = 360
+
     private static let searchSiteWhitelist: Set<String> = [
         "pansou", "quanpansou", "tgsou", "tgchannel", "miniyingshi", "jjsou",
         "soaihaiyin", "soaipansoo", "soaiquanpan", "soaiqupanshe",
@@ -208,19 +213,36 @@ final class CatSourceResourceService {
     ) async -> [CatSourcePlayResource] {
         let q = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
+        let key = q + "#" + resources.map { $0.address }.joined(separator: "|")
+        cacheLock.lock()
+        if let cached = searchCache[key], Date().timeIntervalSince(cached.at) < searchCacheTTL {
+            cacheLock.unlock()
+            return cached.items
+        }
+        cacheLock.unlock()
         let started = Date()
         var all: [CatSourcePlayResource] = []
         var seen = Set<String>()
+        var lastEmit = Date.distantPast
         for resource in resources {
             if Task.isCancelled { break }
             let found = await searchSource(title: q, resource: resource)
             for item in found where seen.insert(item.id).inserted {
                 all.append(item)
             }
-            if !found.isEmpty { onUpdate?(all) }
+            if !found.isEmpty, Date().timeIntervalSince(lastEmit) >= 0.45 {
+                lastEmit = Date()
+                onUpdate?(Array(all.prefix(maxStoredResources)))
+            }
         }
-        RexLog.info(.cat, "播放资源搜索 \"\(q)\": \(all.count) 条 · \(Int(Date().timeIntervalSince(started) * 1000))ms")
-        return all
+        let stored = Array(all.prefix(maxStoredResources))
+        RexLog.info(.cat, "播放资源搜索 \"\(q)\": \(all.count) 条（展示 \(stored.count) 条）· \(Int(Date().timeIntervalSince(started) * 1000))ms")
+        if !Task.isCancelled {
+            cacheLock.lock()
+            searchCache[key] = (stored, Date())
+            cacheLock.unlock()
+        }
+        return stored
     }
 
     private func searchSource(title: String, resource: RexResource) async -> [CatSourcePlayResource] {
@@ -236,14 +258,31 @@ final class CatSourceResourceService {
             return []
         }
         let sourceName = resource.name
+        // 限制每个源同时抓取的站点数量：站点很多时避免一次性打满 Node 与网络，减少详情页卡顿
+        let concurrency = 4
         return await withTaskGroup(of: [CatSourcePlayResource].self) { group in
-            for site in sites {
+            var next = 0
+            let initial = min(concurrency, sites.count)
+            while next < initial {
+                let site = sites[next]
+                next += 1
                 group.addTask {
                     await self.searchSite(port: port, site: site, title: title, sourceKey: sourceKey, sourceName: sourceName)
                 }
             }
             var out: [CatSourcePlayResource] = []
-            for await list in group { out.append(contentsOf: list) }
+            while let list = await group.next() {
+                out.append(contentsOf: list)
+                if Task.isCancelled { break }
+                if next < sites.count {
+                    let site = sites[next]
+                    next += 1
+                    group.addTask {
+                        await self.searchSite(port: port, site: site, title: title, sourceKey: sourceKey, sourceName: sourceName)
+                    }
+                }
+            }
+            if Task.isCancelled { group.cancelAll() }
             return out
         }
     }

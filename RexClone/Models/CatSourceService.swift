@@ -40,7 +40,9 @@ final class CatSourceService {
     private var endpointCache: [String: [String]] = [:]
     private var jsSourceCache: [String: String] = [:]
     private var bundleCache: [String: CatSourceBundle] = [:]
+    private var searchCache: [String: (hits: [CatSourceHit], at: Date)] = [:]
     private let lock = NSLock()
+    private let searchCacheTTL: TimeInterval = 180
 
     private static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
@@ -277,6 +279,12 @@ final class CatSourceService {
     func search(_ query: String) async -> [CatSourceHit] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
+        lock.lock()
+        if let cached = searchCache[q], Date().timeIntervalSince(cached.at) < searchCacheTTL {
+            lock.unlock()
+            return cached.hits
+        }
+        lock.unlock()
         let started = Date()
         let cats: [RexResource] = await MainActor.run {
             RexResourceStore.shared.resources.filter { $0.kind == .catSource }
@@ -314,6 +322,11 @@ final class CatSourceService {
         }
         let elapsed = Int(Date().timeIntervalSince(started) * 1000)
         RexLog.info(.cat, "猫源搜索 \"\(q)\": \(sorted.count) 条 · \(cats.count) 个猫源 · \(elapsed)ms")
+        if !Task.isCancelled {
+            lock.lock()
+            searchCache[q] = (sorted, Date())
+            lock.unlock()
+        }
         return sorted
     }
 

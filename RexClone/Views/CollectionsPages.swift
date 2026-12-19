@@ -399,6 +399,7 @@ struct WatchlistView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var store = RexPersonalStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
+    @ObservedObject private var coverStore = RexCoverOverrideStore.shared
     @State private var isEditing = false
     @State private var resumingID: String?
 
@@ -454,7 +455,7 @@ struct WatchlistView: View {
     }
 
     private func watchlistCard(_ item: MediaItem) -> some View {
-        let rec = historyStore.record(forMediaID: item.id)
+        let rec = historyStore.latest(mediaID: item.id, title: item.title)
         return VStack(alignment: .leading, spacing: 7) {
             ZStack(alignment: .topTrailing) {
                 Button {
@@ -462,9 +463,15 @@ struct WatchlistView: View {
                 } label: {
                     ZStack(alignment: .bottomLeading) {
                         Color(hex: 0x2E2A45)
-                        RexArt(name: item.poster, contentMode: .fill)
-                            .frame(width: cardWidth, height: cardWidth * 1.42)
-                            .clipped()
+                        if let coverURL = coverStore.url(for: item.id) ?? rec?.displayCoverURL {
+                            RexRemoteImage(urlString: coverURL)
+                                .frame(width: cardWidth, height: cardWidth * 1.42)
+                                .clipped()
+                        } else {
+                            RexArt(name: item.poster, contentMode: .fill)
+                                .frame(width: cardWidth, height: cardWidth * 1.42)
+                                .clipped()
+                        }
                         if let rec = rec {
                             LinearGradient(colors: [.clear, Color.black.opacity(0.72)], startPoint: .center, endPoint: .bottom)
                             VStack(alignment: .leading, spacing: 4) {
@@ -556,6 +563,7 @@ struct FavoritesView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var store = RexPersonalStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
+    @ObservedObject private var coverStore = RexCoverOverrideStore.shared
     @State private var isEditing = false
     @State private var filter: FavoriteFilter = .all
 
@@ -654,7 +662,7 @@ struct FavoritesView: View {
     }
 
     private func favoriteCard(_ item: MediaItem) -> some View {
-        let rec = historyStore.record(forMediaID: item.id)
+        let rec = historyStore.latest(mediaID: item.id, title: item.title)
         return VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .topTrailing) {
                 Button {
@@ -662,9 +670,15 @@ struct FavoritesView: View {
                 } label: {
                     ZStack(alignment: .bottomLeading) {
                         Color(hex: 0x2E2A45)
-                        RexArt(name: item.poster, contentMode: .fill)
-                            .frame(width: cardWidth, height: cardWidth * 1.42)
-                            .clipped()
+                        if let coverURL = coverStore.url(for: item.id) ?? rec?.displayCoverURL {
+                            RexRemoteImage(urlString: coverURL)
+                                .frame(width: cardWidth, height: cardWidth * 1.42)
+                                .clipped()
+                        } else {
+                            RexArt(name: item.poster, contentMode: .fill)
+                                .frame(width: cardWidth, height: cardWidth * 1.42)
+                                .clipped()
+                        }
                         if let rec = rec {
                             LinearGradient(colors: [.clear, Color.black.opacity(0.72)], startPoint: .center, endPoint: .bottom)
                             VStack(alignment: .leading, spacing: 4) {
@@ -1214,7 +1228,7 @@ struct CalendarView: View {
     }
 
     private func followedRow(_ item: MediaItem) -> some View {
-        let rec = historyStore.record(forMediaID: item.id)
+        let rec = historyStore.latest(mediaID: item.id, title: item.title)
         let reminded = reminderStore.isReminded(item.id)
         return HStack(spacing: 10) {
             Button {

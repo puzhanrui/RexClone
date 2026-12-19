@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct DiscoverView: View {
     @EnvironmentObject private var router: RexRouter
@@ -192,7 +193,7 @@ struct DiscoverView: View {
     // MARK: - Continue watching
 
     private var continueRecords: [RexWatchRecord] {
-        Array(historyStore.records.filter { !$0.isLive && !$0.streamURL.isEmpty }.prefix(8))
+        Array(historyStore.records.filter { !$0.isLive && !$0.streamURL.isEmpty }.prefix(6))
     }
 
     private var continueSection: some View {
@@ -262,7 +263,7 @@ struct DiscoverView: View {
                 .buttonStyle(.plain)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 14) {
+                    LazyHStack(spacing: 12) {
                         ForEach(continueRecords) { rec in
                             Button {
                                 resume(rec)
@@ -362,41 +363,35 @@ struct WatchProgressCard: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            Group {
-                if let art = record.displayArtName {
-                    RexArt(name: art, contentMode: .fill)
-                } else {
-                    RexRemoteImage(urlString: record.displayCoverURL)
-                }
-            }
-            .frame(width: 300, height: 170)
-            .clipped()
+            WatchCardArtwork(artName: record.displayArtName, coverURL: record.displayCoverURL)
+                .frame(width: 236, height: 132)
+                .clipped()
 
             LinearGradient(
-                colors: [Color.black.opacity(0), Color.black.opacity(0.78)],
+                colors: [Color.black.opacity(0), Color.black.opacity(0.82)],
                 startPoint: .center,
                 endPoint: .bottom
             )
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 5) {
                 Spacer()
                 Text(record.title)
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 14, weight: .bold))
                     .foregroundColor(.white)
                     .lineLimit(1)
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Image(systemName: record.isFinished ? "checkmark.circle.fill" : "play.circle.fill")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundColor(.white.opacity(0.92))
                     Text(record.progressText)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 10.5, weight: .medium))
                         .foregroundColor(.white.opacity(0.92))
                     if !record.episodeBadge.isEmpty {
                         Text(record.episodeBadge)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.85))
-                            .padding(.horizontal, 6)
-                            .frame(height: 18)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.88))
+                            .padding(.horizontal, 5)
+                            .frame(height: 16)
                             .background(Capsule().fill(Color.white.opacity(0.2)))
                             .lineLimit(1)
                     }
@@ -405,15 +400,67 @@ struct WatchProgressCard: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.white.opacity(0.28))
                         Capsule().fill(Color.white)
-                            .frame(width: max(6, geo.size.width * CGFloat(record.progress)))
+                            .frame(width: max(5, geo.size.width * CGFloat(record.progress)))
                     }
                 }
-                .frame(height: 3.5)
+                .frame(height: 3)
             }
-            .padding(14)
+            .padding(10)
         }
-        .frame(width: 300, height: 170)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: Color.black.opacity(0.35), radius: 12, x: 0, y: 6)
+        .frame(width: 236, height: 132)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: Color.black.opacity(0.35), radius: 10, x: 0, y: 5)
+    }
+}
+
+
+/// 继续观看卡片封面：真实远程封面按竖版海报完整展示，两侧用同一张图模糊填充；
+/// 没有远程封面时回退到目录本地图。
+struct WatchCardArtwork: View {
+    let artName: String?
+    let coverURL: String?
+    @State private var image: UIImage?
+
+    init(artName: String?, coverURL: String?) {
+        self.artName = artName
+        self.coverURL = coverURL
+        if let raw = coverURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+           let cached = RexRemoteImageCache.shared.image(for: raw) {
+            _image = State(initialValue: cached)
+        } else {
+            _image = State(initialValue: nil)
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            if let artName = artName {
+                RexArt(name: artName, contentMode: .fill)
+            } else if let image = image {
+                Color(hex: 0x14121F)
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .blur(radius: 14)
+                    .overlay(Color.black.opacity(0.3))
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Color(hex: 0x2E2A45)
+            }
+        }
+        .task(id: coverURL) {
+            guard artName == nil,
+                  let raw = coverURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty else { return }
+            if let cached = RexRemoteImageCache.shared.image(for: raw) {
+                image = cached
+                return
+            }
+            if let loaded = await RexRemoteImageCache.shared.load(raw), !Task.isCancelled {
+                image = loaded
+            }
+        }
     }
 }

@@ -17,6 +17,8 @@ final class CatSourceNodeRuntime {
     private var bootAttempted = false
     private var controlPort: Int?
     private var waiters: [(Result<Int, Error>) -> Void] = []
+    /// Node 运行时同一时刻只驻留一个猫源；记录当前已启动源的端口，重复调用不再走 /start 触发切换
+    private var activeSource: (key: String, signature: Int, port: Int, page: String)?
 
     private let rootDir: URL = {
         let fm = FileManager.default
@@ -55,6 +57,13 @@ final class CatSourceNodeRuntime {
 
     private func prepareSource(sourceKey: String, script: String) async throws -> (key: String, port: Int, page: String) {
         let key = Self.sanitized(key: sourceKey)
+        let signature = script.hashValue
+        lock.lock()
+        if let active = activeSource, active.key == key, active.signature == signature {
+            lock.unlock()
+            return (key, active.port, active.page)
+        }
+        lock.unlock()
         let root = rootDir
         let fileURL = root.appendingPathComponent("sources", isDirectory: true).appendingPathComponent(key, isDirectory: true)
         let logURL = root.appendingPathComponent("node.log")
@@ -94,6 +103,9 @@ final class CatSourceNodeRuntime {
                 ])
             }
             let page = (obj["page"] as? String) ?? "/website"
+            lock.lock()
+            activeSource = (key, signature, port, page)
+            lock.unlock()
             let tail = Self.tail(of: logURL, lines: 12)
             if !tail.isEmpty {
                 for line in tail.split(separator: "\n").suffix(6) {
@@ -102,6 +114,9 @@ final class CatSourceNodeRuntime {
             }
             return (key, port, page)
         } catch {
+            lock.lock()
+            activeSource = nil
+            lock.unlock()
             let tail = Self.tail(of: logURL, lines: 20)
             if !tail.isEmpty {
                 RexLog.warn(.cat, "猫源节点日志：\n\(tail)")

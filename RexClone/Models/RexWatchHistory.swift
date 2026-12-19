@@ -166,11 +166,15 @@ struct RexWatchRecord: Codable, Identifiable, Hashable {
         return nil
     }
 
-    /// 封面：目录条目用本地海报；猫源 / 模块用远程图片地址
-    var displayArtName: String? { catalogItem?.art ?? catalogItem?.poster }
+    /// 封面：优先使用播放时记录到的真实远程封面，其次再回退到目录自带的本地图
     var displayCoverURL: String? {
-        if catalogItem != nil { return nil }
-        return coverURL.isEmpty ? nil : coverURL
+        let trimmed = coverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    var displayArtName: String? {
+        if displayCoverURL != nil { return nil }
+        return catalogItem?.poster ?? catalogItem?.art
     }
 
     static func formatTime(_ seconds: Double) -> String {
@@ -233,6 +237,25 @@ final class RexWatchHistoryStore: ObservableObject {
 
     func record(forMediaID mediaID: String) -> RexWatchRecord? {
         records.first { $0.mediaID == mediaID }
+    }
+
+    /// 老记录没有封面（或本地占位图不匹配）时，用详情页搜到的真实封面补齐
+    func backfillCover(mediaID: String?, title: String, coverURL: String) {
+        let url = coverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else { return }
+        let norm = RexTitleMatcher.normalize(title)
+        var changed = false
+        for idx in records.indices {
+            let rec = records[idx]
+            guard rec.coverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let sameMedia = mediaID != nil && rec.mediaID == mediaID
+            let sameTitle = !norm.isEmpty && RexTitleMatcher.normalize(rec.title) == norm
+            if sameMedia || sameTitle {
+                records[idx].coverURL = url
+                changed = true
+            }
+        }
+        if changed { persist() }
     }
 
     func remove(_ id: String) {
@@ -370,5 +393,36 @@ enum RexPlaybackLauncher {
             hit: hit,
             episodes: catEpisodes
         )
+    }
+}
+
+
+// MARK: - 目录条目的真实封面缓存
+
+/// 猫源 / 模块搜索会返回真实海报地址；缓存到本地后，待看 / 收藏 / 历史 / 详情页都优先展示真实封面，
+/// 避免目录内置占位图和影片对不上时显示错误的封面。
+final class RexCoverOverrideStore: ObservableObject {
+    static let shared = RexCoverOverrideStore()
+
+    @Published private(set) var covers: [String: String] = [:]
+
+    private let keyCovers = "rex.coverOverrides.v1"
+
+    private init() {
+        if let saved = UserDefaults.standard.dictionary(forKey: keyCovers) as? [String: String] {
+            covers = saved
+        }
+    }
+
+    func url(for key: String) -> String? {
+        let value = covers[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? nil : value
+    }
+
+    func set(_ url: String, for key: String) {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, trimmed.lowercased().hasPrefix("http"), covers[key] != trimmed else { return }
+        covers[key] = trimmed
+        UserDefaults.standard.set(covers, forKey: keyCovers)
     }
 }

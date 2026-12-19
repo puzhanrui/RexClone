@@ -520,8 +520,8 @@ enum RexCatalog {
             dateLine: "2020-07-25",
             genres: ["动画", "奇幻", "冒险"],
             overview: "「凡人修仙传」出身贫寒的普通少年韩立，偶然之下进入到一个江湖小门派，虽然资质平庸，但依靠自身努力和合理算计最后修炼成仙。",
-            art: "art-46.jpg",
-            poster: "poster-onboarding-frieren.jpg",
+            art: "art-fanren.jpg",
+            poster: "poster-fanren.jpg",
             ratings: [
                 MediaRating(source: "IMDb", value: "8.2"),
                 MediaRating(source: "TMDB", value: "8.4"),

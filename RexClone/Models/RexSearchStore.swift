@@ -21,6 +21,9 @@ final class RexSearchStore: ObservableObject {
     /// 当前正在展示（或已完成）结果对应的搜索词
     private var activeQuery: String?
     private var searchTask: Task<Void, Never>?
+    /// 输入防抖：中文输入法逐字变化时不立刻清空结果/发起搜索，停顿后再搜
+    private var debounceTask: Task<Void, Never>?
+    private var pendingQuery: String?
 
     private init() {}
 
@@ -28,11 +31,27 @@ final class RexSearchStore: ObservableObject {
     func searchIfNeeded(_ raw: String) {
         let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if q.isEmpty {
+            debounceTask?.cancel()
+            debounceTask = nil
+            pendingQuery = nil
             reset()
             return
         }
         if activeQuery == q { return }
-        start(q)
+        if pendingQuery == q { return }
+        pendingQuery = q
+        debounceTask?.cancel()
+        // 输入过程中先停掉上一轮仍在跑的搜索，给键盘/滚动让出 CPU
+        searchTask?.cancel()
+        searchTask = nil
+        activeQuery = nil
+        debounceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 280_000_000)
+            guard !Task.isCancelled, let self = self else { return }
+            guard self.pendingQuery == q, self.activeQuery != q else { return }
+            self.pendingQuery = nil
+            self.start(q)
+        }
     }
 
     /// 搜索失败后的手动重试
@@ -45,6 +64,9 @@ final class RexSearchStore: ObservableObject {
     private func reset() {
         searchTask?.cancel()
         searchTask = nil
+        debounceTask?.cancel()
+        debounceTask = nil
+        pendingQuery = nil
         activeQuery = nil
         remoteHits = []
         catHits = []
@@ -70,7 +92,7 @@ final class RexSearchStore: ObservableObject {
             defer { lock.unlock() }
             let now = Date()
             // 模块每完成一个都会回调一次，这里限制推送频率，避免整页频繁重排导致卡顿
-            if now.timeIntervalSince(last) >= 0.45 {
+            if now.timeIntervalSince(last) >= 0.75 {
                 last = now
                 return true
             }
@@ -80,6 +102,9 @@ final class RexSearchStore: ObservableObject {
 
     private func start(_ q: String) {
         searchTask?.cancel()
+        debounceTask?.cancel()
+        debounceTask = nil
+        pendingQuery = nil
         activeQuery = q
         isSearching = true
         isSearchingCat = true
@@ -92,8 +117,6 @@ final class RexSearchStore: ObservableObject {
         RexLog.info(.search, "搜索 \"\(q)\" 开始")
         // 独立任务：离开搜索页（进入详情等）时不会被取消，返回时结果已经就绪
         searchTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            if Task.isCancelled { return }
             guard let self = self, self.activeQuery == q else { return }
 
             let throttle = PartialThrottle()
