@@ -1,6 +1,22 @@
 import SwiftUI
 import AVFoundation
+import AVKit
 import UIKit
+
+// MARK: - AirPlay 投屏按钮
+
+private struct AirPlayRouteButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.prioritizesVideoDevices = true
+        view.tintColor = .white
+        view.activeTintColor = .white
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
 
 // MARK: - 播放画面层
 
@@ -268,6 +284,13 @@ struct PlayerView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("旋转屏幕")
+
+            ZStack {
+                Circle().fill(Color.black.opacity(0.35)).frame(width: 38, height: 38)
+                AirPlayRouteButton()
+                    .frame(width: 24, height: 24)
+            }
+            .accessibilityLabel("AirPlay 投屏")
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -537,6 +560,8 @@ struct PlayerView: View {
             p = existing
         } else {
             p = AVPlayer()
+            p.allowsExternalPlayback = true
+            p.usesExternalPlaybackWhileExternalScreenIsActive = true
             player = p
             attachTimeObserver(to: p)
         }

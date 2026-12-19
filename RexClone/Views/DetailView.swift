@@ -216,7 +216,7 @@ struct DetailView: View {
         let fallback = hits.first { !$0.pic.isEmpty }?.pic
         guard let pic = exact ?? fallback, !pic.isEmpty else { return }
         coverStore.set(pic, for: item.id)
-        historyStore.backfillCover(mediaID: item.id, title: item.title, coverURL: pic)
+        historyStore.backfillCover(mediaID: item.id, title: item.title, coverURL: pic, overwrite: exact != nil)
     }
 
     private var bestKnownCoverURL: String {
@@ -377,30 +377,33 @@ struct DetailView: View {
     private var hero: some View {
         GeometryReader { geo in
             let w = geo.size.width
-            ZStack {
+            ZStack(alignment: .bottom) {
+                // 完整展示封面横图（不再重度模糊），让用户一眼能看到是哪部影片
                 RexArt(name: item.art, contentMode: .fill)
-                    .frame(width: w + 24, height: 340)
-                    .blur(radius: 16)
+                    .frame(width: w, height: 340)
                     .clipped()
+
+                // 顶部轻微压暗保证状态栏/返回按钮可读，底部渐变过渡到浅色页面背景
                 LinearGradient(
-                    colors: [
-                        Color(hex: 0xF6EEF6).opacity(0.15),
-                        Color(hex: 0xF6EEF6).opacity(0.55),
-                        Color(hex: 0xF6EEF6)
+                    stops: [
+                        .init(color: Color.black.opacity(0.36), location: 0.0),
+                        .init(color: Color.black.opacity(0.04), location: 0.28),
+                        .init(color: Color.black.opacity(0.0), location: 0.52),
+                        .init(color: Color.black.opacity(0.34), location: 0.78),
+                        .init(color: Color(hex: 0xF6EEF6).opacity(0.92), location: 0.96),
+                        .init(color: Color(hex: 0xF6EEF6), location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                VStack(spacing: 8) {
-                    Spacer()
-                    Text(item.title)
-                        .font(.system(size: 34, weight: .heavy, design: .rounded))
-                        .foregroundColor(.white)
-                        .multilineTextAlignment(.center)
-                        .shadow(color: Color.black.opacity(0.45), radius: 10, x: 0, y: 4)
-                        .padding(.horizontal, 24)
-                    Spacer().frame(height: 26)
-                }
+
+                Text(item.title)
+                    .font(.system(size: 34, weight: .heavy, design: .rounded))
+                    .foregroundColor(.white)
+                    .multilineTextAlignment(.center)
+                    .shadow(color: Color.black.opacity(0.65), radius: 12, x: 0, y: 4)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 16)
             }
             .frame(width: w, height: 340)
             .clipped()

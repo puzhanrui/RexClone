@@ -4,6 +4,7 @@ struct MeView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var personalStore = RexPersonalStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
+    @ObservedObject private var coverStore = RexCoverOverrideStore.shared
     @State private var selectedDay: Int = 0
     @State private var resuming = false
     @State private var calendar: [CalendarDay] = CalendarDay.week(offset: 0)
@@ -330,7 +331,9 @@ struct MeView: View {
     private func historyTile(_ rec: RexWatchRecord) -> some View {
         ZStack(alignment: .bottomLeading) {
             Group {
-                if let art = rec.displayArtName {
+                if let override = rec.mediaID.flatMap({ coverStore.url(for: $0) }) {
+                    RexRemoteImage(urlString: override)
+                } else if let art = rec.displayArtName {
                     RexArt(name: art, contentMode: .fill)
                 } else {
                     RexRemoteImage(urlString: rec.displayCoverURL)

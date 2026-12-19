@@ -362,10 +362,17 @@ struct DiscoverView: View {
 
 struct WatchProgressCard: View {
     let record: RexWatchRecord
+    @ObservedObject private var coverStore = RexCoverOverrideStore.shared
+
+    /// 详情页搜到的猫源真实海报优先于历史记录里旧的 coverURL
+    private var overrideCover: String? {
+        record.mediaID.flatMap { coverStore.url(for: $0) }
+    }
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            WatchCardArtwork(artName: record.displayArtName, coverURL: record.displayCoverURL)
+            WatchCardArtwork(artName: overrideCover == nil ? record.displayArtName : nil,
+                             coverURL: overrideCover ?? record.displayCoverURL)
                 .frame(width: 236, height: 132)
                 .clipped()
 
@@ -423,6 +430,11 @@ struct WatchCardArtwork: View {
     let coverURL: String?
     @State private var image: UIImage?
 
+    private var localImage: UIImage? {
+        guard let name = artName, !name.isEmpty else { return nil }
+        return RexArtLoader.image(named: name)
+    }
+
     init(artName: String?, coverURL: String?) {
         self.artName = artName
         self.coverURL = coverURL
@@ -436,8 +448,15 @@ struct WatchCardArtwork: View {
 
     var body: some View {
         ZStack {
-            if let artName = artName {
-                RexArt(name: artName, contentMode: .fill)
+            if let ui = localImage {
+                Image(uiImage: ui)
+                    .resizable()
+                    .scaledToFill()
+                    .blur(radius: 14)
+                    .overlay(Color.black.opacity(0.3))
+                Image(uiImage: ui)
+                    .resizable()
+                    .scaledToFit()
             } else if let image = image {
                 Color(hex: 0x14121F)
                 Image(uiImage: image)

@@ -239,18 +239,21 @@ final class RexWatchHistoryStore: ObservableObject {
         records.first { $0.mediaID == mediaID }
     }
 
-    /// 老记录没有封面（或本地占位图不匹配）时，用详情页搜到的真实封面补齐
-    func backfillCover(mediaID: String?, title: String, coverURL: String) {
+    /// 老记录没有封面（或封面过期）时，用详情页搜到的真实封面补齐；
+    /// overwrite 为 true 时即使已有封面也替换（用于纠正历史记录里错的封面）
+    func backfillCover(mediaID: String?, title: String, coverURL: String, overwrite: Bool = false) {
         let url = coverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !url.isEmpty else { return }
         let norm = RexTitleMatcher.normalize(title)
         var changed = false
         for idx in records.indices {
             let rec = records[idx]
-            guard rec.coverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            if !overwrite {
+                guard rec.coverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            }
             let sameMedia = mediaID != nil && rec.mediaID == mediaID
             let sameTitle = !norm.isEmpty && RexTitleMatcher.normalize(rec.title) == norm
-            if sameMedia || sameTitle {
+            if (sameMedia || sameTitle) && rec.coverURL != url {
                 records[idx].coverURL = url
                 changed = true
             }
@@ -420,7 +423,8 @@ final class RexCoverOverrideStore: ObservableObject {
     }
 
     func set(_ url: String, for key: String) {
-        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("//") { trimmed = "https:" + trimmed }
         guard !key.isEmpty, trimmed.lowercased().hasPrefix("http"), covers[key] != trimmed else { return }
         covers[key] = trimmed
         UserDefaults.standard.set(covers, forKey: keyCovers)

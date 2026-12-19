@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import ImageIO
+import CryptoKit
 
 // MARK: - Douban search
 
@@ -56,22 +57,106 @@ final class RexRemoteImageCache {
         cache.setObject(image, forKey: key as NSString, cost: max(1, Int(pixels * 4)))
     }
 
-    /// 后台线程下载 + 下采样解码，完成后写入缓存；视图层只在主线程接收结果
+    /// 后台线程读取磁盘缓存 / 下载 + 下采样解码，完成后写入内存与磁盘缓存；视图层只在主线程接收结果
     func load(_ raw: String) async -> UIImage? {
-        if let cached = image(for: raw) { return cached }
-        guard let url = URL(string: raw) else { return nil }
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return nil }
+        if let cached = image(for: key) { return cached }
         let decoded: UIImage? = await Task.detached(priority: .utility) { () -> UIImage? in
-            var request = URLRequest(url: url)
-            request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-            request.setValue("https://movie.douban.com/", forHTTPHeaderField: "Referer")
-            request.timeoutInterval = 20
-            guard let (data, _) = try? await URLSession.shared.data(for: request), !data.isEmpty else { return nil }
-            return Self.downsample(data: data, maxPixel: 520)
+            // 1. 先读磁盘缓存，秒出封面、离线也能显示
+            if let diskData = Self.readDisk(key: key) {
+                let img = Self.downsample(data: diskData, maxPixel: 520) ?? UIImage(data: diskData)
+                if let img = img { return img }
+            }
+            // 2. 再走网络
+            guard let url = URL(string: key) else { return nil }
+            let data = await Self.fetchImageData(url: url)
+            guard let payload = data, !payload.isEmpty else { return nil }
+            guard let img = Self.downsample(data: payload, maxPixel: 520) else { return nil }
+            Self.writeDisk(key: key, data: payload)
+            return img
         }.value
         if let decoded = decoded {
-            store(decoded, for: raw)
+            store(decoded, for: key)
         }
         return decoded
+    }
+
+    /// 仅对豆瓣图床带 Referer；其他站点（猫源 / TMDB 等）不带伪造 Referer，避免被防盗链拒绝；
+    /// 带 Referer 的请求失败后再无 Referer 重试一次。
+    private static func fetchImageData(url: URL) async -> Data? {
+        func perform(withReferer referer: String?) async -> Data? {
+            var request = URLRequest(url: url)
+            request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+            request.setValue("image/avif,image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+            if let referer = referer {
+                request.setValue(referer, forHTTPHeaderField: "Referer")
+            }
+            request.timeoutInterval = 20
+            guard let (data, response) = try? await URLSession.shared.data(for: request),
+                  let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  !data.isEmpty else { return nil }
+            return data
+        }
+        let host = (url.host ?? "").lowercased()
+        if host.contains("douban") {
+            if let data = await perform(withReferer: "https://movie.douban.com/") { return data }
+        }
+        return await perform(withReferer: nil)
+    }
+
+    // MARK: - Disk cache (Caches/RexImageCache)
+
+    private static let diskQueue = DispatchQueue(label: "rex.remoteimage.disk", qos: .utility)
+    private static let diskDirectory: URL? = {
+        guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let dir = base.appendingPathComponent("RexImageCache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    private static func diskPath(for key: String) -> URL? {
+        guard let dir = diskDirectory else { return nil }
+        let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+        return dir.appendingPathComponent(digest + ".img")
+    }
+
+    private static func readDisk(key: String) -> Data? {
+        guard let path = diskPath(for: key) else { return nil }
+        return diskQueue.sync {
+            guard let data = try? Data(contentsOf: path), !data.isEmpty else { return nil }
+            // 30 天未访问则视为过期，重新拉取
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: path.path),
+               let date = attrs[.modificationDate] as? Date,
+               Date().timeIntervalSince(date) > 30 * 24 * 3600 {
+                return nil
+            }
+            return data
+        }
+    }
+
+    private static func writeDisk(key: String, data: Data) {
+        guard let path = diskPath(for: key), data.count < 4 * 1024 * 1024 else { return }
+        diskQueue.async {
+            try? data.write(to: path, options: .atomic)
+            trimDiskIfNeeded()
+        }
+    }
+
+    /// 控制磁盘缓存规模：超过 600 个文件时按最久未使用清理
+    private static func trimDiskIfNeeded() {
+        guard let dir = diskDirectory,
+              let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) else { return }
+        guard files.count > 600 else { return }
+        let sorted = files.sorted { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return da < db
+        }
+        for file in sorted.prefix(files.count - 500) {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     static func downsample(data: Data, maxPixel: CGFloat) -> UIImage? {

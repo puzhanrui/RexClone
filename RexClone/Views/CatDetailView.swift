@@ -106,7 +106,7 @@ struct CatDetailView: View {
     private func absorbCover() {
         guard let id = matchedMediaID, !current.pic.isEmpty else { return }
         coverStore.set(current.pic, for: id)
-        historyStore.backfillCover(mediaID: id, title: current.title, coverURL: current.pic)
+        historyStore.backfillCover(mediaID: id, title: current.title, coverURL: current.pic, overwrite: true)
     }
 
     private var historyKey: String {
