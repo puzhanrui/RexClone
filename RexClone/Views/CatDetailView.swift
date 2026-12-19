@@ -99,6 +99,7 @@ struct CatDetailView: View {
 
     private func play(_ ep: CatSourceEpisode) {
         let title = "\(current.title) \(ep.name)"
+        let index = current.episodes.firstIndex(where: { $0.id == ep.id })
         if ep.url.hasPrefix("catvod|") {
             guard !isResolving else { return }
             isResolving = true
@@ -107,12 +108,20 @@ struct CatDetailView: View {
                 await MainActor.run {
                     isResolving = false
                     if let url = url {
-                        router.push(.player(url: url, title: title))
+                        pushPlayer(url: url, title: title, index: index)
                     }
                 }
             }
         } else {
-            router.push(.player(url: ep.url, title: title))
+            pushPlayer(url: ep.url, title: title, index: index)
+        }
+    }
+
+    private func pushPlayer(url: String, title: String, index: Int?) {
+        if let index = index, current.episodes.count > 1 {
+            router.push(.playerSeries(url: url, title: title, hit: current, episodes: current.episodes, index: index))
+        } else {
+            router.push(.player(url: url, title: title))
         }
     }
 
@@ -219,81 +228,5 @@ struct CatSourceRow: View {
         if !hit.remarks.isEmpty { parts.append(hit.remarks) }
         if hit.episodeCount > 0 { parts.append("\(hit.episodeCount) 个播放地址") }
         return parts.isEmpty ? "点击查看播放地址" : parts.joined(separator: " · ")
-    }
-}
-
-// MARK: - 播放器
-
-struct PlayerView: View {
-    let urlString: String
-    let title: String
-    var headers: [String: String] = [:]
-    @EnvironmentObject private var router: RexRouter
-    @State private var player: AVPlayer?
-    @State private var loadFailed = false
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-
-            if let player = player {
-                VideoPlayer(player: player)
-                    .ignoresSafeArea()
-            } else {
-                VStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 28))
-                        .foregroundColor(.white.opacity(0.7))
-                    Text(loadFailed ? "无法播放该地址" : "正在加载…")
-                        .font(.rex(14, .medium))
-                        .foregroundColor(.white.opacity(0.85))
-                }
-            }
-
-            VStack {
-                HStack(spacing: 10) {
-                    Button {
-                        router.pop()
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundColor(.white)
-                            .frame(width: 40, height: 40)
-                            .background(Circle().fill(Color.black.opacity(0.45)))
-                    }
-                    .buttonStyle(.plain)
-                    Text(title)
-                        .font(.rex(15, .semibold))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 44)
-                Spacer()
-            }
-        }
-        .onAppear { setup() }
-        .onDisappear { player?.pause() }
-    }
-
-    private func setup() {
-        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
-            loadFailed = true
-            RexLog.warn(.app, "播放地址无效: \(trimmed.prefix(80))")
-            return
-        }
-        var options: [String: Any] = [:]
-        if !headers.isEmpty {
-            // 部分 CDN 校验 Referer / User-Agent，带上网盘与站点要求的请求头
-            options["AVURLAssetHTTPHeaderFieldsKey"] = headers
-        }
-        let asset = AVURLAsset(url: url, options: options.isEmpty ? nil : options)
-        let item = AVPlayerItem(asset: asset)
-        let p = AVPlayer(playerItem: item)
-        player = p
-        p.play()
-        RexLog.info(.app, "开始播放 \(title) · \(url.host ?? "") \(headers.isEmpty ? "" : "带请求头")")
     }
 }

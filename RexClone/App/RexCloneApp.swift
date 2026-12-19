@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct RexCloneApp: App {
+    @UIApplicationDelegateAdaptor(RexAppDelegate.self) private var appDelegate
+
     init() {
         RexLog.shared.bootstrap()
     }

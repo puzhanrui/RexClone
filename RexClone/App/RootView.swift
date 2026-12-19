@@ -31,6 +31,7 @@ enum RexRoute: Equatable {
     case catSourceDetail(RexResource)
     case player(url: String, title: String)
     case playerWithHeaders(url: String, title: String, headers: [String: String])
+    case playerSeries(url: String, title: String, hit: CatSourceHit, episodes: [CatSourceEpisode], index: Int)
     case subscriptions
     case subscriptionDetail(String)
     case widgetDetail(String)
@@ -189,6 +190,8 @@ struct RootView: View {
             PlayerView(urlString: url, title: title)
         case .playerWithHeaders(let url, let title, let headers):
             PlayerView(urlString: url, title: title, headers: headers)
+        case .playerSeries(let url, let title, let hit, let episodes, let index):
+            PlayerView(urlString: url, title: title, hit: hit, episodes: episodes, episodeIndex: index)
         case .subscriptions:
             ModuleSubscriptionsView()
         case .subscriptionDetail(let url):
