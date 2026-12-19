@@ -2,6 +2,7 @@ import SwiftUI
 
 private enum DetailSheetItem: Identifiable {
     case resourceGroups([CatSourceResourceGroup])
+    case resourceEpisodes(CatSourcePlayResource, [CatSourceResourceEpisode])
     case moduleHits([RexWidgetSearchHit])
     case web(title: String, url: URL)
     case panOrder
@@ -11,6 +12,8 @@ private enum DetailSheetItem: Identifiable {
         case .resourceGroups(let groups):
             let key = groups.first?.id ?? ""
             return "groups-\(key)-\(groups.count)"
+        case .resourceEpisodes(let res, let episodes):
+            return "episodes-\(res.id)-\(episodes.count)"
         case .moduleHits(let hits):
             return "module-\(hits.count)-\(hits.first?.id ?? "")"
         case .web(let title, let url):
@@ -102,7 +105,11 @@ struct DetailView: View {
             switch sheet {
             case .resourceGroups(let groups):
                 CatSourceResourceSheet(groups: groups, resolvingID: resolvingResourceID) { res in
-                    playResource(res)
+                    openResource(res)
+                }
+            case .resourceEpisodes(let res, let episodes):
+                CatSourceEpisodeSheet(resource: res, episodes: episodes, resolvingID: resolvingResourceID) { ep in
+                    playEpisode(res, ep)
                 }
             case .moduleHits(let hits):
                 ModuleResourceSheet(hits: hits) { hit in
@@ -192,24 +199,53 @@ struct DetailView: View {
         }
     }
 
-    private func playResource(_ res: CatSourcePlayResource) {
+    /// 点击一条网盘分享：先用源自己的 detail 解析出文件 / 剧集列表；
+    /// 多集则弹出选集面板，单文件直接播放，解析失败则打开分享页或提示源返回的原因。
+    private func openResource(_ res: CatSourcePlayResource) {
         guard resolvingResourceID == nil else { return }
         resolvingResourceID = res.id
         Task {
             let catResources: [RexResource] = await MainActor.run {
                 RexResourceStore.shared.resources.filter { $0.kind == .catSource }
             }
-            let target = await CatSourceResourceService.shared.resolvePlay(resource: res, catResources: catResources)
+            let fetched = await CatSourceResourceService.shared.fetchEpisodes(resource: res, catResources: catResources)
             await MainActor.run {
                 resolvingResourceID = nil
-                detailSheet = nil
-                switch target {
+                if fetched.episodes.count > 1 {
+                    detailSheet = .resourceEpisodes(res, fetched.episodes)
+                } else if let first = fetched.episodes.first {
+                    playEpisode(res, first)
+                } else if let web = fetched.fallbackWebURL, let url = URL(string: web) {
+                    detailSheet = .web(title: res.panName.isEmpty ? res.title : res.panName, url: url)
+                } else {
+                    detailSheet = nil
+                    showToast(fetched.message ?? "该资源暂无法播放")
+                }
+            }
+        }
+    }
+
+    /// 播放选中的某一集 / 文件
+    private func playEpisode(_ res: CatSourcePlayResource, _ episode: CatSourceResourceEpisode) {
+        guard resolvingResourceID == nil else { return }
+        resolvingResourceID = episode.id
+        Task {
+            let catResources: [RexResource] = await MainActor.run {
+                RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+            }
+            let result = await CatSourceResourceService.shared.playEpisode(resource: res, episode: episode, catResources: catResources)
+            await MainActor.run {
+                resolvingResourceID = nil
+                switch result {
                 case .stream(let url, let headers):
+                    detailSheet = nil
+                    let suffix = episode.episodeLabel.isEmpty || episode.episodeLabel == "正片" ? "" : " \(episode.episodeLabel)"
+                    let title = "\(res.title)\(suffix)"
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                         if headers.isEmpty {
-                            router.push(.player(url: url, title: res.title))
+                            router.push(.player(url: url, title: title))
                         } else {
-                            router.push(.playerWithHeaders(url: url, title: res.title, headers: headers))
+                            router.push(.playerWithHeaders(url: url, title: title, headers: headers))
                         }
                     }
                 case .web(let urlString):
@@ -217,11 +253,10 @@ struct DetailView: View {
                         showToast("资源链接无效")
                         return
                     }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        detailSheet = .web(title: res.panName, url: url)
-                    }
-                case .none:
-                    showToast("该资源暂无法直接播放，请先在猫源配置对应网盘账号")
+                    detailSheet = .web(title: res.panName.isEmpty ? res.title : res.panName, url: url)
+                case .failed(let message):
+                    detailSheet = nil
+                    showToast(message.isEmpty ? "解析失败，请稍后重试" : message)
                 }
             }
         }
@@ -332,7 +367,7 @@ struct DetailView: View {
         HStack(spacing: 10) {
             Button {
                 if let first = playResources.first {
-                    playResource(first)
+                    openResource(first)
                 } else if let first = catHits.first {
                     router.push(.catDetail(first))
                 } else if let first = widgetHits.first {

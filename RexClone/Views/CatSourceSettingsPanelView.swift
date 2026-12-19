@@ -1107,6 +1107,15 @@ struct CatSourceSettingsPanelView: View {
         }
         reloadConfig()
         showToast("入库成功")
+        var fields: [String: String] = [:]
+        for field in spec.fields {
+            fields[field.key] = bucket[field.key] ?? ""
+        }
+        let key = sourceKey
+        let providerID = spec.id
+        Task {
+            await CatSourceConfigBridge.shared.pushCredential(sourceKey: key, provider: providerID, fields: fields)
+        }
     }
 
     private func openLoginURL() {

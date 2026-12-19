@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Combine)
 import Combine
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -157,6 +159,33 @@ enum CatSourcePlayTarget {
     case web(url: String)
 }
 
+/// 猫源分享里的一个文件 / 剧集（由源 detail 返回的 vod_play_url 解析）
+struct CatSourceResourceEpisode: Identifiable, Hashable {
+    let id: String
+    let index: Int
+    let rawName: String
+    let displayName: String
+    let episodeLabel: String
+    let sizeText: String
+    let flag: String
+    let fileID: String
+    let isAudio: Bool
+}
+
+/// 点击分享资源后拿到的剧集 / 文件列表
+struct CatSourceEpisodeFetch {
+    let episodes: [CatSourceResourceEpisode]
+    let message: String?
+    let fallbackWebURL: String?
+}
+
+/// 播放某一集 / 文件的结果
+enum CatSourceEpisodePlayResult {
+    case stream(url: String, headers: [String: String])
+    case web(url: String)
+    case failed(String)
+}
+
 /// 通过内嵌的猫源 Node 服务调用源自己的搜索站点（`/spider/<key>/<type>/search`、`/category`、`/detail`、`/play`），
 /// 复刻猫源影片详情页「播放资源」的网盘/TG 资源搜索与分组展示。
 final class CatSourceResourceService {
@@ -227,25 +256,25 @@ final class CatSourceResourceService {
         guard let json = await Self.postJSON("\(base)/search", body: ["wd": title, "key": title, "page": 1], timeout: 12),
               let items = Self.listItems(from: json), !items.isEmpty else { return [] }
 
-        var direct: [[String: Any]] = []
-        var folders: [(id: String, name: String)] = []
-        for item in items.prefix(24) {
+        var out: [CatSourcePlayResource] = []
+        var folders: [(id: String, name: String, panHint: String?)] = []
+        var folderIDs = Set<String>()
+
+        for item in items.prefix(40) {
             let id = Self.str(item, "vod_id") ?? ""
             let name = Self.str(item, "vod_name") ?? ""
+            guard !id.isEmpty else { continue }
+            let panHint = Self.panName(fromPanType: Self.str(item, "panType") ?? "")
             if Self.isFolder(item) {
-                if !id.isEmpty, folders.count < 4, !folders.contains(where: { $0.id == id }) {
-                    folders.append((id, name))
+                if folders.count < 10, !folderIDs.contains(id) {
+                    folderIDs.insert(id)
+                    folders.append((id, name, panHint))
                 }
-            } else if !id.isEmpty {
-                direct.append(item)
-            }
-        }
-
-        var out: [CatSourcePlayResource] = []
-        for item in direct {
-            let group = Self.str(item, "vod_remarks") ?? site.name
-            if let r = Self.makeResource(item, site: site, rawKey: rawKey, sourceKey: sourceKey, sourceName: sourceName, groupName: group) {
-                out.append(r)
+            } else {
+                let group = Self.str(item, "vod_remarks") ?? site.name
+                if let r = Self.makeResource(item, site: site, rawKey: rawKey, sourceKey: sourceKey, sourceName: sourceName, groupName: group, panHint: panHint) {
+                    out.append(r)
+                }
             }
         }
         guard !folders.isEmpty else { return out }
@@ -253,16 +282,12 @@ final class CatSourceResourceService {
         let folderResults = await withTaskGroup(of: [CatSourcePlayResource].self) { group in
             for folder in folders {
                 group.addTask {
-                    guard let json = await Self.postJSON("\(base)/category", body: ["id": folder.id, "page": 1], timeout: 12),
-                          let items = Self.listItems(from: json) else { return [] }
-                    var list: [CatSourcePlayResource] = []
-                    for item in items.prefix(40) {
-                        guard !Self.isFolder(item) else { continue }
-                        if let r = Self.makeResource(item, site: site, rawKey: rawKey, sourceKey: sourceKey, sourceName: sourceName, groupName: folder.name) {
-                            list.append(r)
-                        }
-                    }
-                    return list
+                    let visited: Set<String> = [folder.id]
+                    return await self.expandFolder(
+                        base: base, site: site, rawKey: rawKey, sourceKey: sourceKey, sourceName: sourceName,
+                        folderID: folder.id, folderName: folder.name, panHint: folder.panHint,
+                        depth: 0, visited: visited
+                    )
                 }
             }
             var merged: [CatSourcePlayResource] = []
@@ -271,6 +296,85 @@ final class CatSourceResourceService {
         }
         out.append(contentsOf: folderResults)
         return out
+    }
+
+    /// 递归展开分组目录（豆儿 pansou 分组 → 网盘分享；迷影 / 海音 影片 → 网盘分组 → 分享）
+    private func expandFolder(
+        base: String,
+        site: CatSourceSite,
+        rawKey: String,
+        sourceKey: String,
+        sourceName: String,
+        folderID: String,
+        folderName: String,
+        panHint: String?,
+        depth: Int,
+        visited: Set<String>
+    ) async -> [CatSourcePlayResource] {
+        guard depth <= 2 else { return [] }
+        guard let json = await Self.postJSON("\(base)/category", body: ["id": folderID, "page": 1], timeout: 12),
+              let items = Self.listItems(from: json), !items.isEmpty else { return [] }
+
+        var out: [CatSourcePlayResource] = []
+        var subFolders: [(id: String, name: String, panHint: String?)] = []
+        var subIDs = Set<String>()
+
+        for item in items.prefix(80) {
+            let id = Self.str(item, "vod_id") ?? ""
+            guard !id.isEmpty else { continue }
+            if Self.isFolder(item) {
+                guard depth < 2, subFolders.count < 10, !visited.contains(id), !subIDs.contains(id) else { continue }
+                subIDs.insert(id)
+                let name = Self.str(item, "vod_name") ?? ""
+                let hint = Self.panName(fromPanType: Self.str(item, "panType") ?? "")
+                    ?? panHint
+                    ?? Self.folderPanHint(name)
+                subFolders.append((id, name, hint))
+            } else {
+                let remarks = Self.str(item, "vod_remarks") ?? ""
+                let group = folderName.isEmpty ? (remarks.isEmpty ? site.name : remarks) : folderName
+                if let r = Self.makeResource(item, site: site, rawKey: rawKey, sourceKey: sourceKey, sourceName: sourceName, groupName: group, panHint: panHint) {
+                    out.append(r)
+                }
+            }
+        }
+
+        if depth < 2 && !subFolders.isEmpty {
+            for sub in subFolders {
+                var nextVisited = visited
+                nextVisited.insert(sub.id)
+                let nested = await expandFolder(
+                    base: base, site: site, rawKey: rawKey, sourceKey: sourceKey, sourceName: sourceName,
+                    folderID: sub.id, folderName: sub.name, panHint: sub.panHint,
+                    depth: depth + 1, visited: nextVisited
+                )
+                out.append(contentsOf: nested)
+            }
+        }
+        return out
+    }
+
+    static func panName(fromPanType raw: String) -> String? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !value.isEmpty else { return nil }
+        switch value {
+        case "quark": return "夸克"
+        case "uc": return "UC"
+        case "baidu": return "百度"
+        case "ali", "aliyun", "alipan": return "阿里"
+        case "115", "pan115": return "115"
+        case "xunlei", "thunder": return "迅雷"
+        case "123", "pan123": return "123"
+        case "guangya", "guangyapan": return "光鸭"
+        case "yidong", "139", "new139", "mobile": return "移动"
+        case "tianyi", "189", "pan189": return "天翼"
+        default: return nil
+        }
+    }
+
+    private static func folderPanHint(_ name: String) -> String? {
+        let detected = detectPan(name, allowWeak: true)
+        return detected == "网盘" ? nil : detected
     }
 
     static func searchSites(from bundle: CatSourceBundle) -> [CatSourceSite] {
@@ -297,10 +401,10 @@ final class CatSourceResourceService {
         id.hasPrefix("nodejs_") ? String(id.dropFirst("nodejs_".count)) : id
     }
 
-    // MARK: - 播放解析
+    // MARK: - 播放解析（detail 拿文件列表 → play 解析单集直链）
 
-    /// 点击资源后：先调源 detail 拿播放线路，再调源 play 解析直链；解析不出则返回打开分享页（源内网页）。
-    func resolvePlay(resource: CatSourcePlayResource, catResources: [RexResource]) async -> CatSourcePlayTarget? {
+    /// 找到源端口与站点接口前缀
+    private func endpoint(for resource: CatSourcePlayResource, catResources: [RexResource]) async -> (base: String, origin: String)? {
         let targetResource = catResources.first { CatSourceConfigStore.key(forAddress: $0.address) == resource.sourceKey }
         guard let source = targetResource,
               let bundle = await CatSourceService.shared.bundle(for: source),
@@ -312,78 +416,187 @@ final class CatSourceResourceService {
             RexLog.warn(.cat, "播放资源：猫源节点不可用 \(error.localizedDescription)")
             return nil
         }
-        let base = "http://127.0.0.1:\(port)/spider/\(resource.siteID)/\(resource.siteType)"
         let origin = "http://127.0.0.1:\(port)"
+        let base = "\(origin)/spider/\(resource.siteID)/\(resource.siteType)"
+        return (base, origin)
+    }
 
-        // 1) 源自己的 detail：读取 vod_play_from / vod_play_url（不同网盘线路与文件 id）
-        var candidates: [(flag: String, id: String)] = []
+    /// 调源自己的 detail，把分享解析成文件 / 剧集列表（多集资源可选集）
+    func fetchEpisodes(resource: CatSourcePlayResource, catResources: [RexResource]) async -> CatSourceEpisodeFetch {
+        let fallback = Self.fallbackWebURL(for: resource)
+        guard let ep = await endpoint(for: resource, catResources: catResources) else {
+            return CatSourceEpisodeFetch(episodes: [], message: "猫源节点不可用", fallbackWebURL: fallback)
+        }
+        var items: [[String: Any]] = []
+        var message: String?
         for payload: Any in [[resource.shareID] as [String], resource.shareID] {
-            guard let detail = await Self.postJSON("\(base)/detail", body: ["id": payload], timeout: 20),
-                  let list = Self.listItems(from: detail) else { continue }
-            for item in list {
-                let froms = (Self.str(item, "vod_play_from") ?? "").components(separatedBy: "$$$")
-                let groups = (Self.str(item, "vod_play_url") ?? "").components(separatedBy: "$$$")
-                for (gi, group) in groups.enumerated() where !group.isEmpty {
-                    let flag = gi < froms.count ? froms[gi] : ""
-                    for line in group.components(separatedBy: "#") where !line.isEmpty {
-                        let id = Self.episodeID(from: line)
-                        if !id.isEmpty { candidates.append((flag, id)) }
-                    }
-                }
+            let res = await Self.postJSONRaw("\(ep.base)/detail", body: ["id": payload], timeout: 25)
+            if let json = res.json, let list = Self.listItems(from: json), !list.isEmpty {
+                items = list
+                message = nil
+                break
             }
-            if !candidates.isEmpty { break }
+            if message == nil {
+                message = res.message ?? res.json.flatMap { Self.str($0, "msg") ?? Self.str($0, "message") }
+            }
         }
-        for candidate in candidates.prefix(6) {
-            if let target = await Self.play(base: base, origin: origin, flag: candidate.flag, id: candidate.id) {
-                return target
-            }
+        guard !items.isEmpty else {
+            return CatSourceEpisodeFetch(episodes: [], message: message ?? "没有解析到可播放的文件", fallbackWebURL: fallback)
         }
 
-        // 2) 直接拿分享链接尝试（部分源 play 直接接受分享链接）；都失败则退回到打开源/网盘分享页
-        if resource.shareID.lowercased().hasPrefix("http") {
-            for flag in Self.playFlags(for: resource) {
-                if let target = await Self.play(base: base, origin: origin, flag: flag, id: resource.shareID) {
-                    return target
+        var episodes: [CatSourceResourceEpisode] = []
+        var seenNames = Set<String>()
+        for item in items {
+            let froms = (Self.str(item, "vod_play_from") ?? "").components(separatedBy: "$$$")
+            let groups = (Self.str(item, "vod_play_url") ?? "").components(separatedBy: "$$$")
+            for (gi, group) in groups.enumerated() where !group.isEmpty {
+                let flag = gi < froms.count ? froms[gi] : ""
+                for line in group.components(separatedBy: "#") where !line.isEmpty {
+                    let (name, fileID) = Self.splitLine(line)
+                    guard !fileID.isEmpty else { continue }
+                    let key = name.isEmpty ? fileID : name
+                    guard seenNames.insert(key).inserted else { continue }
+                    let cleaned = Self.cleanFileName(name)
+                    let idx = episodes.count + 1
+                    episodes.append(CatSourceResourceEpisode(
+                        id: "\(resource.id)|\(flag)|\(idx)|\(fileID.suffix(24))",
+                        index: idx,
+                        rawName: name,
+                        displayName: cleaned.name,
+                        episodeLabel: cleaned.label,
+                        sizeText: cleaned.size,
+                        flag: flag,
+                        fileID: fileID,
+                        isAudio: Self.detectAudio("\(name) \(resource.title)")
+                    ))
                 }
             }
-            return .web(url: resource.shareID)
+        }
+        if episodes.isEmpty {
+            return CatSourceEpisodeFetch(episodes: [], message: message ?? "没有解析到可播放的文件", fallbackWebURL: fallback)
+        }
+        // 没识别出集数的文件：单文件叫「正片」，多文件按序号显示
+        let total = episodes.count
+        let finalized: [CatSourceResourceEpisode] = episodes.map { ep in
+            guard ep.episodeLabel.isEmpty else { return ep }
+            let label = total == 1 ? "正片" : "文件 \(ep.index)"
+            return CatSourceResourceEpisode(
+                id: ep.id, index: ep.index, rawName: ep.rawName, displayName: ep.displayName,
+                episodeLabel: label, sizeText: ep.sizeText, flag: ep.flag, fileID: ep.fileID, isAudio: ep.isAudio
+            )
+        }
+        return CatSourceEpisodeFetch(episodes: finalized, message: nil, fallbackWebURL: fallback)
+    }
+
+    /// 播放某一集 / 文件：调源自己的 play 解析直链
+    func playEpisode(resource: CatSourcePlayResource, episode: CatSourceResourceEpisode, catResources: [RexResource]) async -> CatSourceEpisodePlayResult {
+        guard let ep = await endpoint(for: resource, catResources: catResources) else {
+            return .failed("猫源节点不可用")
+        }
+        let res = await Self.postJSONRaw("\(ep.base)/play", body: ["flag": episode.flag, "id": episode.fileID], timeout: 30)
+        if (200..<300).contains(res.status), let json = res.json, let target = Self.parsePlayTarget(json, origin: ep.origin) {
+            switch target {
+            case .stream(let url, let headers):
+                return .stream(url: url, headers: headers)
+            case .web(let url):
+                return .web(url: url)
+            }
+        }
+        let msg = (res.message ?? res.json.flatMap { Self.str($0, "msg") ?? Self.str($0, "message") } ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        RexLog.warn(.cat, "播放资源解析失败 \(resource.siteName) \(resource.title)：\(msg.isEmpty ? "HTTP \(res.status)" : msg)")
+        return .failed(msg.isEmpty ? "解析失败，请稍后重试" : msg)
+    }
+
+    /// 分享链接 / 源页面兜底：分享地址、或 base64 里带的网页地址（如 123 资源站的帖子）
+    static func fallbackWebURL(for resource: CatSourcePlayResource) -> String? {
+        let raw = resource.shareID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.lowercased().hasPrefix("http") {
+            return raw.components(separatedBy: "|").first
+        }
+        if let decoded = decodeBase64JSON(raw) {
+            for key in ["url", "shareUrl", "share_url", "link", "href", "webUrl"] {
+                if let u = str(decoded, key)?.trimmingCharacters(in: .whitespacesAndNewlines), u.lowercased().hasPrefix("http") {
+                    return u
+                }
+            }
         }
         return nil
     }
 
-    private static func play(base: String, origin: String, flag: String, id: String) async -> CatSourcePlayTarget? {
-        guard let json = await postJSON("\(base)/play", body: ["flag": flag, "id": id], timeout: 18) else { return nil }
-        return parsePlayTarget(json, origin: origin)
+    private static func decodeBase64JSON(_ raw: String) -> [String: Any]? {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let colon = value.firstIndex(of: ":"), !value.lowercased().hasPrefix("http") {
+            value = String(value[value.index(after: colon)...])
+        }
+        value = value.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while value.count % 4 != 0 { value += "=" }
+        guard let data = Data(base64Encoded: value),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return obj
     }
 
-    private static func playFlags(for resource: CatSourcePlayResource) -> [String] {
-        let pan = resource.panName
-        var list: [String] = []
-        let map: [(String, [String])] = [
-            ("115", ["115", "115网盘"]),
-            ("夸克", ["夸克", "quark"]),
-            ("百度", ["百度", "baidu"]),
-            ("迅雷", ["迅雷", "xunlei"]),
-            ("阿里", ["阿里", "ali"]),
-            ("UC", ["UC", "uc"]),
-            ("天翼", ["天翼", "tianyi"]),
-            ("123", ["123"]),
-            ("光鸭", ["光鸭", "guangyapan"]),
-            ("移动", ["移动", "yidong"])
-        ]
-        for (name, flags) in map where pan.contains(name) {
-            list.append(contentsOf: flags)
+    private static func splitLine(_ line: String) -> (name: String, id: String) {
+        if let dollar = line.range(of: "$", options: .backwards) {
+            let name = String(line[..<dollar.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let id = String(line[dollar.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (name, id)
         }
-        list.append("原画")
-        return Array(list.prefix(3))
+        return ("", line.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    private static func episodeID(from line: String) -> String {
-        let parts = line.components(separatedBy: "$")
-        if parts.count >= 2, let last = parts.last {
-            return last.trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func cleanFileName(_ raw: String) -> (name: String, label: String, size: String) {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var size = ""
+        if let range = text.range(of: #"^\s*[\[\(【]\s*([0-9.,]+\s*[KMGT]?i?B)\s*[\]\)】]"#, options: [.regularExpression, .caseInsensitive]) {
+            let matched = String(text[range])
+            if let inner = matched.range(of: #"[0-9.,]+\s*[KMGT]?i?B"#, options: [.regularExpression, .caseInsensitive]) {
+                size = String(matched[inner]).replacingOccurrences(of: " ", with: "").uppercased()
+            }
+            text.removeSubrange(range)
         }
-        return line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if size.isEmpty, let found = detectSize(raw) { size = found }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 去掉常见视频扩展名
+        let exts = [".mkv", ".mp4", ".avi", ".mov", ".ts", ".m2ts", ".rmvb", ".wmv", ".flv", ".webm", ".m4v", ".mp3", ".flac", ".m4a", ".aac", ".wav"]
+        let lower = text.lowercased()
+        for ext in exts where lower.hasSuffix(ext) {
+            text = String(text.dropLast(ext.count))
+            break
+        }
+        let label = detectEpisodeLabel(raw)
+        return (text.isEmpty ? raw : text, label, size)
+    }
+
+    private static func detectEpisodeLabel(_ raw: String) -> String {
+        // 第 12 集 / 第12话 / 第十二集
+        if let m = firstMatch(#"第\s*0*(\d{1,4})\s*[集话話期回]"#, in: raw), let n = Int(m) {
+            return String(format: "第%02d集", n)
+        }
+        if let range = raw.range(of: #"第\s*[0-9一二三四五六七八九十百零〇两]+\s*[集话話期回]"#, options: .regularExpression) {
+            return String(raw[range]).replacingOccurrences(of: " ", with: "")
+        }
+        // S01E02
+        if let m = firstMatch(#"(?i)s\d{1,2}\s*[._-]?\s*e0*(\d{1,4})"#, in: raw), let n = Int(m) {
+            return String(format: "第%02d集", n)
+        }
+        // EP01 / E01 / Episode 1
+        if let m = firstMatch(#"(?i)(?<![a-z])(?:ep|episode|e)[\s._-]*0*(\d{1,4})(?![0-9])"#, in: raw), let n = Int(m) {
+            return String(format: "第%02d集", n)
+        }
+        // 开头的集数：01.mp4 / 01 - 标题.mp4
+        if let m = firstMatch(#"^\s*0*(\d{1,4})(?:[\s._-]+|$)"#, in: raw), let n = Int(m) {
+            return String(format: "第%02d集", n)
+        }
+        return ""
+    }
+
+    private static func firstMatch(_ pattern: String, in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = regex.firstMatch(in: text, range: range), match.numberOfRanges > 1,
+              let r = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[r])
     }
 
     private static func parsePlayTarget(_ json: [String: Any], origin: String) -> CatSourcePlayTarget? {
@@ -443,7 +656,7 @@ final class CatSourceResourceService {
 
     // MARK: - 解析工具
 
-    private static func makeResource(_ item: [String: Any], site: CatSourceSite, rawKey: String, sourceKey: String, sourceName: String, groupName: String) -> CatSourcePlayResource? {
+    private static func makeResource(_ item: [String: Any], site: CatSourceSite, rawKey: String, sourceKey: String, sourceName: String, groupName: String, panHint: String? = nil) -> CatSourcePlayResource? {
         let title = (str(item, "vod_name") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let shareID = (str(item, "vod_id") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, !shareID.isEmpty else { return nil }
@@ -452,8 +665,11 @@ final class CatSourceResourceService {
         let pic = rawPic.lowercased().hasPrefix("data:") ? "" : rawPic
         let joined = [title, remarks, groupName, site.name].joined(separator: " ")
         let metaText = [remarks, groupName, site.name].joined(separator: " ")
-        var pan = detectPan(metaText, allowWeak: true)
-        if pan == "网盘" { pan = detectPan(title, allowWeak: false) }
+        var pan = panHint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if pan.isEmpty {
+            pan = detectPan(metaText, allowWeak: true)
+            if pan == "网盘" { pan = detectPan(title, allowWeak: false) }
+        }
         let trimmedGroup = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
         let group = trimmedGroup.isEmpty ? (remarks.isEmpty ? pan : remarks) : trimmedGroup
         return CatSourcePlayResource(
@@ -595,30 +811,37 @@ final class CatSourceResourceService {
 
     // MARK: - JSON / HTTP
 
-    private static func postJSON(_ urlString: String, body: [String: Any], timeout: TimeInterval) async -> [String: Any]? {
-        guard let url = URL(string: urlString) else { return nil }
+    private static func postJSONRaw(_ urlString: String, body: [String: Any], timeout: TimeInterval) async -> (json: [String: Any]?, status: Int, message: String?) {
+        guard let url = URL(string: urlString) else { return (nil, -1, "地址无效") }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        let started = Date()
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return nil }
-            guard (200..<300).contains(http.statusCode) else {
+            guard let http = response as? HTTPURLResponse else { return (nil, -1, "网络异常") }
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            var message: String?
+            if let obj = obj {
+                message = (obj["message"] as? String) ?? (obj["msg"] as? String) ?? (obj["error"] as? String)
+            }
+            if !(200..<300).contains(http.statusCode) {
                 let preview = String(data: data, encoding: .utf8)?.prefix(160) ?? ""
                 RexLog.debug(.cat, "播放资源接口 \(http.statusCode) \(url.path) \(preview)")
-                return nil
             }
-            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-            _ = started
-            return obj
+            return (obj, http.statusCode, message)
         } catch {
             RexLog.debug(.cat, "播放资源接口失败 \(url.path): \(error.localizedDescription)")
-            return nil
+            return (nil, -1, error.localizedDescription)
         }
+    }
+
+    private static func postJSON(_ urlString: String, body: [String: Any], timeout: TimeInterval) async -> [String: Any]? {
+        let result = await postJSONRaw(urlString, body: body, timeout: timeout)
+        guard (200..<300).contains(result.status) else { return nil }
+        return result.json
     }
 
     private static func listItems(from obj: [String: Any]) -> [[String: Any]]? {

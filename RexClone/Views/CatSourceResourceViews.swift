@@ -158,7 +158,7 @@ struct CatSourceResourceSheet: View {
                         .background(Capsule().fill(Color.white.opacity(0.34)))
                 }
                 Spacer(minLength: 0)
-                if resolvingID == res.id {
+                if let rid = resolvingID, rid == res.id || rid.hasPrefix(res.id + "|") {
                     ProgressView().scaleEffect(0.7)
                 } else {
                     Image(systemName: "checkmark.circle")
@@ -241,6 +241,203 @@ struct CatSourceResourceSheet: View {
                                 .font(.system(size: 11, weight: .semibold))
                                 .opacity(0.75)
                         }
+                    }
+                    .foregroundColor(mediaKind == kind ? RexTheme.textPrimary : RexTheme.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 38)
+                    .background(
+                        Group {
+                            if mediaKind == kind {
+                                Capsule().fill(Color.white.opacity(0.55))
+                            }
+                        }
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(Capsule().fill(Color.white.opacity(0.28)))
+    }
+}
+
+// MARK: - 资源剧集列表（点击网盘分享后弹出，列出分享内的剧集 / 文件）
+
+struct CatSourceEpisodeSheet: View {
+    let resource: CatSourcePlayResource
+    let episodes: [CatSourceResourceEpisode]
+    let resolvingID: String?
+    let onPick: (CatSourceResourceEpisode) -> Void
+
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var mediaKind: MediaKind = .video
+
+    enum MediaKind: String, CaseIterable, Identifiable {
+        case video = "视频"
+        case audio = "音频"
+
+        var id: String { rawValue }
+    }
+
+    private var videoEpisodes: [CatSourceResourceEpisode] { episodes.filter { !$0.isAudio } }
+    private var audioEpisodes: [CatSourceResourceEpisode] { episodes.filter { $0.isAudio } }
+    private var visibleEpisodes: [CatSourceResourceEpisode] {
+        mediaKind == .video ? videoEpisodes : audioEpisodes
+    }
+
+    private var subtitleText: String {
+        var parts: [String] = []
+        if !resource.panName.isEmpty { parts.append(resource.panName) }
+        if !resource.sourceName.isEmpty { parts.append(resource.sourceName) }
+        if mediaKind == .video {
+            parts.append(videoEpisodes.count == 1 ? "共 1 个文件" : "共 \(videoEpisodes.count) 集")
+        } else {
+            parts.append("共 \(audioEpisodes.count) 个音频")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+
+            VStack(spacing: 0) {
+                header
+                    .padding(.horizontal, 18)
+                    .padding(.top, 14)
+                    .padding(.bottom, 10)
+
+                if visibleEpisodes.isEmpty {
+                    VStack(spacing: 10) {
+                        Spacer()
+                        Image(systemName: mediaKind == .video ? "film" : "music.note")
+                            .font(.system(size: 26, weight: .medium))
+                            .foregroundColor(RexTheme.textTertiary)
+                        Text(mediaKind == .video ? "该分享暂无视频文件" : "该分享暂无音频文件")
+                            .font(.rex(14, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(spacing: 10) {
+                            ForEach(visibleEpisodes) { ep in
+                                Button {
+                                    onPick(ep)
+                                } label: {
+                                    episodeRow(ep)
+                                }
+                                .buttonStyle(RexPressStyle())
+                                .disabled(resolvingID != nil)
+                            }
+                            Spacer(minLength: 12)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.top, 2)
+                    }
+                }
+
+                if !videoEpisodes.isEmpty && !audioEpisodes.isEmpty {
+                    mediaSwitcher
+                        .padding(.horizontal, 18)
+                        .padding(.top, 8)
+                        .padding(.bottom, 16)
+                } else {
+                    Color.clear.frame(height: 12)
+                }
+            }
+        }
+        .onAppear {
+            if videoEpisodes.isEmpty && !audioEpisodes.isEmpty {
+                mediaKind = .audio
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(resource.title)
+                    .font(.rex(18, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(2)
+                Text(subtitleText)
+                    .font(.rex(12, .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Button {
+                presentationMode.wrappedValue.dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(Color.white.opacity(0.42)))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func episodeRow(_ ep: CatSourceResourceEpisode) -> some View {
+        HStack(spacing: 12) {
+            Text(ep.episodeLabel)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundColor(RexTheme.textPrimary)
+                .lineLimit(1)
+                .frame(minWidth: 62, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(ep.displayName)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(RexTheme.textPrimary.opacity(0.86))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !ep.sizeText.isEmpty {
+                    Text(ep.sizeText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                }
+            }
+            Spacer(minLength: 0)
+            if resolvingID == ep.id {
+                ProgressView().scaleEffect(0.7)
+            } else {
+                Image(systemName: "play.circle")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(RexTheme.textSecondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white.opacity(0.34))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.white.opacity(0.45), lineWidth: 1)
+        )
+    }
+
+    private var mediaSwitcher: some View {
+        HStack(spacing: 0) {
+            ForEach(MediaKind.allCases) { kind in
+                let count = kind == .video ? videoEpisodes.count : audioEpisodes.count
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { mediaKind = kind }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: kind == .video ? "play.rectangle" : "music.note")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(kind.rawValue)
+                            .font(.rex(13.5, mediaKind == kind ? .bold : .medium))
+                        Text("\(count)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .opacity(0.75)
                     }
                     .foregroundColor(mediaKind == kind ? RexTheme.textPrimary : RexTheme.textSecondary)
                     .frame(maxWidth: .infinity)

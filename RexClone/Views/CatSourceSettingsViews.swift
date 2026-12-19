@@ -220,19 +220,34 @@ struct CatSourceCredentialEditorView: View {
 
     private func save() {
         let store = CatSourceConfigStore.shared
+        var fields: [String: String] = [:]
         for field in provider.fields {
+            let value = values[field.key] ?? ""
             store.setCredential(
                 provider: provider.id,
                 field: field.key,
-                value: values[field.key] ?? "",
+                value: value,
                 forKey: sourceKey
             )
+            fields[field.key] = value
+        }
+        let key = sourceKey
+        let providerID = provider.id
+        Task {
+            await CatSourceConfigBridge.shared.pushCredential(sourceKey: key, provider: providerID, fields: fields)
         }
         presentationMode.wrappedValue.dismiss()
     }
 
     private func clearAll() {
         CatSourceConfigStore.shared.clearProvider(provider.id, forKey: sourceKey)
+        var fields: [String: String] = [:]
+        for field in provider.fields { fields[field.key] = "" }
+        let key = sourceKey
+        let providerID = provider.id
+        Task {
+            await CatSourceConfigBridge.shared.pushCredential(sourceKey: key, provider: providerID, fields: fields)
+        }
         values = [:]
         withAnimation { toast = "已清除 \(provider.title) 的配置" }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {

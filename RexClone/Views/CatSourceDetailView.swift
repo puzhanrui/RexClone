@@ -26,6 +26,7 @@ struct CatSourceDetailView: View {
     @State private var toast: String?
     @State private var sheet: CatSourceSheet?
     @State private var config = CatSourceConfig()
+    @State private var sourceConfiguredCount: Int?
 
     private var sourceKey: String {
         CatSourceConfigStore.key(forAddress: resource.address)
@@ -76,7 +77,10 @@ struct CatSourceDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: .catSourceConfigDidChange)) { _ in
             reloadConfig()
         }
-        .sheet(item: $sheet, onDismiss: { reloadConfig() }) { item in
+        .sheet(item: $sheet, onDismiss: {
+            reloadConfig()
+            Task { await refreshSourceConfig() }
+        }) { item in
             sheetContent(item)
         }
     }
@@ -371,7 +375,18 @@ struct CatSourceDetailView: View {
     }
 
     private func configuredProviderCount(_ bundle: CatSourceBundle) -> Int {
-        providerSpecs().filter { isConfigured($0.id) }.count
+        if let sourceCount = sourceConfiguredCount { return sourceCount }
+        return providerSpecs().filter { isConfigured($0.id) }.count
+    }
+
+    /// 读取源自己配置中心里的网盘账号状态（用户可能是在源页面 /website 里添加的 Cookie）
+    @MainActor
+    private func refreshSourceConfig() async {
+        let count = await CatSourceConfigBridge.shared.syncFromSource(resource: resource)
+        if let count = count {
+            sourceConfiguredCount = count
+            reloadConfig()
+        }
     }
 
     private func orderedSites() -> [CatSourceSite] {
@@ -439,6 +454,9 @@ struct CatSourceDetailView: View {
             } else {
                 loadFailed = true
             }
+        }
+        if bundle != nil {
+            await refreshSourceConfig()
         }
     }
 
