@@ -183,6 +183,68 @@ struct CatSourceEmbyServer: Codable, Equatable, Identifiable {
     var password: String = ""
 }
 
+/// TG 类站点的频道条目（源自带配置：名称 + 频道 ID）
+struct CatSourceChannel: Codable, Equatable, Identifiable {
+    var key: String = UUID().uuidString
+    var channelID: String = ""
+    var name: String = ""
+
+    var id: String { key }
+
+    enum CodingKeys: String, CodingKey {
+        case key
+        case channelID = "id"
+        case name
+    }
+
+    init(channelID: String = "", name: String = "", key: String = UUID().uuidString) {
+        self.key = key
+        self.channelID = channelID
+        self.name = name
+    }
+}
+
+/// 直播点播 / 115 分享等列表条目
+struct CatSourceSourceItem: Codable, Equatable, Identifiable {
+    var id: String = UUID().uuidString
+    var name: String = ""
+    var url: String = ""
+    var category: String = ""
+
+    init(id: String = UUID().uuidString, name: String = "", url: String = "", category: String = "") {
+        self.id = id
+        self.name = name
+        self.url = url
+        self.category = category
+    }
+}
+
+/// 自定义网页入口（豆儿 baseset 的 webPages，例如 Apple Music）
+struct CatSourceWebPage: Codable, Equatable, Identifiable {
+    var id: String = UUID().uuidString
+    var name: String = ""
+    var url: String = ""
+
+    init(id: String = UUID().uuidString, name: String = "", url: String = "") {
+        self.id = id
+        self.name = name
+        self.url = url
+    }
+}
+
+/// 弹幕服务 API 条目（弹幕设置里的 urls：address + 别名）
+struct CatSourceDanmuAPI: Codable, Equatable, Identifiable {
+    var id: String = UUID().uuidString
+    var address: String = ""
+    var name: String = ""
+
+    init(id: String = UUID().uuidString, address: String = "", name: String = "") {
+        self.id = id
+        self.address = address
+        self.name = name
+    }
+}
+
 struct CatSourceSiteSetting: Codable, Equatable {
     var enabled: Bool = true
     var searchable: Bool = true
@@ -191,11 +253,18 @@ struct CatSourceSiteSetting: Codable, Equatable {
     var url: String = ""
     var username: String = ""
     var password: String = ""
+    // TG 类站点（tgsou / tgchannel / tgfilebot）源自带配置
+    var channels: [CatSourceChannel] = []
+    var count: String = ""
+    var showPic: Bool = false
+    // 直播点播 / 分享资源列表
+    var sources: [CatSourceSourceItem] = []
 
     init() {}
 
     enum CodingKeys: String, CodingKey {
         case enabled, searchable, quickSearch, cookie, url, username, password
+        case channels, count, showPic, sources
     }
 
     init(from decoder: Decoder) throws {
@@ -207,10 +276,15 @@ struct CatSourceSiteSetting: Codable, Equatable {
         url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
         username = (try? c.decodeIfPresent(String.self, forKey: .username)) ?? ""
         password = (try? c.decodeIfPresent(String.self, forKey: .password)) ?? ""
+        channels = (try? c.decodeIfPresent([CatSourceChannel].self, forKey: .channels)) ?? []
+        count = (try? c.decodeIfPresent(String.self, forKey: .count)) ?? ""
+        showPic = (try? c.decodeIfPresent(Bool.self, forKey: .showPic)) ?? false
+        sources = (try? c.decodeIfPresent([CatSourceSourceItem].self, forKey: .sources)) ?? []
     }
 
     var hasContent: Bool {
         !cookie.isEmpty || !url.isEmpty || !username.isEmpty || !password.isEmpty
+            || !channels.isEmpty || !count.isEmpty || !sources.isEmpty
     }
 }
 
@@ -238,6 +312,11 @@ struct CatSourceOptions: Codable, Equatable {
     var webdavUser: String = ""
     var webdavPassword: String = ""
     var webdavDir: String = "/wexfnw"
+    // 豆儿 baseset 的自定义网页入口（通用配置 / 弹幕服务为内置，其余在这里）
+    var webPages: [CatSourceWebPage] = []
+    // 弹幕服务：API 列表 / 自动推送 / 调试信息
+    var danmuURLs: [CatSourceDanmuAPI] = []
+    var danmuAutoPush: Bool = true
 
     init() {}
 
@@ -246,6 +325,7 @@ struct CatSourceOptions: Codable, Equatable {
         case panFreeLogin, danmuDebug, danmuAPI, subAccount, subPassword
         case panelPasswordEnabled, panelPassword
         case webdavURL, webdavUser, webdavPassword, webdavDir
+        case webPages, danmuURLs, danmuAutoPush
     }
 
     init(from decoder: Decoder) throws {
@@ -266,6 +346,9 @@ struct CatSourceOptions: Codable, Equatable {
         webdavUser = (try? c.decodeIfPresent(String.self, forKey: .webdavUser)) ?? ""
         webdavPassword = (try? c.decodeIfPresent(String.self, forKey: .webdavPassword)) ?? ""
         webdavDir = (try? c.decodeIfPresent(String.self, forKey: .webdavDir)) ?? "/wexfnw"
+        webPages = (try? c.decodeIfPresent([CatSourceWebPage].self, forKey: .webPages)) ?? []
+        danmuURLs = (try? c.decodeIfPresent([CatSourceDanmuAPI].self, forKey: .danmuURLs)) ?? []
+        danmuAutoPush = (try? c.decodeIfPresent(Bool.self, forKey: .danmuAutoPush)) ?? true
     }
 }
 
@@ -563,6 +646,15 @@ final class CatSourceConfigStore {
             cfg.siteOrder.removeAll { $0 == id }
         }
         RexLog.info(.cat, "猫源设置：移除自定义站源 \(id)")
+    }
+
+    func resetDanmu(forKey key: String) {
+        update(forKey: key) { cfg in
+            cfg.options.danmuURLs = []
+            cfg.options.danmuAutoPush = true
+            cfg.options.danmuDebug = false
+        }
+        RexLog.info(.cat, "弹幕服务：已重置")
     }
 
     func reset(forKey key: String) {

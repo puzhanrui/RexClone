@@ -11,6 +11,8 @@ struct DetailView: View {
     @State private var toast: String?
     @State private var catHits: [CatSourceHit] = []
     @State private var catLoading = false
+    @State private var widgetHits: [RexWidgetSearchHit] = []
+    @State private var widgetLoading = false
 
     private var seasons: [MediaSeason] { RexCatalog.seasons(for: item) }
     private var relatedItems: [RelatedTitle] { RexCatalog.related(for: item) }
@@ -65,11 +67,28 @@ struct DetailView: View {
 
     @MainActor
     private func loadCatResources() async {
+        let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
         catLoading = true
-        let hits = await CatSourceService.shared.hits(forTitle: item.title)
+        widgetLoading = true
+        catHits = []
+        widgetHits = []
+        // 猫源与模块同时搜索：模块每完成一个就刷新一次，不必等最慢的模块
+        async let catTask = CatSourceService.shared.hits(forTitle: title)
+        async let modTask = RexSubscriptionStore.shared.search(title, timeout: 10, totalLimit: 18) { partial in
+            Task { @MainActor in
+                if !Task.isCancelled { widgetHits = partial }
+            }
+        }
+        let hits = await catTask
         if Task.isCancelled { return }
         catHits = hits
         catLoading = false
+        let mods = await modTask
+        if Task.isCancelled { return }
+        widgetHits = mods
+        widgetLoading = false
+        RexLog.info(.module, "详情页模块搜索 \"\(title)\": \(mods.count) 条")
     }
 
     // MARK: - Hero
@@ -151,12 +170,14 @@ struct DetailView: View {
                 seasonSection
                 episodeSection
                 catSourceSection
-                if catHits.isEmpty { emptyState }
+                moduleSourceSection
+                if catHits.isEmpty && widgetHits.isEmpty && !widgetLoading { emptyState }
                 providerRow
             } else {
                 relatedSection
                 catSourceSection
-                if catHits.isEmpty { emptyState }
+                moduleSourceSection
+                if catHits.isEmpty && widgetHits.isEmpty && !widgetLoading { emptyState }
                 providerRow
             }
 
@@ -174,11 +195,13 @@ struct DetailView: View {
             Button {
                 if let first = catHits.first {
                     router.push(.catDetail(first))
+                } else if let first = widgetHits.first {
+                    router.push(.widgetItem(first.widgetURL, first.item))
                 } else {
-                    showToast(catLoading ? "正在加载资源…" : "暂无可用资源")
+                    showToast((catLoading || widgetLoading) ? "正在加载资源…" : "暂无可用资源")
                 }
             } label: {
-                Text(catHits.isEmpty ? (catLoading ? "正在加载资源…" : "未加载到相关资源") : "立即播放")
+                Text((catHits.isEmpty && widgetHits.isEmpty) ? ((catLoading || widgetLoading) ? "正在加载资源…" : "未加载到相关资源") : "立即播放")
                     .font(.system(size: 17, weight: .bold))
                     .foregroundColor(RexTheme.textPrimary)
                     .padding(.horizontal, 18)
@@ -229,6 +252,57 @@ struct DetailView: View {
                         CatSourceRow(hit: hit)
                     }
                     .buttonStyle(RexPressStyle())
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var moduleSourceSection: some View {
+        if !widgetHits.isEmpty || widgetLoading {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("模块资源")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundColor(RexTheme.textPrimary)
+                    if widgetLoading {
+                        ProgressView().scaleEffect(0.7)
+                    }
+                    Spacer()
+                }
+                if widgetHits.isEmpty && widgetLoading {
+                    Text("正在搜索模块资源…")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                }
+                if !widgetHits.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(Array(widgetHits.prefix(15))) { hit in
+                                Button {
+                                    router.push(.widgetItem(hit.widgetURL, hit.item))
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        RexRemoteImage(urlString: hit.item.imageURL)
+                                            .frame(width: 112, height: 160)
+                                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                        Text(hit.item.displayTitle)
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundColor(RexTheme.textPrimary)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                            .frame(width: 112, alignment: .leading)
+                                        Text(hit.widgetTitle)
+                                            .font(.system(size: 10.5, weight: .regular))
+                                            .foregroundColor(RexTheme.textSecondary)
+                                            .lineLimit(1)
+                                            .frame(width: 112, alignment: .leading)
+                                    }
+                                }
+                                .buttonStyle(RexPressStyle())
+                            }
+                        }
+                    }
                 }
             }
         }

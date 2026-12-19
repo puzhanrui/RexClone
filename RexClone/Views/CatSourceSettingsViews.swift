@@ -477,18 +477,34 @@ struct CatSourceSitesSettingsView: View {
     }
 }
 
-// MARK: - 单个站源编辑（填写 Cookie / 域名 / 账号）
+// MARK: - 单个站源编辑（按猫源自带类型适配：TG 频道 / 域名 / Cookie / 账号 / 网页入口 …）
 
 struct CatSourceSiteEditorView: View {
     let sourceKey: String
     let site: CatSourceSite
     @Environment(\.presentationMode) private var presentationMode
     @State private var setting = CatSourceSiteSetting()
+    @State private var options = CatSourceOptions()
     @State private var loaded = false
     @State private var toast: String?
+    @State private var showEmbyEditor = false
 
-    private var showsAccount: Bool {
-        site.configType == "account" || site.configType == "rrdyw"
+    private var type: String { site.configType ?? "" }
+    private var isTG: Bool { type == "tg" }
+    private var isTGFile: Bool { type == "tgfilebot" }
+    private var isTGChannel: Bool { site.id == "nodejs_tgchannel" }
+    private var isWebPages: Bool { type == "web-pages" }
+    private var isDomain: Bool { type == "domain" }
+    private var isDomainCookie: Bool { type == "domain-cookie" }
+    private var isCookie: Bool { type == "cookie" }
+    private var isAccount: Bool { type == "account" || type == "rrdyw" }
+    private var isLive2Vod: Bool { type == "live2vod" }
+    private var isFenxiang: Bool { type == "fenxiang" }
+    private var isEmby: Bool { type == "emby-spider" }
+    private var isAlist: Bool { type == "alist-video" }
+    private var isKnownType: Bool {
+        isTG || isTGFile || isWebPages || isDomain || isDomainCookie || isCookie
+            || isAccount || isLive2Vod || isFenxiang || isEmby || isAlist
     }
 
     var body: some View {
@@ -497,7 +513,7 @@ struct CatSourceSiteEditorView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
-                    CatSourceSheetHeader(title: "设置 · \(site.name)", trailing: "保存") {
+                    CatSourceSheetHeader(title: site.name, trailing: "保存") {
                         save()
                     }
 
@@ -505,108 +521,37 @@ struct CatSourceSiteEditorView: View {
 
                     VStack(spacing: 0) {
                         RexToggleRow(title: "启用该站源", subtitle: "关闭后猫源会跳过这个站点", isOn: $setting.enabled, tint: Color(hex: 0x3BA66B))
-                        RexDivider()
-                        RexToggleRow(title: "参与搜索", subtitle: "在猫源搜索结果中显示", isOn: $setting.searchable)
-                        RexDivider()
-                        RexToggleRow(title: "快捷搜索", subtitle: "首页快捷搜索时调用", isOn: $setting.quickSearch)
+                        if !isKnownType {
+                            RexDivider()
+                            RexToggleRow(title: "参与搜索", subtitle: "在猫源搜索结果中显示", isOn: $setting.searchable)
+                            RexDivider()
+                            RexToggleRow(title: "快捷搜索", subtitle: "首页快捷搜索时调用", isOn: $setting.quickSearch)
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 4)
                     .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.72)))
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        CatSourceFieldLabel(text: "域名 / 接口地址")
-                        TextField("https://...", text: $setting.url)
-                            .font(.rex(14, .medium))
-                            .foregroundColor(RexTheme.textPrimary)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                            .keyboardType(.URL)
-                            .padding(.horizontal, 12)
-                            .frame(height: 44)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+                    if isTG || isTGFile {
+                        tgFields
+                    } else if isWebPages {
+                        webPagesFields
+                    } else if isLive2Vod {
+                        live2VodFields
+                    } else if isFenxiang {
+                        fenxiangFields
+                    } else if isEmby {
+                        embyFields
+                    } else if isAlist {
+                        alistFields
+                    } else if isDomain || isDomainCookie || isCookie || isAccount {
+                        standardFields
+                    } else {
+                        unknownTypeNote
                     }
 
-                    if showsAccount {
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                CatSourceFieldLabel(text: "账号")
-                                TextField("站点账号", text: $setting.username)
-                                    .font(.rex(14, .medium))
-                                    .foregroundColor(RexTheme.textPrimary)
-                                    .autocapitalization(.none)
-                                    .disableAutocorrection(true)
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 44)
-                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
-                            }
-                            VStack(alignment: .leading, spacing: 6) {
-                                CatSourceFieldLabel(text: "密码")
-                                SecureField("站点密码", text: $setting.password)
-                                    .font(.rex(14, .medium))
-                                    .foregroundColor(RexTheme.textPrimary)
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 44)
-                                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        CatSourceFieldLabel(text: "Cookie")
-                        ZStack(alignment: .topLeading) {
-                            TextEditor(text: $setting.cookie)
-                                .font(.rex(13.5, .regular))
-                                .foregroundColor(RexTheme.textPrimary)
-                                .frame(minHeight: 150)
-                                .padding(6)
-                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
-
-                            if setting.cookie.isEmpty {
-                                Text("粘贴该站点的 Cookie（可选）")
-                                    .font(.rex(13.5, .regular))
-                                    .foregroundColor(RexTheme.textTertiary)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 14)
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                    }
-
-                    Text(hintText)
-                        .font(.rex(11.5, .regular))
-                        .foregroundColor(RexTheme.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 6)
-
-                    HStack(spacing: 12) {
-                        Button {
-                            setting.cookie = ""
-                            withAnimation { toast = "已清除 Cookie" }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                                withAnimation { if toast != nil { toast = nil } }
-                            }
-                        } label: {
-                            Text("清除 Cookie")
-                                .font(.rex(15, .semibold))
-                                .foregroundColor(Color(hex: 0xE8687A))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 46)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.85)))
-                        }
-                        .buttonStyle(RexPressStyle())
-
-                        Button {
-                            save()
-                        } label: {
-                            Text("保存")
-                                .font(.rex(15, .semibold))
-                                .foregroundColor(.white)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 46)
-                                .background(Capsule().fill(RexTheme.accent))
-                        }
-                        .buttonStyle(RexPressStyle())
+                    if !isEmby {
+                        actionButtons
                     }
 
                     Spacer(minLength: 40)
@@ -623,7 +568,12 @@ struct CatSourceSiteEditorView: View {
             }
         }
         .onAppear(perform: load)
+        .sheet(isPresented: $showEmbyEditor) {
+            CatSourceEmbyEditorView(sourceKey: sourceKey)
+        }
     }
+
+    // MARK: - 头部
 
     private var headerCard: some View {
         HStack(spacing: 12) {
@@ -641,7 +591,7 @@ struct CatSourceSiteEditorView: View {
                     .font(.rex(16, .bold))
                     .foregroundColor(RexTheme.textPrimary)
                     .lineLimit(1)
-                Text("\(site.id) · \(site.category.rawValue)")
+                Text("源自带配置 · \(typeTitle)")
                     .font(.rex(11.5, .regular))
                     .foregroundColor(RexTheme.textSecondary)
                     .lineLimit(1)
@@ -652,34 +602,565 @@ struct CatSourceSiteEditorView: View {
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.75)))
     }
 
-    private var hintText: String {
-        switch site.configType {
-        case "emby-spider":
-            return "Emby 服务器包含地址、账号、密码等多项配置，可在这里保存域名与 Cookie，完整配置建议在猫源客户端中完成。"
-        case "alist-video":
-            return "Alist 服务器包含地址、账号、密码与 Token，可在这里保存地址与 Cookie。"
-        case "web-pages":
-            return "该站点提供网页入口（如 Apple Music 等），可在这里保存入口地址。"
-        case "cookie":
-            return "该站点需要 Cookie 才能正常访问，填写后仅保存在本机。"
-        case "domain-cookie":
-            return "该站点支持自定义域名与 Cookie，可只填写其中一项。"
-        case "account":
-            return "该站点支持账号密码登录，也可以直接填写 Cookie。"
-        default:
-            return "可填写站点域名与 Cookie，留空表示使用猫源默认配置。"
+    private var typeTitle: String {
+        switch type {
+        case "tg": return isTGChannel ? "TG 频道" : "TG 搜"
+        case "tgfilebot": return "TG 文件机器人"
+        case "web-pages": return "网页入口"
+        case "domain": return "域名"
+        case "domain-cookie": return "域名 + Cookie"
+        case "cookie": return "Cookie"
+        case "account": return "账号密码"
+        case "rrdyw": return "人人账号"
+        case "live2vod": return "直播点播"
+        case "fenxiang": return "115 分享资源"
+        case "emby-spider": return "Emby 服务器"
+        case "alist-video": return "Alist 服务器"
+        default: return "站点设置"
         }
     }
 
+    // MARK: - TG 配置（tgsou / tgchannel / tgfilebot）
+
+    private var tgFields: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            fieldCard(title: "基本设置") {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        CatSourceFieldLabel(text: "TG 域名")
+                        textField("请输入 TG 域名", text: $setting.url, keyboard: .URL)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        CatSourceFieldLabel(text: "单频道资源数量")
+                        textField("留空表示不限制", text: $setting.count, keyboard: .numberPad)
+                    }
+                    if isTGFile {
+                        VStack(alignment: .leading, spacing: 6) {
+                            CatSourceFieldLabel(text: "访问密码")
+                            secureField("TGFileBot password，可留空", text: $setting.password)
+                        }
+                    }
+                    Toggle(isOn: $setting.showPic) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("显示图片")
+                                .font(.rex(14.5, .medium))
+                                .foregroundColor(RexTheme.textPrimary)
+                            Text("关闭后该站点结果不展示图片")
+                                .font(.rex(10.5, .regular))
+                                .foregroundColor(RexTheme.textTertiary)
+                        }
+                    }
+                    .toggleStyle(SwitchToggleStyle(tint: Color(hex: 0x3BA66B)))
+                }
+            }
+
+            channelListCard
+        }
+    }
+
+    private var channelListCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("频道列表")
+                    .font(.rex(13.5, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Spacer()
+                Text("最多配置 50 个频道")
+                    .font(.rex(10.5, .regular))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+
+            if setting.channels.isEmpty {
+                Text(isTGChannel ? "还没有频道，点击下方按钮添加" : "至少添加一个频道")
+                    .font(.rex(12.5, .regular))
+                    .foregroundColor(RexTheme.textTertiary)
+                    .padding(.vertical, 6)
+            }
+
+            ForEach(Array(setting.channels.enumerated()), id: \.element.key) { index, channel in
+                HStack(spacing: 8) {
+                    TextField("名称", text: Binding(
+                        get: { index < setting.channels.count ? setting.channels[index].name : "" },
+                        set: { if index < setting.channels.count { setting.channels[index].name = $0 } }
+                    ))
+                    .font(.rex(13.5, .medium))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 40)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+
+                    TextField("频道ID", text: Binding(
+                        get: { index < setting.channels.count ? setting.channels[index].channelID : "" },
+                        set: { if index < setting.channels.count { setting.channels[index].channelID = $0 } }
+                    ))
+                    .font(.rex(13.5, .medium))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .padding(.horizontal, 10)
+                    .frame(height: 40)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+
+                    if setting.channels.count > 1 || isTGChannel {
+                        Button {
+                            deleteChannel(at: index)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(Color(hex: 0xE8687A))
+                                .frame(width: 30, height: 30)
+                                .background(Circle().fill(Color.white.opacity(0.85)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Button {
+                guard setting.channels.count < 50 else {
+                    showToast("最多配置 50 个频道")
+                    return
+                }
+                setting.channels.append(CatSourceChannel())
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text("添加频道")
+                        .font(.rex(13.5, .semibold))
+                }
+                .foregroundColor(RexTheme.accent)
+                .frame(maxWidth: .infinity)
+                .frame(height: 40)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(RexTheme.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                )
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+    }
+
+    // MARK: - 网页入口（豆儿 baseset 的 webPages）
+
+    private var webPagesFields: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("网页入口")
+                    .font(.rex(13.5, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Spacer()
+                Text("通用配置 / 弹幕服务 为内置入口")
+                    .font(.rex(10.5, .regular))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+            ForEach(Array(options.webPages.enumerated()), id: \.element.id) { index, page in
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        TextField("名称，例如 Apple Music", text: Binding(
+                            get: { index < options.webPages.count ? options.webPages[index].name : "" },
+                            set: { if index < options.webPages.count { options.webPages[index].name = $0 } }
+                        ))
+                        .font(.rex(13.5, .medium))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 40)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+
+                        Button {
+                            if index < options.webPages.count { options.webPages.remove(at: index) }
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(Color(hex: 0xE8687A))
+                                .frame(width: 30, height: 30)
+                                .background(Circle().fill(Color.white.opacity(0.85)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    TextField("https://example.com/", text: Binding(
+                        get: { index < options.webPages.count ? options.webPages[index].url : "" },
+                        set: { if index < options.webPages.count { options.webPages[index].url = $0 } }
+                    ))
+                    .font(.rex(13, .regular))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .keyboardType(.URL)
+                    .padding(.horizontal, 10)
+                    .frame(height: 40)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.55)))
+            }
+            Button {
+                options.webPages.append(CatSourceWebPage())
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text("添加网页")
+                        .font(.rex(13.5, .semibold))
+                }
+                .foregroundColor(RexTheme.accent)
+                .frame(maxWidth: .infinity)
+                .frame(height: 40)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(RexTheme.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                )
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+    }
+
+    // MARK: - 直播点播 / 分享资源
+
+    private var live2VodFields: some View {
+        sourceListCard(title: "直播源列表", addTitle: "添加直播源", namePlaceholder: "名称", urlPlaceholder: "直播源URL (m3u/txt)") {
+            setting.sources.append(CatSourceSourceItem())
+        }
+    }
+
+    private var fenxiangFields: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            fieldCard(title: "基本设置") {
+                VStack(alignment: .leading, spacing: 6) {
+                    CatSourceFieldLabel(text: "TG 域名")
+                    textField("请输入TG域名", text: $setting.url, keyboard: .URL)
+                }
+            }
+            sourceListCard(title: "115 资源列表", addTitle: "添加资源", namePlaceholder: "例如：国漫合集", urlPlaceholder: "https://115cdn.com/s/...") {
+                setting.sources.append(CatSourceSourceItem())
+            }
+        }
+    }
+
+    private func sourceListCard(title: String, addTitle: String, namePlaceholder: String, urlPlaceholder: String, add: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.rex(13.5, .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+            if setting.sources.isEmpty {
+                Text("还没有条目，点击下方按钮添加")
+                    .font(.rex(12.5, .regular))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+            ForEach(Array(setting.sources.enumerated()), id: \.element.id) { index, _ in
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        TextField(namePlaceholder, text: Binding(
+                            get: { index < setting.sources.count ? setting.sources[index].name : "" },
+                            set: { if index < setting.sources.count { setting.sources[index].name = $0 } }
+                        ))
+                        .font(.rex(13.5, .medium))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 40)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+
+                        Button {
+                            if index < setting.sources.count { setting.sources.remove(at: index) }
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(Color(hex: 0xE8687A))
+                                .frame(width: 30, height: 30)
+                                .background(Circle().fill(Color.white.opacity(0.85)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    TextField(urlPlaceholder, text: Binding(
+                        get: { index < setting.sources.count ? setting.sources[index].url : "" },
+                        set: { if index < setting.sources.count { setting.sources[index].url = $0 } }
+                    ))
+                    .font(.rex(13, .regular))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .keyboardType(.URL)
+                    .padding(.horizontal, 10)
+                    .frame(height: 40)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.55)))
+            }
+            Button(action: add) {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Text(addTitle)
+                        .font(.rex(13.5, .semibold))
+                }
+                .foregroundColor(RexTheme.accent)
+                .frame(maxWidth: .infinity)
+                .frame(height: 40)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(RexTheme.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                )
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+    }
+
+    // MARK: - Emby / Alist
+
+    private var embyFields: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Emby 服务器")
+                .font(.rex(13.5, .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+            Text("Emby 服务器包含地址、账号、密码与 Logo，在「Emby 服务器」页面中维护。")
+                .font(.rex(11.5, .regular))
+                .foregroundColor(RexTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                showEmbyEditor = true
+            } label: {
+                Text("打开 Emby 服务器设置")
+                    .font(.rex(13.5, .semibold))
+                    .foregroundColor(RexTheme.accent)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 42)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.accent.opacity(0.10)))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+    }
+
+    private var alistFields: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            fieldCard(title: "Alist 服务器") {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        CatSourceFieldLabel(text: "服务器地址")
+                        textField("例如：http://127.0.0.1:8080", text: $setting.url, keyboard: .URL)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        CatSourceFieldLabel(text: "账号")
+                        textField("请输入账号", text: $setting.username)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        CatSourceFieldLabel(text: "密码")
+                        secureField("可留空", text: $setting.password)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        CatSourceFieldLabel(text: "Token（可选）")
+                        textField("已有 Alist token 时可直接填写，优先于账号密码", text: $setting.cookie)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 域名 / Cookie / 账号
+
+    private var unknownTypeNote: some View {
+        Text("该站源由猫源自带，没有额外的域名或 Cookie 配置；可在配置中心的「站源设置」中启用、停用与调整顺序。")
+            .font(.rex(12.5, .regular))
+            .foregroundColor(RexTheme.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+    }
+
+    private var standardFields: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if isDomain || isDomainCookie {
+                VStack(alignment: .leading, spacing: 6) {
+                    CatSourceFieldLabel(text: "域名")
+                    textField("请输入域名", text: $setting.url, keyboard: .URL)
+                }
+            }
+            if isAccount {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        CatSourceFieldLabel(text: type == "rrdyw" ? "人人账号" : "账号")
+                        textField(type == "rrdyw" ? "请输入人人账号" : "请输入站点账号", text: $setting.username)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        CatSourceFieldLabel(text: "密码")
+                        secureField("请输入站点密码", text: $setting.password)
+                    }
+                }
+                if type == "account" {
+                    Text("可选账号，留空则使用默认配置")
+                        .font(.rex(11, .regular))
+                        .foregroundColor(RexTheme.textTertiary)
+                }
+            }
+            if isCookie || isDomainCookie {
+                VStack(alignment: .leading, spacing: 6) {
+                    CatSourceFieldLabel(text: cookieLabel)
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: $setting.cookie)
+                            .font(.rex(13.5, .regular))
+                            .foregroundColor(RexTheme.textPrimary)
+                            .frame(minHeight: 120)
+                            .padding(6)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+                        if setting.cookie.isEmpty {
+                            Text(cookiePlaceholder)
+                                .font(.rex(13.5, .regular))
+                                .foregroundColor(RexTheme.textTertiary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 14)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                }
+            }
+            if isDomain {
+                Text("留空表示使用猫源默认域名")
+                    .font(.rex(11, .regular))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+    }
+
+    private var cookieLabel: String {
+        switch site.id {
+        case "nodejs_guanying": return "app_auth"
+        case "nodejs_123ypzysq": return "bbs_token"
+        case "nodejs_doubi": return "SESSDATA"
+        default: return "Cookie"
+        }
+    }
+
+    private var cookiePlaceholder: String {
+        switch site.id {
+        case "nodejs_doubi": return "SESSDATA=...; bili_jct=..."
+        default: return "粘贴该站点的 Cookie"
+        }
+    }
+
+    // MARK: - 共用控件
+
+    private func fieldCard<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.rex(13.5, .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+    }
+
+    private func textField(_ placeholder: String, text: Binding<String>, keyboard: UIKeyboardType = .default) -> some View {
+        TextField(placeholder, text: text)
+            .font(.rex(14, .medium))
+            .foregroundColor(RexTheme.textPrimary)
+            .autocapitalization(.none)
+            .disableAutocorrection(true)
+            .keyboardType(keyboard)
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+    }
+
+    private func secureField(_ placeholder: String, text: Binding<String>) -> some View {
+        SecureField(placeholder, text: text)
+            .font(.rex(14, .medium))
+            .foregroundColor(RexTheme.textPrimary)
+            .padding(.horizontal, 12)
+            .frame(height: 44)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+    }
+
+    private var actionButtons: some View {
+        HStack(spacing: 12) {
+            Button {
+                load()
+                withAnimation { toast = "已恢复上次保存的内容" }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    withAnimation { if toast != nil { toast = nil } }
+                }
+            } label: {
+                Text("重置")
+                    .font(.rex(15, .semibold))
+                    .foregroundColor(Color(hex: 0xE8687A))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 46)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.85)))
+            }
+            .buttonStyle(RexPressStyle())
+
+            Button {
+                save()
+            } label: {
+                Text("保存")
+                    .font(.rex(15, .semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 46)
+                    .background(Capsule().fill(RexTheme.accent))
+            }
+            .buttonStyle(RexPressStyle())
+        }
+    }
+
+    // MARK: - 数据
+
+    private func deleteChannel(at index: Int) {
+        guard index < setting.channels.count else { return }
+        setting.channels.remove(at: index)
+    }
+
     private func load() {
-        guard !loaded else { return }
+        let store = CatSourceConfigStore.shared
+        setting = store.siteSetting(site.id, forKey: sourceKey)
+        options = store.config(forKey: sourceKey).options
         loaded = true
-        setting = CatSourceConfigStore.shared.siteSetting(site.id, forKey: sourceKey)
     }
 
     private func save() {
+        if isTG || isTGFile {
+            let filled = setting.channels.filter { !$0.channelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if !isTGChannel && filled.isEmpty {
+                showToast("请至少添加一个频道")
+                return
+            }
+            if filled.contains(where: { $0.channelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                showToast("请输入频道 ID")
+                return
+            }
+            if filled.count > 50 {
+                showToast("最多配置 50 个频道")
+                return
+            }
+            setting.channels = filled
+        }
+        if isWebPages {
+            let store = CatSourceConfigStore.shared
+            var opts = store.config(forKey: sourceKey).options
+            opts.webPages = options.webPages.filter { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            store.setOptions(opts, forKey: sourceKey)
+        }
         CatSourceConfigStore.shared.setSiteSetting(setting, siteKey: site.id, forKey: sourceKey)
         presentationMode.wrappedValue.dismiss()
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            withAnimation { if toast == text { toast = nil } }
+        }
     }
 }
 

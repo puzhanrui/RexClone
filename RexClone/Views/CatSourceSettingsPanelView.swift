@@ -49,6 +49,7 @@ struct CatSourceSettingsPanelView: View {
     let resource: RexResource
     let bundle: CatSourceBundle
     let sourceKey: String
+    var title: String = "通用配置"
 
     @Environment(\.presentationMode) private var presentationMode
     @State private var topTab: CatSourcePanelTopTab = .login
@@ -129,6 +130,9 @@ struct CatSourceSettingsPanelView: View {
 
             VStack(spacing: 0) {
                 HStack {
+                    Text(title)
+                        .font(.rex(20, .bold))
+                        .foregroundColor(RexTheme.textPrimary)
                     Spacer()
                     Button {
                         saveOptions()

@@ -86,6 +86,29 @@ struct CatSourceSiteGroup: Identifiable {
     var id: String { category.rawValue }
 }
 
+/// 配置中心首页形态：
+/// - webPages：豆儿这类，站点首页直接列出网页入口（通用配置 / 弹幕服务 / 自定义网页）
+/// - htmlCenter：唐三这类，站点首页只有「扫码配置」，点进去才是配置中心
+enum CatSourceConfigMode: String {
+    case webPages
+    case htmlCenter
+}
+
+/// 配置中心里的卡片（唐三 HTML 里的 cardDefs）
+struct CatSourceConfigCard: Identifiable, Hashable {
+    let id: String
+    let tab: String
+    let title: String
+    let provider: String?
+}
+
+/// 配置中心页签（唐三 HTML 里的 tabs）
+struct CatSourceConfigTab: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let detail: String
+}
+
 struct CatSourceBundle {
     let sites: [CatSourceSite]
     let panEntries: [CatSourcePanEntry]
@@ -93,6 +116,15 @@ struct CatSourceBundle {
     let settingEntries: [CatSourceSettingEntry]
     let hasConfigCenter: Bool
     let version: String?
+    /// 源自带的配置中心站点 id（豆儿 nodejs_baseset / 唐三 baseset）
+    let configCenterSiteID: String?
+    let configMode: CatSourceConfigMode?
+    /// 唐三配置中心的卡片（网盘登录 / 站源设置 / 综合设置 / 备份数据）
+    let configCards: [CatSourceConfigCard]
+    /// 唐三配置中心的页签
+    let configCardTabs: [CatSourceConfigTab]
+    /// 是否带内置弹幕服务
+    let hasDanmuService: Bool
 
     var liveSites: [CatSourceSite] {
         sites.filter { $0.category == .live || $0.category == .sports }
@@ -276,13 +308,33 @@ extension CatSourceBundle {
             }
         }
 
+        // 5) 源自带的配置中心入口
+        var configSiteID: String? = nil
+        var configMode: CatSourceConfigMode? = nil
+        var configCards: [CatSourceConfigCard] = []
+        var configCardTabs: [CatSourceConfigTab] = []
+        if sites.contains(where: { $0.id == "nodejs_baseset" }) {
+            configSiteID = "nodejs_baseset"
+            configMode = .webPages
+        } else if sites.contains(where: { $0.id == "baseset" }) {
+            configSiteID = "baseset"
+            configMode = .htmlCenter
+            configCards = parseConfigCards(text)
+            configCardTabs = tabs.map { CatSourceConfigTab(id: $0.id, title: $0.title, detail: $0.detail) }
+        }
+
         return CatSourceBundle(
             sites: sites,
             panEntries: panEntries,
             configTabs: tabs,
             settingEntries: settingEntries,
             hasConfigCenter: hasConfig,
-            version: version
+            version: version,
+            configCenterSiteID: configSiteID,
+            configMode: configMode,
+            configCards: configCards,
+            configCardTabs: configCardTabs,
+            hasDanmuService: text.contains("danmuBundle")
         )
     }
 
@@ -292,7 +344,9 @@ extension CatSourceBundle {
         if name.contains("动漫") || name.contains("漫剧") { return .anime }
         if name.contains("短剧") || name.contains("短漫") { return .shortDrama }
         if name.contains("听书") || name.contains("电台") || name.contains("舞曲") { return .audio }
+        if name.contains("TG搜") || name.contains("TG 搜") { return .search }
         if name.contains("搜索") { return .search }
+        if name.contains("TG") { return .video }
         if name.contains("网盘") || name.contains("分享") { return .pan }
         if name.contains("配置") { return .config }
         if name.contains("4K") || name.contains("秒播") || name.contains("采集")
@@ -357,7 +411,7 @@ extension CatSourceBundle {
 
     private static func nodeSiteName(_ rawKey: String) -> String {
         let names: [String: String] = [
-            "baseset": "配置中心", "muou": "木偶", "huajuan": "花卷", "libvio": "立播",
+            "baseset": "「设」配置", "muou": "木偶", "huajuan": "花卷", "libvio": "立播",
             "wanou": "玩偶", "shandian": "闪电", "zhizhen": "指南", "duoduo": "多多",
             "erxiao": "二小", "huban": "虎斑", "labi": "蜡笔", "ouge": "欧歌",
             "xiaoban": "小伴", "4kzn": "4K指南", "tgchannel": "TG频道", "tgsou": "TG搜",
@@ -399,6 +453,26 @@ extension CatSourceBundle {
             let title = ns.substring(with: m.range(at: 2))
             let hint = ns.substring(with: m.range(at: 3))
             out.append(CatSourceSettingEntry(id: id, title: title, detail: hint))
+        }
+        return out
+    }
+
+    /// 唐三配置中心 HTML 里的 cardDefs：{ id:'quark', tab:'pan', title:'夸克网盘', provider:'quark' }
+    private static func parseConfigCards(_ text: String) -> [CatSourceConfigCard] {
+        let pattern = "\\{\\s*id\\s*:\\s*[\"']([^\"']+)[\"']\\s*,\\s*tab\\s*:\\s*[\"']([^\"']+)[\"']\\s*,\\s*title\\s*:\\s*[\"']([^\"']+)[\"'](?:\\s*,\\s*provider\\s*:\\s*[\"']([^\"']+)[\"'])?\\s*\\}"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        let ns = text as NSString
+        var out: [CatSourceConfigCard] = []
+        for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            if isCommented(ns: ns, at: m.range.location) { continue }
+            let id = ns.substring(with: m.range(at: 1))
+            let tab = ns.substring(with: m.range(at: 2))
+            let title = ns.substring(with: m.range(at: 3))
+            var provider: String? = nil
+            if m.range(at: 4).location != NSNotFound {
+                provider = ns.substring(with: m.range(at: 4))
+            }
+            out.append(CatSourceConfigCard(id: id, tab: tab, title: title, provider: provider))
         }
         return out
     }
