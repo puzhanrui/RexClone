@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Module detail
 
@@ -211,7 +212,7 @@ struct HistoryView: View {
             RexPageBackground()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "历史观看")
+                    RexNavHeader(title: "在看")
 
                     if items.isEmpty {
                         RexEmptyState(symbol: "clock.arrow.circlepath", title: "暂无观看记录", message: "看过的内容会出现在这里")
@@ -267,15 +268,24 @@ struct HistoryView: View {
 
 struct WatchlistView: View {
     @EnvironmentObject private var router: RexRouter
-    @State private var items: [MediaItem] = Array(RexCatalog.trending.prefix(4))
+    @ObservedObject private var store = RexPersonalStore.shared
+    @State private var isEditing = false
+
+    private var items: [MediaItem] { store.watchlistItems }
+    private var cardWidth: CGFloat {
+        max(120, (UIScreen.main.bounds.width - 36 - 12) / 2)
+    }
 
     var body: some View {
         ZStack {
             RexPageBackground()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "待看", trailing: "编辑") {
-                        if !items.isEmpty { items.removeLast() }
+                    RexNavHeader(
+                        title: "待看",
+                        trailing: items.isEmpty ? nil : (isEditing ? "完成" : "编辑")
+                    ) {
+                        withAnimation { isEditing.toggle() }
                     }
 
                     if items.isEmpty {
@@ -283,12 +293,28 @@ struct WatchlistView: View {
                     } else {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 16) {
                             ForEach(items) { item in
-                                Button {
-                                    router.push(.detail(item.id))
-                                } label: {
-                                    PosterCard(item: item, width: 160)
+                                ZStack(alignment: .topTrailing) {
+                                    Button {
+                                        router.push(.detail(item.id))
+                                    } label: {
+                                        PosterCard(item: item, width: cardWidth)
+                                    }
+                                    .buttonStyle(RexPressStyle())
+                                    .disabled(isEditing)
+
+                                    if isEditing {
+                                        Button {
+                                            withAnimation { store.removeWatchlist(item.id) }
+                                        } label: {
+                                            Image(systemName: "minus.circle.fill")
+                                                .font(.system(size: 22, weight: .regular))
+                                                .foregroundColor(Color(hex: 0xE8687A))
+                                                .background(Circle().fill(Color.white))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .padding(6)
+                                    }
                                 }
-                                .buttonStyle(RexPressStyle())
                             }
                         }
                     }

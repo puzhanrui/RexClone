@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum RexRoute: Equatable {
     case detail(String)
@@ -16,6 +17,8 @@ enum RexRoute: Equatable {
     case calendar
     case history
     case watchlist
+    case favorites
+    case downloads
     case environment
     case addResource
     case explore
@@ -68,6 +71,8 @@ final class RexRouter: ObservableObject {
 struct RootView: View {
     @StateObject private var router = RexRouter()
     @State private var highlightedTab: RexTab = .discover
+    @State private var dockMenuVisible = false
+    @ObservedObject private var discoverStore = RexDiscoverStore.shared
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -87,12 +92,44 @@ struct RootView: View {
                     tab: $router.tab,
                     dark: router.tab == .discover,
                     accessorySymbol: accessorySymbol,
-                    onAccessory: accessoryAction
+                    onAccessory: accessoryAction,
+                    onLongPressDiscover: {
+                        guard router.route == nil else { return }
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            dockMenuVisible = true
+                        }
+                    }
                 )
+            }
+
+            if dockMenuVisible && router.route == nil {
+                RexDockMenuOverlay(isPresented: Binding(
+                    get: { dockMenuVisible },
+                    set: { newValue in
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
+                            dockMenuVisible = newValue
+                        }
+                    }
+                ))
+                .transition(.opacity)
+                .zIndex(20)
             }
         }
         .environmentObject(router)
         .preferredColorScheme(router.route == nil && router.tab == .discover ? .dark : .light)
+        .onChange(of: router.tab) { _ in
+            if dockMenuVisible { dockMenuVisible = false }
+        }
+    }
+
+    @ViewBuilder
+    private var discoverContent: some View {
+        switch discoverStore.selected {
+        case .home: DiscoverView()
+        case .avdb: AVDBFeedView()
+        case .rex: RexHomeFeedView()
+        }
     }
 
     private var accessorySymbol: String {
@@ -117,7 +154,7 @@ struct RootView: View {
     private func tabView(_ tab: RexTab) -> some View {
         switch tab {
         case .discover:
-            DiscoverView()
+            discoverContent
         case .me:
             MeView()
         case .library:
@@ -160,6 +197,10 @@ struct RootView: View {
             HistoryView()
         case .watchlist:
             WatchlistView()
+        case .favorites:
+            FavoritesView()
+        case .downloads:
+            DownloadsView()
         case .environment:
             EnvironmentView()
         case .addResource:

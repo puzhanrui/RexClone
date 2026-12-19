@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MeView: View {
     @EnvironmentObject private var router: RexRouter
+    @ObservedObject private var personalStore = RexPersonalStore.shared
     @State private var selectedDay: Int = 0
     @State private var calendar: [CalendarDay] = CalendarDay.week(offset: 0)
     @State private var dayStats = DayStats.empty
@@ -308,7 +309,7 @@ struct MeView: View {
                     Text("待看")
                         .font(.rex(18, .bold))
                         .foregroundColor(RexTheme.textPrimary)
-                    Text("0")
+                    Text("\(personalStore.watchlistItems.count)")
                         .font(.rex(12, .semibold))
                         .foregroundColor(RexTheme.textSecondary)
                         .padding(.horizontal, 7)

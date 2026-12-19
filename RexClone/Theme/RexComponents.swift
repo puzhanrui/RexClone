@@ -102,6 +102,9 @@ struct RexDockBar: View {
     var dark: Bool
     var accessorySymbol: String
     var onAccessory: () -> Void
+    var onLongPressDiscover: () -> Void = {}
+    @State private var pressingDiscover = false
+    @State private var suppressDiscoverTap = false
 
     private var selectedFill: Color {
         dark ? Color.white.opacity(0.16) : Color(hex: 0xDEDDE4)
@@ -114,35 +117,7 @@ struct RexDockBar: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(RexTab.allCases) { item in
-                Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                        tab = item
-                    }
-                } label: {
-                    VStack(spacing: 3) {
-                        if item == .discover {
-                            dinoAvatar
-                        } else {
-                            Image(systemName: item.symbol)
-                                .font(.system(size: 21, weight: .semibold))
-                                .foregroundColor(item == tab ? (dark ? .white : RexTheme.textPrimary) : (dark ? .white.opacity(0.75) : RexTheme.textSecondary))
-                                .frame(height: 26)
-                        }
-                        Text(item.title)
-                            .font(.system(size: 10.5, weight: item == tab ? .semibold : .medium))
-                            .foregroundColor(item == tab ? (dark ? .white : RexTheme.textPrimary) : (dark ? .white.opacity(0.7) : RexTheme.textSecondary))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 54)
-                    .background(
-                        Capsule()
-                            .fill(item == tab ? selectedFill : Color.clear)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                tabButton(item)
             }
 
             Button(action: onAccessory) {
@@ -161,6 +136,69 @@ struct RexDockBar: View {
         .overlay(Capsule().stroke(Color.white.opacity(dark ? 0.12 : 0.7), lineWidth: 1))
         .padding(.horizontal, 22)
         .padding(.bottom, 6)
+    }
+
+    @ViewBuilder
+    private func tabButton(_ item: RexTab) -> some View {
+        let label = VStack(spacing: 3) {
+            if item == .discover {
+                dinoAvatar
+            } else {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundColor(item == tab ? (dark ? .white : RexTheme.textPrimary) : (dark ? .white.opacity(0.75) : RexTheme.textSecondary))
+                    .frame(height: 26)
+            }
+            Text(item.title)
+                .font(.system(size: 10.5, weight: item == tab ? .semibold : .medium))
+                .foregroundColor(item == tab ? (dark ? .white : RexTheme.textPrimary) : (dark ? .white.opacity(0.7) : RexTheme.textSecondary))
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 54)
+        .background(
+            Capsule()
+                .fill(item == tab ? selectedFill : Color.clear)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+        )
+        .contentShape(Rectangle())
+
+        if item == .discover {
+            label
+                .scaleEffect(pressingDiscover ? 0.92 : 1)
+                .onTapGesture {
+                    if suppressDiscoverTap {
+                        suppressDiscoverTap = false
+                        return
+                    }
+                    selectTab(item)
+                }
+                .onLongPressGesture(minimumDuration: 0.45, maximumDistance: 24, pressing: { pressing in
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        pressingDiscover = pressing
+                    }
+                }, perform: {
+                    suppressDiscoverTap = true
+                    pressingDiscover = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        suppressDiscoverTap = false
+                    }
+                    onLongPressDiscover()
+                })
+        } else {
+            Button {
+                selectTab(item)
+            } label: {
+                label
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func selectTab(_ item: RexTab) {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+            tab = item
+        }
     }
 
     private var dinoAvatar: some View {

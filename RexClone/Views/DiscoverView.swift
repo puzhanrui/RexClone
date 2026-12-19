@@ -2,14 +2,29 @@ import SwiftUI
 
 struct DiscoverView: View {
     @EnvironmentObject private var router: RexRouter
+    @ObservedObject private var discoverStore = RexDiscoverStore.shared
     @State private var heroIndex: Int = 0
     @State private var dragOffset: CGFloat = 0
     @State private var toast: String?
+    @State private var didStartRotate = false
 
     private let heroes = RexCatalog.heroItems
     private let treending = RexCatalog.trending
 
     var body: some View {
+        Group {
+            switch discoverStore.selected {
+            case .home:
+                homeBody
+            case .avdb:
+                AVDBFeedView()
+            case .rex:
+                RexHomeFeedView()
+            }
+        }
+    }
+
+    private var homeBody: some View {
         GeometryReader { proxy in
             let size = proxy.size
             ZStack(alignment: .top) {
@@ -91,7 +106,11 @@ struct DiscoverView: View {
             .frame(width: size.width, height: size.height)
         }
         .ignoresSafeArea()
-        .onAppear { startAutoRotate() }
+        .onAppear {
+            guard !didStartRotate else { return }
+            didStartRotate = true
+            startAutoRotate()
+        }
     }
 
     private var currentHero: MediaItem {

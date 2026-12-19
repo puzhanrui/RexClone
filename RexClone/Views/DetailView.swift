@@ -37,8 +37,7 @@ struct DetailView: View {
 
     @State private var selectedSeasonIndex = 0
     @State private var episodePage = 0
-    @State private var liked = false
-    @State private var inWatchlist = false
+    @ObservedObject private var personalStore = RexPersonalStore.shared
     @State private var toast: String?
     @State private var catHits: [CatSourceHit] = []
     @State private var catLoading = false
@@ -51,6 +50,9 @@ struct DetailView: View {
     @State private var playResourceTab: PlayResourceTab = .catSource
     @State private var detailSheet: DetailSheetItem?
     @State private var resolvingResourceID: String?
+
+    private var liked: Bool { personalStore.isFavorite(item.id) }
+    private var inWatchlist: Bool { personalStore.isWatchlisted(item.id) }
 
     private var seasons: [MediaSeason] { RexCatalog.seasons(for: item) }
     private var relatedItems: [RelatedTitle] { RexCatalog.related(for: item) }
@@ -387,13 +389,13 @@ struct DetailView: View {
             .buttonStyle(RexPressStyle())
 
             circleAction(symbol: inWatchlist ? "rectangle.stack.fill" : "rectangle.stack.badge.plus") {
-                inWatchlist.toggle()
-                showToast(inWatchlist ? "已添加到待看" : "已从待看移除")
+                let added = personalStore.toggleWatchlist(item.id)
+                showToast(added ? "已添加到待看" : "已从待看移除")
             }
 
             circleAction(symbol: liked ? "heart.fill" : "heart") {
-                liked.toggle()
-                showToast(liked ? "已喜欢" : "已取消喜欢")
+                let added = personalStore.toggleFavorite(item.id)
+                showToast(added ? "已收藏" : "已取消收藏")
             }
 
             circleAction(symbol: "ellipsis") {
@@ -1069,7 +1071,7 @@ struct DetailView: View {
                 .foregroundColor(RexTheme.textPrimary)
 
             Button {
-                inWatchlist = true
+                personalStore.addWatchlist(item.id)
                 showToast("已添加到待看")
             } label: {
                 Text("添加到待看")
