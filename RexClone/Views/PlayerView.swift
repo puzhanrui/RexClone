@@ -242,7 +242,7 @@ private final class RexPreviewLoader: ObservableObject {
             guard let cgImage = cg else { return }
             let image = UIImage(cgImage: cgImage)
             DispatchQueue.main.async {
-                guard let self = self, self.token == current, !item.isCancelled else { return }
+                guard let self = self, self.token == current else { return }
                 self.image = image
             }
         }
