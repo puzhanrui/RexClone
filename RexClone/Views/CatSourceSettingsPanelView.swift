@@ -23,6 +23,18 @@ private enum CatSourcePanelTopTab: String, CaseIterable, Identifiable {
     }
 }
 
+private enum CatSourcePanelSheet: Identifiable {
+    case site(CatSourceSite)
+    case addSite
+
+    var id: String {
+        switch self {
+        case .site(let site): return "site-\(site.id)"
+        case .addSite: return "add-site"
+        }
+    }
+}
+
 private enum CatSourcePanelSubTab: String, CaseIterable, Identifiable {
     case sites = "站源列表"
     case pans = "网盘列表"
@@ -48,8 +60,7 @@ struct CatSourceSettingsPanelView: View {
     @State private var qrUIImage: UIImage?
     @State private var draggingSite: CatSourceSite?
     @State private var didReorderSites = false
-    @State private var editingSite: CatSourceSite?
-    @State private var showAddSite = false
+    @State private var panelSheet: CatSourcePanelSheet?
     @State private var backupJSON = ""
     @State private var showResetConfirm = false
     @State private var testingWebDAV = false
@@ -173,11 +184,13 @@ struct CatSourceSettingsPanelView: View {
             didReorderSites = false
             saveSiteOrder()
         }
-        .sheet(item: $editingSite, onDismiss: { reloadConfig() }) { site in
-            CatSourceSiteEditorView(sourceKey: sourceKey, site: site)
-        }
-        .sheet(isPresented: $showAddSite, onDismiss: { reloadConfig() }) {
-            AddCustomSiteSheet(sourceKey: sourceKey)
+        .sheet(item: $panelSheet, onDismiss: { reloadConfig() }) { item in
+            switch item {
+            case .site(let site):
+                CatSourceSiteEditorView(sourceKey: sourceKey, site: site)
+            case .addSite:
+                AddCustomSiteSheet(sourceKey: sourceKey)
+            }
         }
         .alert("重置全部设置？", isPresented: $showResetConfirm) {
             Button("取消", role: .cancel) {}
@@ -520,7 +533,7 @@ struct CatSourceSettingsPanelView: View {
                     .font(.rex(12, .semibold))
                     .foregroundColor(RexTheme.textSecondary)
                 Button {
-                    showAddSite = true
+                    panelSheet = .addSite
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "plus")
@@ -576,7 +589,7 @@ struct CatSourceSettingsPanelView: View {
                 .frame(width: 20)
 
             Button {
-                editingSite = site
+                panelSheet = .site(site)
             } label: {
                 HStack(spacing: 5) {
                     Text(site.name)
@@ -606,7 +619,7 @@ struct CatSourceSettingsPanelView: View {
             .scaleEffect(0.86)
 
             Button {
-                editingSite = site
+                panelSheet = .site(site)
             } label: {
                 Image(systemName: "pencil")
                     .font(.system(size: 13, weight: .medium))

@@ -26,8 +26,8 @@ targets:
       properties:
         CFBundleDisplayName: RexClone
         CFBundleName: RexClone
-        CFBundleShortVersionString: "2.3"
-        CFBundleVersion: "21"
+        CFBundleShortVersionString: "2.4"
+        CFBundleVersion: "22"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         UILaunchScreen: {}
