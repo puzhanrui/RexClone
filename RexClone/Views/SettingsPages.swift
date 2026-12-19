@@ -367,6 +367,8 @@ struct DataResourcesView: View {
     @State private var sortRule = 0
     @State private var toast: String?
     @State private var showSourcePicker = false
+    @State private var tmdbConfigured = RexTMDBConfig.isConfigured
+    @State private var tmdbImageProxy = RexTMDBConfig.imageProxyEnabled
 
     var body: some View {
         ZStack {
@@ -469,16 +471,19 @@ struct DataResourcesView: View {
 
                     RexSettingsGroup {
                         Button {
-                            showToast("自定义 TMDB API（演示）")
+                            router.push(.tmdbSettings)
                         } label: {
-                            RexInfoRow(symbol: "key", title: "自定义 TMDB API", detail: "未设置")
+                            RexInfoRow(symbol: "key", title: "自定义 TMDB API", detail: tmdbConfigured ? "已配置" : "未设置")
                         }
                         .buttonStyle(.plain)
                         RexDivider()
                         Button {
-                            showToast("图片加载修复（演示）")
+                            let next = !tmdbImageProxy
+                            tmdbImageProxy = next
+                            RexTMDBConfig.setImageProxy(next)
+                            showToast(next ? "TMDB 图片已改为通过代理加载" : "TMDB 图片已恢复直连")
                         } label: {
-                            RexInfoRow(symbol: "photo", title: "图片加载修复", detail: "自动")
+                            RexInfoRow(symbol: "photo", title: "图片加载修复", detail: tmdbImageProxy ? "已开启" : "自动")
                         }
                         .buttonStyle(.plain)
                         RexDivider()
@@ -540,6 +545,10 @@ struct DataResourcesView: View {
         }
         .sheet(isPresented: $showSourcePicker) {
             SearchSourcePickerView()
+        }
+        .onAppear {
+            tmdbConfigured = RexTMDBConfig.isConfigured
+            tmdbImageProxy = RexTMDBConfig.imageProxyEnabled
         }
     }
 

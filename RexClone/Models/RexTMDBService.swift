@@ -1,0 +1,381 @@
+import Foundation
+
+// MARK: - TMDB 配置
+
+/// TMDB API 配置（UserDefaults 持久化）。
+/// 注意：`rex.tmdb.key` 与模块 JS 桥接的 `__nativeTmdbKey` 使用同一个键，
+/// 在这里保存后，订阅模块脚本里读取到的就是同一个 Key。
+enum RexTMDBConfig {
+    static let keyDefaultsKey = "rex.tmdb.key"
+    static let hostDefaultsKey = "rex.tmdb.host"
+    static let imageProxyDefaultsKey = "rex.tmdb.imageProxy"
+    static let defaultHost = "https://api.themoviedb.org"
+
+    static var apiKey: String {
+        (UserDefaults.standard.string(forKey: keyDefaultsKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static var host: String {
+        let raw = (UserDefaults.standard.string(forKey: hostDefaultsKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return normalizeHost(raw)
+    }
+
+    static var imageProxyEnabled: Bool {
+        UserDefaults.standard.bool(forKey: imageProxyDefaultsKey)
+    }
+
+    static var isConfigured: Bool { !apiKey.isEmpty }
+
+    /// 以 `eyJ` 开头的长字符串视为 TMDB v4 Read Access Token（走 Bearer 头），否则按 v3 API Key 处理
+    static var usesBearerToken: Bool {
+        let key = apiKey
+        return key.hasPrefix("eyJ") && key.count > 40
+    }
+
+    static var maskedKey: String {
+        let key = apiKey
+        guard !key.isEmpty else { return "" }
+        if key.count <= 8 { return String(repeating: "•", count: key.count) }
+        return String(key.prefix(4)) + "••••••" + String(key.suffix(4))
+    }
+
+    static func normalizeHost(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty { return defaultHost }
+        if !s.contains("://") { s = "https://" + s }
+        while s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
+
+    static func save(key: String, host: String, imageProxy: Bool) {
+        let defaults = UserDefaults.standard
+        defaults.set(key.trimmingCharacters(in: .whitespacesAndNewlines), forKey: keyDefaultsKey)
+        defaults.set(normalizeHost(host), forKey: hostDefaultsKey)
+        defaults.set(imageProxy, forKey: imageProxyDefaultsKey)
+    }
+
+    static func setImageProxy(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: imageProxyDefaultsKey)
+    }
+
+    static func clear() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: keyDefaultsKey)
+        defaults.removeObject(forKey: hostDefaultsKey)
+        defaults.removeObject(forKey: imageProxyDefaultsKey)
+    }
+}
+
+// MARK: - 错误
+
+enum RexTMDBError: LocalizedError {
+    case notConfigured
+    case unreachable
+    case rejected(Int)
+    case invalidResponse
+    case http(Int)
+    case decoding
+
+    var errorDescription: String? {
+        switch self {
+        case .notConfigured:
+            return "尚未配置 TMDB API Key"
+        case .unreachable:
+            return "无法连接到该 API 地址（DNS 解析、连接超时或 TLS 握手失败），请求没有得到服务器响应。中国大陆网络直连 api.themoviedb.org 可能不通，请检查网络或代理，或改填可访问的 API 地址。"
+        case .rejected(let code):
+            return "已连接到服务器，但请求被拒绝（HTTP \(code)）。请检查 API Key 与 API 地址是否正确。"
+        case .invalidResponse:
+            return "已连接到服务器，但返回的不是 TMDB 接口数据。请检查 API 地址是否正确。"
+        case .http(let code):
+            return "TMDB 请求失败（HTTP \(code)）"
+        case .decoding:
+            return "TMDB 数据解析失败"
+        }
+    }
+}
+
+// MARK: - 列表条目
+
+struct RexTMDBItem: Identifiable, Hashable {
+    let mediaType: String   // "movie" / "tv"
+    let tmdbID: Int
+    let title: String
+    let originalTitle: String
+    let year: String
+    let posterPath: String?
+    let backdropPath: String?
+    let overview: String
+    let voteAverage: Double
+    let genreIDs: [Int]
+
+    var id: String { "\(mediaType):\(tmdbID)" }
+    var isSeries: Bool { mediaType == "tv" }
+    var posterURL: String? { RexTMDBService.imageURL(path: posterPath, size: "w342") }
+    var backdropURL: String? { RexTMDBService.imageURL(path: backdropPath, size: "w780") }
+    var scoreText: String? { voteAverage > 0 ? String(format: "%.1f", voteAverage) : nil }
+    var yearText: String { year.isEmpty ? "—" : year }
+    var metaLine: String { [isSeries ? "剧集" : "电影", yearText].joined(separator: " · ") }
+}
+
+struct RexTMDBRawItem: Decodable {
+    let id: Int
+    let mediaType: String?
+    let title: String?
+    let name: String?
+    let originalTitle: String?
+    let originalName: String?
+    let posterPath: String?
+    let backdropPath: String?
+    let releaseDate: String?
+    let firstAirDate: String?
+    let overview: String?
+    let voteAverage: Double?
+    let genreIds: [Int]?
+
+    var resolvedType: String? {
+        if let t = mediaType {
+            return (t == "movie" || t == "tv") ? t : nil
+        }
+        if title != nil { return "movie" }
+        if name != nil { return "tv" }
+        return nil
+    }
+
+    var asItem: RexTMDBItem? {
+        guard let type = resolvedType else { return nil }
+        let nameValue = (title ?? name ?? originalTitle ?? originalName ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !nameValue.isEmpty else { return nil }
+        let date = releaseDate ?? firstAirDate ?? ""
+        return RexTMDBItem(
+            mediaType: type,
+            tmdbID: id,
+            title: nameValue,
+            originalTitle: originalTitle ?? originalName ?? "",
+            year: String(date.prefix(4)),
+            posterPath: posterPath,
+            backdropPath: backdropPath,
+            overview: overview ?? "",
+            voteAverage: voteAverage ?? 0,
+            genreIDs: genreIds ?? []
+        )
+    }
+}
+
+struct RexTMDBRawList: Decodable {
+    let results: [RexTMDBRawItem]
+}
+
+// MARK: - 详情
+
+struct RexTMDBGenre: Decodable, Hashable {
+    let id: Int?
+    let name: String
+}
+
+struct RexTMDBCast: Decodable, Identifiable {
+    let id: Int?
+    let name: String
+    let character: String?
+    let profilePath: String?
+
+    var profileURL: String? { RexTMDBService.imageURL(path: profilePath, size: "w185") }
+}
+
+struct RexTMDBCredits: Decodable {
+    let cast: [RexTMDBCast]?
+}
+
+struct RexTMDBRecommendations: Decodable {
+    let results: [RexTMDBRawItem]?
+}
+
+struct RexTMDBDetail: Decodable {
+    let id: Int
+    let title: String?
+    let name: String?
+    let originalTitle: String?
+    let originalName: String?
+    let overview: String?
+    let posterPath: String?
+    let backdropPath: String?
+    let releaseDate: String?
+    let firstAirDate: String?
+    let runtime: Int?
+    let episodeRunTime: [Int]?
+    let numberOfSeasons: Int?
+    let numberOfEpisodes: Int?
+    let voteAverage: Double?
+    let genres: [RexTMDBGenre]?
+    let credits: RexTMDBCredits?
+    let recommendations: RexTMDBRecommendations?
+
+    var displayTitle: String {
+        let v = (title ?? name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return v.isEmpty ? "未命名" : v
+    }
+
+    var originalNameText: String {
+        let v = (originalTitle ?? originalName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return v == displayTitle ? "" : v
+    }
+
+    var year: String { String((releaseDate ?? firstAirDate ?? "").prefix(4)) }
+
+    var runtimeMinutes: Int? {
+        if let r = runtime, r > 0 { return r }
+        if let r = episodeRunTime?.first, r > 0 { return r }
+        return nil
+    }
+
+    var genreLine: String {
+        (genres ?? []).map { $0.name }.filter { !$0.isEmpty }.joined(separator: " / ")
+    }
+
+    var scoreText: String? {
+        guard let v = voteAverage, v > 0 else { return nil }
+        return String(format: "%.1f", v)
+    }
+
+    var recommendationItems: [RexTMDBItem] {
+        (recommendations?.results ?? []).compactMap { $0.asItem }
+    }
+}
+
+// MARK: - 服务
+
+enum RexTMDBService {
+    static let language = "zh-CN"
+
+    // MARK: 请求
+
+    private static func request(
+        path: String,
+        query: [URLQueryItem] = [],
+        host: String? = nil,
+        key: String? = nil
+    ) async throws -> Data {
+        let keyValue = (key ?? RexTMDBConfig.apiKey).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyValue.isEmpty else { throw RexTMDBError.notConfigured }
+        let base = RexTMDBConfig.normalizeHost(host ?? RexTMDBConfig.host)
+        guard var comps = URLComponents(string: base + path) else { throw RexTMDBError.invalidResponse }
+        var items = query
+        let bearer = keyValue.hasPrefix("eyJ") && keyValue.count > 40
+        if !bearer {
+            items.append(URLQueryItem(name: "api_key", value: keyValue))
+        }
+        if !items.isEmpty { comps.queryItems = items }
+        guard let url = comps.url else { throw RexTMDBError.invalidResponse }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        if bearer {
+            req.setValue("Bearer \(keyValue)", forHTTPHeaderField: "Authorization")
+        }
+        req.timeoutInterval = 15
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: req)
+        } catch {
+            throw RexTMDBError.unreachable
+        }
+        guard let http = response as? HTTPURLResponse else { throw RexTMDBError.invalidResponse }
+        if http.statusCode == 401 || http.statusCode == 403 {
+            throw RexTMDBError.rejected(http.statusCode)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw RexTMDBError.http(http.statusCode)
+        }
+        return data
+    }
+
+    private static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        do {
+            return try decoder.decode(type, from: data)
+        } catch {
+            throw RexTMDBError.decoding
+        }
+    }
+
+    // MARK: 配置校验
+
+    /// 校验 API 地址与 Key：请求 /3/configuration 并确认返回 TMDB 结构（包含 images 字段）
+    static func testConnection(key: String, host: String) async throws {
+        let data = try await request(path: "/3/configuration", host: host, key: key)
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              obj["images"] != nil else {
+            throw RexTMDBError.invalidResponse
+        }
+    }
+
+    // MARK: 发现/搜索
+
+    static func search(_ query: String, page: Int = 1) async throws -> [RexTMDBItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        let data = try await request(path: "/3/search/multi", query: [
+            URLQueryItem(name: "query", value: q),
+            URLQueryItem(name: "language", value: language),
+            URLQueryItem(name: "include_adult", value: "false"),
+            URLQueryItem(name: "page", value: String(page))
+        ])
+        let decoded = try decode(RexTMDBRawList.self, from: data)
+        return decoded.results.compactMap { $0.asItem }
+    }
+
+    static func trending() async throws -> [RexTMDBItem] {
+        let data = try await request(path: "/3/trending/all/week", query: [
+            URLQueryItem(name: "language", value: language)
+        ])
+        let decoded = try decode(RexTMDBRawList.self, from: data)
+        return decoded.results.compactMap { $0.asItem }
+    }
+
+    static func popularMovies() async throws -> [RexTMDBItem] {
+        let data = try await request(path: "/3/movie/popular", query: [
+            URLQueryItem(name: "language", value: language),
+            URLQueryItem(name: "page", value: "1")
+        ])
+        let decoded = try decode(RexTMDBRawList.self, from: data)
+        return decoded.results.compactMap { $0.asItem }
+    }
+
+    static func popularTV() async throws -> [RexTMDBItem] {
+        let data = try await request(path: "/3/tv/popular", query: [
+            URLQueryItem(name: "language", value: language),
+            URLQueryItem(name: "page", value: "1")
+        ])
+        let decoded = try decode(RexTMDBRawList.self, from: data)
+        return decoded.results.compactMap { $0.asItem }
+    }
+
+    static func detail(mediaType: String, id: Int) async throws -> RexTMDBDetail {
+        let data = try await request(path: "/3/\(mediaType)/\(id)", query: [
+            URLQueryItem(name: "language", value: language),
+            URLQueryItem(name: "append_to_response", value: "credits,recommendations")
+        ])
+        return try decode(RexTMDBDetail.self, from: data)
+    }
+
+    // MARK: 图片
+
+    /// 组装 TMDB 图片地址；开启「通过代理加载图片」后改走 wsrv.nl 图片代理
+    static func imageURL(path: String?, size: String = "w342") -> String? {
+        guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let normalized = raw.hasPrefix("/") ? raw : "/" + raw
+        let direct = "https://image.tmdb.org/t/p/\(size)\(normalized)"
+        guard RexTMDBConfig.imageProxyEnabled else { return direct }
+        let encoded = direct.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? direct
+        return "https://wsrv.nl/?url=\(encoded)"
+    }
+}

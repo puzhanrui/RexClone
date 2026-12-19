@@ -11,11 +11,14 @@ final class RexSearchStore: ObservableObject {
     @Published private(set) var remoteHits: [DoubanHit] = []
     @Published private(set) var catHits: [CatSourceHit] = []
     @Published private(set) var widgetHits: [RexWidgetSearchHit] = []
+    /// TMDB 搜索结果（仅在配置了 TMDB API 后出现）
+    @Published private(set) var tmdbHits: [RexTMDBItem] = []
     /// 豆瓣 / 猫源首屏仍在搜索
     @Published private(set) var isSearching = false
     /// 猫源仍在搜索（用于首屏后的提示）
     @Published private(set) var isSearchingCat = false
     @Published private(set) var isSearchingModules = false
+    @Published private(set) var isSearchingTMDB = false
     @Published private(set) var searchError: String?
 
     /// 当前正在展示（或已完成）结果对应的搜索词
@@ -61,6 +64,21 @@ final class RexSearchStore: ObservableObject {
         start(q)
     }
 
+    /// TMDB 配置变更后清掉当前搜索状态，下一次进入搜索页时会带上/去掉 TMDB 重新搜索
+    func invalidateTMDB() {
+        tmdbHits = []
+        isSearchingTMDB = false
+        activeQuery = nil
+        pendingQuery = nil
+        debounceTask?.cancel()
+        debounceTask = nil
+        searchTask?.cancel()
+        searchTask = nil
+        isSearching = false
+        isSearchingCat = false
+        isSearchingModules = false
+    }
+
     private func reset() {
         searchTask?.cancel()
         searchTask = nil
@@ -71,9 +89,11 @@ final class RexSearchStore: ObservableObject {
         remoteHits = []
         catHits = []
         widgetHits = []
+        tmdbHits = []
         isSearching = false
         isSearchingCat = false
         isSearchingModules = false
+        isSearchingTMDB = false
         searchError = nil
     }
 
@@ -81,6 +101,7 @@ final class RexSearchStore: ObservableObject {
         case douban([DoubanHit]?)
         case cat([CatSourceHit])
         case modules([RexWidgetSearchHit])
+        case tmdb([RexTMDBItem])
     }
 
     private final class PartialThrottle {
@@ -106,13 +127,16 @@ final class RexSearchStore: ObservableObject {
         debounceTask = nil
         pendingQuery = nil
         activeQuery = q
+        let tmdbEnabled = RexTMDBConfig.isConfigured
         isSearching = true
         isSearchingCat = true
         isSearchingModules = true
+        isSearchingTMDB = tmdbEnabled
         searchError = nil
         remoteHits = []
         catHits = []
         widgetHits = []
+        tmdbHits = []
         let started = Date()
         RexLog.info(.search, "搜索 \"\(q)\" 开始")
         // 独立任务：离开搜索页（进入详情等）时不会被取消，返回时结果已经就绪
@@ -123,6 +147,7 @@ final class RexSearchStore: ObservableObject {
             var doubanCount = 0
             var catCount = 0
             var moduleCount = 0
+            var tmdbCount = 0
 
             await withTaskGroup(of: SearchEvent.self) { group in
                 group.addTask {
@@ -142,6 +167,12 @@ final class RexSearchStore: ObservableObject {
                         }
                     }
                     return .modules(modules)
+                }
+                if tmdbEnabled {
+                    group.addTask {
+                        let items = await Self.fetchTMDB(q)
+                        return .tmdb(items)
+                    }
                 }
 
                 var doubanDone = false
@@ -169,6 +200,11 @@ final class RexSearchStore: ObservableObject {
                         self.widgetHits = modules
                         self.isSearchingModules = false
                         RexLog.info(.search, "搜索 \"\(q)\" 模块: \(moduleCount) 条 · \(elapsed)ms")
+                    case .tmdb(let items):
+                        tmdbCount = items.count
+                        self.tmdbHits = items
+                        self.isSearchingTMDB = false
+                        RexLog.info(.search, "搜索 \"\(q)\" TMDB: \(tmdbCount) 条 · \(elapsed)ms")
                     }
                 }
             }
@@ -178,13 +214,25 @@ final class RexSearchStore: ObservableObject {
             self.isSearching = false
             self.isSearchingCat = false
             self.isSearchingModules = false
+            self.isSearchingTMDB = false
             let totalMs = Int(Date().timeIntervalSince(started) * 1000)
-            RexLog.info(.search, "搜索 \"\(q)\" 完成: 豆瓣 \(doubanCount) · 猫源 \(catCount) · 模块 \(moduleCount) · 总计 \(totalMs)ms")
-            if self.remoteHits.isEmpty && self.catHits.isEmpty && self.widgetHits.isEmpty {
+            RexLog.info(.search, "搜索 \"\(q)\" 完成: 豆瓣 \(doubanCount) · 猫源 \(catCount) · 模块 \(moduleCount) · TMDB \(tmdbCount) · 总计 \(totalMs)ms")
+            if self.remoteHits.isEmpty && self.catHits.isEmpty && self.widgetHits.isEmpty && self.tmdbHits.isEmpty {
                 self.searchError = "搜索失败，请检查网络后重试"
             } else {
                 self.searchError = nil
             }
+        }
+    }
+
+    private static func fetchTMDB(_ q: String) async -> [RexTMDBItem] {
+        do {
+            return try await RexTMDBService.search(q)
+        } catch {
+            if !Task.isCancelled {
+                RexLog.warn(.search, "TMDB 搜索失败 \"\(q)\": \(error.localizedDescription)")
+            }
+            return []
         }
     }
 

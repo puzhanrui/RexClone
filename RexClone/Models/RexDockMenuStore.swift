@@ -7,6 +7,7 @@ enum RexDiscoverSourceID: String, CaseIterable, Codable, Identifiable {
     case home
     case avdb
     case rex
+    case tmdb
 
     var id: String { rawValue }
 
@@ -15,6 +16,7 @@ enum RexDiscoverSourceID: String, CaseIterable, Codable, Identifiable {
         case .home: return "首页"
         case .avdb: return "AVDB"
         case .rex: return "Rex 首页"
+        case .tmdb: return "TMDB"
         }
     }
 
@@ -23,6 +25,7 @@ enum RexDiscoverSourceID: String, CaseIterable, Codable, Identifiable {
         case .home: return "house.fill"
         case .avdb: return "square.stack.3d.up.fill"
         case .rex: return "sparkles"
+        case .tmdb: return "film"
         }
     }
 
@@ -31,6 +34,7 @@ enum RexDiscoverSourceID: String, CaseIterable, Codable, Identifiable {
         case .home: return 0x2F6BFF
         case .avdb: return 0xF0A83C
         case .rex: return 0xE8557A
+        case .tmdb: return 0x01B4E4
         }
     }
 }

@@ -30,6 +30,8 @@ enum RexRoute: Equatable {
     case privacy
     case terms
     case remoteDetail(DoubanHit)
+    case tmdbSettings
+    case tmdbDetail(RexTMDBItem)
     case catDetail(CatSourceHit)
     case catSourceDetail(RexResource)
     case player(url: String, title: String)
@@ -131,6 +133,7 @@ struct RootView: View {
         case .home: DiscoverView()
         case .avdb: AVDBFeedView()
         case .rex: RexHomeFeedView()
+        case .tmdb: RexTMDBFeedView()
         }
     }
 
@@ -225,6 +228,10 @@ struct RootView: View {
             TextPageView(title: "使用条款", text: RexLegalText.terms)
         case .remoteDetail(let hit):
             RemoteDetailView(hit: hit)
+        case .tmdbSettings:
+            RexTMDBSettingsView()
+        case .tmdbDetail(let item):
+            RexTMDBDetailView(item: item)
         case .catDetail(let hit):
             CatDetailView(hit: hit)
         case .catSourceDetail(let resource):

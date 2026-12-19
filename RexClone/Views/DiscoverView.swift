@@ -23,6 +23,8 @@ struct DiscoverView: View {
                 AVDBFeedView()
             case .rex:
                 RexHomeFeedView()
+            case .tmdb:
+                RexTMDBFeedView()
             }
         }
     }

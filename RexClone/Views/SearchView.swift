@@ -233,7 +233,7 @@ struct SearchView: View {
     }
 
     private var showsNoResult: Bool {
-        isRemoteSearch && !store.isSearching && !store.isSearchingModules && store.searchError == nil && store.remoteHits.isEmpty && store.catHits.isEmpty && store.widgetHits.isEmpty
+        isRemoteSearch && !store.isSearching && !store.isSearchingModules && !store.isSearchingTMDB && store.searchError == nil && store.remoteHits.isEmpty && store.catHits.isEmpty && store.widgetHits.isEmpty && store.tmdbHits.isEmpty
     }
 
     var body: some View {
@@ -321,7 +321,7 @@ struct SearchView: View {
 
     @ViewBuilder
     private var remoteContent: some View {
-        if (store.isSearching || store.isSearchingModules) && store.remoteHits.isEmpty && store.catHits.isEmpty && store.widgetHits.isEmpty {
+        if (store.isSearching || store.isSearchingModules || store.isSearchingTMDB) && store.remoteHits.isEmpty && store.catHits.isEmpty && store.widgetHits.isEmpty && store.tmdbHits.isEmpty {
             VStack(spacing: 10) {
                 ProgressView()
                 Text("正在搜索…")
@@ -399,6 +399,18 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 18)
             }
+            if store.isSearchingTMDB && (!store.remoteHits.isEmpty || !store.catHits.isEmpty || !store.widgetHits.isEmpty) {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("TMDB 仍在搜索，结果稍后补充…")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                }
+                .padding(.horizontal, 18)
+            }
+            if !store.tmdbHits.isEmpty {
+                tmdbSection
+            }
             if !store.widgetHits.isEmpty {
                 moduleSection
             }
@@ -412,7 +424,7 @@ struct SearchView: View {
             if !remoteSeries.isEmpty {
                 remoteMediaSection(title: "电视剧", hits: remoteSeries, key: "series")
             }
-            if store.remoteHits.count > 0 && remoteMovies.isEmpty && remoteSeries.isEmpty && remotePeople.isEmpty && store.catHits.isEmpty && store.widgetHits.isEmpty {
+            if store.remoteHits.count > 0 && remoteMovies.isEmpty && remoteSeries.isEmpty && remotePeople.isEmpty && store.catHits.isEmpty && store.widgetHits.isEmpty && store.tmdbHits.isEmpty {
                 Text("当前筛选条件下没有结果")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(RexTheme.textSecondary)
@@ -426,6 +438,45 @@ struct SearchView: View {
         let all = store.widgetHits
         if isExpanded("module") || all.count <= collapsedLimit { return all }
         return Array(all.prefix(collapsedLimit))
+    }
+
+    private var visibleTMDbHits: [RexTMDBItem] {
+        let all = store.tmdbHits
+        if isExpanded("tmdb") || all.count <= collapsedLimit { return all }
+        return Array(all.prefix(collapsedLimit))
+    }
+
+    private var tmdbSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text("TMDB")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Text("\(store.tmdbHits.count)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(RexTheme.textSecondary)
+                Spacer()
+            }
+            .padding(.horizontal, 18)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(visibleTMDbHits) { item in
+                        Button {
+                            router.push(.tmdbDetail(item))
+                        } label: {
+                            RexTMDBCard(item: item)
+                        }
+                        .buttonStyle(RexPressStyle())
+                    }
+                }
+                .padding(.horizontal, 18)
+            }
+
+            if store.tmdbHits.count > collapsedLimit {
+                expandButton("tmdb", total: store.tmdbHits.count)
+            }
+        }
     }
 
     private var moduleSection: some View {
