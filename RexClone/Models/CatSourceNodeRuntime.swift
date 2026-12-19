@@ -34,6 +34,26 @@ final class CatSourceNodeRuntime {
     /// 把猫源脚本写入沙盒并交给 Node 运行，返回源自己页面的地址。
     /// - Parameter page: 指定入口路径（如站点设置固定用 `/website`）；为 nil 时使用源默认入口（豆儿 `/homepage`、唐三 `/website`）。
     func pageURL(sourceKey: String, script: String, page: String? = nil) async throws -> URL {
+        let started = try await prepareSource(sourceKey: sourceKey, script: script)
+        let requested = page?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let pagePath = requested.hasPrefix("/") ? requested : started.page
+        guard let pageURL = URL(string: "http://127.0.0.1:\(started.port)\(pagePath)") else {
+            throw NSError(domain: "CatSourceNode", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "猫源页面地址无效"
+            ])
+        }
+        RexLog.info(.cat, "猫源内置页 \(started.key)：端口 \(started.port) · 入口 \(pagePath)")
+        return pageURL
+    }
+
+    /// 只保证源服务已启动并返回 127.0.0.1 端口（详情页播放资源直接调用源自己的 /spider 搜索接口）。
+    func servicePort(sourceKey: String, script: String) async throws -> Int {
+        let started = try await prepareSource(sourceKey: sourceKey, script: script)
+        RexLog.info(.cat, "猫源资源节点 \(started.key)：端口 \(started.port)")
+        return started.port
+    }
+
+    private func prepareSource(sourceKey: String, script: String) async throws -> (key: String, port: Int, page: String) {
         let key = Self.sanitized(key: sourceKey)
         let root = rootDir
         let fileURL = root.appendingPathComponent("sources", isDirectory: true).appendingPathComponent(key, isDirectory: true)
@@ -73,22 +93,14 @@ final class CatSourceNodeRuntime {
                     NSLocalizedDescriptionKey: "猫源服务未返回监听端口"
                 ])
             }
-            let defaultPage = (obj["page"] as? String) ?? "/website"
-            let requested = page?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let pagePath = requested.hasPrefix("/") ? requested : defaultPage
-            guard let pageURL = URL(string: "http://127.0.0.1:\(port)\(pagePath)") else {
-                throw NSError(domain: "CatSourceNode", code: 3, userInfo: [
-                    NSLocalizedDescriptionKey: "猫源页面地址无效"
-                ])
-            }
+            let page = (obj["page"] as? String) ?? "/website"
             let tail = Self.tail(of: logURL, lines: 12)
-            RexLog.info(.cat, "猫源内置页 \(key)：端口 \(port) · 入口 \(pagePath)")
             if !tail.isEmpty {
                 for line in tail.split(separator: "\n").suffix(6) {
                     RexLog.debug(.cat, "猫源节点 › \(line)")
                 }
             }
-            return pageURL
+            return (key, port, page)
         } catch {
             let tail = Self.tail(of: logURL, lines: 20)
             if !tail.isEmpty {
