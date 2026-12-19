@@ -6,6 +6,7 @@ import AVKit
 struct CatDetailView: View {
     let hit: CatSourceHit
     @EnvironmentObject private var router: RexRouter
+    @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @State private var detail: CatSourceHit?
     @State private var didLoad = false
     @State private var isResolving = false
@@ -97,9 +98,28 @@ struct CatDetailView: View {
         }
     }
 
+    private var historyKey: String {
+        if let id = RexCatalog.matchID(title: current.title) { return "media:\(id)" }
+        return "title:\(RexTitleMatcher.normalize(current.title))"
+    }
+
+    private var matchedMediaID: String? {
+        RexCatalog.matchID(title: current.title)
+    }
+
     private func play(_ ep: CatSourceEpisode) {
         let title = "\(current.title) \(ep.name)"
         let index = current.episodes.firstIndex(where: { $0.id == ep.id })
+        let key = historyKey
+        // 同一集且有历史进度：直接续播已解析的地址
+        if let rec = historyStore.latest(mediaID: matchedMediaID, title: current.title),
+           rec.id == key,
+           !rec.isFinished,
+           rec.episodeIndex == index,
+           rec.streamURL.lowercased().hasPrefix("http") {
+            pushPlayer(url: rec.streamURL, title: title, index: index, ep: ep, startPosition: rec.position)
+            return
+        }
         if ep.url.hasPrefix("catvod|") {
             guard !isResolving else { return }
             isResolving = true
@@ -108,21 +128,33 @@ struct CatDetailView: View {
                 await MainActor.run {
                     isResolving = false
                     if let url = url {
-                        pushPlayer(url: url, title: title, index: index)
+                        pushPlayer(url: url, title: title, index: index, ep: ep, startPosition: 0)
                     }
                 }
             }
         } else {
-            pushPlayer(url: ep.url, title: title, index: index)
+            pushPlayer(url: ep.url, title: title, index: index, ep: ep, startPosition: 0)
         }
     }
 
-    private func pushPlayer(url: String, title: String, index: Int?) {
-        if let index = index, current.episodes.count > 1 {
-            router.push(.playerSeries(url: url, title: title, hit: current, episodes: current.episodes, index: index))
-        } else {
-            router.push(.player(url: url, title: title))
-        }
+    private func pushPlayer(url: String, title: String, index: Int?, ep: CatSourceEpisode, startPosition: Double) {
+        let spec = RexPlayerSpec(
+            url: url,
+            title: title,
+            mediaTitle: current.title,
+            headers: [],
+            historyKey: historyKey,
+            mediaID: matchedMediaID,
+            coverURL: current.pic,
+            episodeName: ep.name,
+            episodeIndex: index,
+            sourceName: current.sourceName,
+            startPosition: startPosition,
+            isLive: false,
+            hit: current,
+            episodes: current.episodes
+        )
+        router.push(.playerSpec(spec))
     }
 
     private var episodeGrid: some View {

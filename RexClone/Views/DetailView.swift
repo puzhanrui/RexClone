@@ -44,6 +44,7 @@ struct DetailView: View {
     @State private var selectedSeasonIndex = 0
     @State private var episodePage = 0
     @ObservedObject private var personalStore = RexPersonalStore.shared
+    @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @State private var toast: String?
     @State private var catHits: [CatSourceHit] = []
     @State private var catLoading = false
@@ -64,6 +65,12 @@ struct DetailView: View {
 
     private var liked: Bool { personalStore.isFavorite(item.id) }
     private var inWatchlist: Bool { personalStore.isWatchlisted(item.id) }
+
+    /// 有观看历史时，「立即播放」变成「继续播放」并带上进度
+    private var resumeRecord: RexWatchRecord? {
+        guard let rec = historyStore.latest(mediaID: item.id, title: item.title), !rec.streamURL.isEmpty else { return nil }
+        return rec
+    }
 
     private var seasons: [MediaSeason] { RexCatalog.seasons(for: item) }
     private var relatedItems: [RelatedTitle] { RexCatalog.related(for: item) }
@@ -290,14 +297,34 @@ struct DetailView: View {
                 switch result {
                 case .stream(let url, let headers):
                     detailSheet = nil
-                    let suffix = episode.episodeLabel.isEmpty || episode.episodeLabel == "正片" ? "" : " \(episode.episodeLabel)"
+                    let epName = episode.episodeLabel
+                    let suffix = epName.isEmpty || epName == "正片" ? "" : " \(epName)"
                     let title = "\(res.title)\(suffix)"
+                    // 同一部影片的同一集续播：读取上次进度；换集或已看完成从 0 开始
+                    var startPosition = 0.0
+                    if let rec = historyStore.latest(mediaID: item.id, title: item.title),
+                       !rec.isFinished,
+                       rec.sourceName == res.sourceName,
+                       rec.episodeName == epName {
+                        startPosition = rec.position
+                    }
+                    let spec = RexPlayerSpec(
+                        url: url,
+                        title: title,
+                        mediaTitle: item.title,
+                        headers: headers,
+                        historyKey: "media:\(item.id)",
+                        mediaID: item.id,
+                        coverURL: "",
+                        episodeName: epName,
+                        episodeIndex: episode.index,
+                        sourceName: res.sourceName,
+                        startPosition: startPosition,
+                        isLive: false,
+                        episodes: []
+                    )
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        if headers.isEmpty {
-                            router.push(.player(url: url, title: title))
-                        } else {
-                            router.push(.playerWithHeaders(url: url, title: title, headers: headers))
-                        }
+                        router.push(.playerSpec(spec))
                     }
                 case .web(let urlString):
                     guard let url = URL(string: urlString) else {
@@ -385,18 +412,27 @@ struct DetailView: View {
                 switch result {
                 case .stream(let url, let headers):
                     let title = "\(channel.title) · 直播"
+                    let spec = RexPlayerSpec(
+                        url: url,
+                        title: title,
+                        mediaTitle: channel.title,
+                        headers: headers,
+                        historyKey: nil,
+                        mediaID: nil,
+                        coverURL: channel.pic,
+                        episodeName: "直播",
+                        episodeIndex: nil,
+                        sourceName: channel.site.sourceName,
+                        startPosition: 0,
+                        isLive: true,
+                        episodes: []
+                    )
                     if hadSheet {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                            if headers.isEmpty {
-                                router.push(.player(url: url, title: title))
-                            } else {
-                                router.push(.playerWithHeaders(url: url, title: title, headers: headers))
-                            }
+                            router.push(.playerSpec(spec))
                         }
-                    } else if headers.isEmpty {
-                        router.push(.player(url: url, title: title))
                     } else {
-                        router.push(.playerWithHeaders(url: url, title: title, headers: headers))
+                        router.push(.playerSpec(spec))
                     }
                 case .web(let urlString):
                     guard let url = URL(string: urlString) else {
@@ -456,33 +492,79 @@ struct DetailView: View {
         .padding(.top, 8)
     }
 
+    private var playButtonTitle: String {
+        if resumeRecord != nil { return "继续播放" }
+        if panItems.isEmpty && catHits.isEmpty && liveSites.isEmpty && liveChannels.isEmpty {
+            return (catLoading || widgetLoading || playResLoading || liveLoading) ? "正在加载资源…" : "未加载到相关资源"
+        }
+        return "立即播放"
+    }
+
+    private func resumeSubtitle(_ rec: RexWatchRecord) -> String {
+        let ep = rec.episodeBadge
+        let progress = rec.isFinished ? "已看完 · 重新播放" : rec.progressText
+        return [ep, progress].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func playDefault() {
+        if let first = panItems.first {
+            switch first.kind {
+            case .catSource:
+                if let res = first.catResource { openResource(res) }
+            case .module:
+                if let hit = first.moduleHit { router.push(.widgetItem(hit.widgetURL, hit.item)) }
+            }
+        } else if let first = liveChannels.first {
+            playLive(first)
+        } else if let first = liveSites.first {
+            detailSheet = .liveSite(first)
+        } else if let first = catHits.first {
+            router.push(.catDetail(first))
+        } else {
+            showToast((catLoading || widgetLoading || playResLoading || liveLoading) ? "正在加载资源…" : "暂无可用资源")
+        }
+    }
+
+    private func resumeFromHistory(_ rec: RexWatchRecord) {
+        guard resolvingResourceID == nil else { return }
+        resolvingResourceID = "resume-\(rec.id)"
+        Task {
+            let spec = await RexPlaybackLauncher.resumeSpec(for: rec, mediaIDFallback: item.id)
+            await MainActor.run {
+                resolvingResourceID = nil
+                if let spec = spec {
+                    router.push(.playerSpec(spec))
+                } else {
+                    showToast("续播地址已失效，请重新选择资源")
+                }
+            }
+        }
+    }
+
     private var actionRow: some View {
         HStack(spacing: 10) {
             Button {
-                if let first = panItems.first {
-                    switch first.kind {
-                    case .catSource:
-                        if let res = first.catResource { openResource(res) }
-                    case .module:
-                        if let hit = first.moduleHit { router.push(.widgetItem(hit.widgetURL, hit.item)) }
-                    }
-                } else if let first = liveChannels.first {
-                    playLive(first)
-                } else if let first = liveSites.first {
-                    detailSheet = .liveSite(first)
-                } else if let first = catHits.first {
-                    router.push(.catDetail(first))
+                if let rec = resumeRecord {
+                    resumeFromHistory(rec)
                 } else {
-                    showToast((catLoading || widgetLoading || playResLoading || liveLoading) ? "正在加载资源…" : "暂无可用资源")
+                    playDefault()
                 }
             } label: {
-                Text((panItems.isEmpty && catHits.isEmpty && liveSites.isEmpty && liveChannels.isEmpty) ? ((catLoading || widgetLoading || playResLoading || liveLoading) ? "正在加载资源…" : "未加载到相关资源") : "立即播放")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .padding(.horizontal, 18)
-                    .frame(height: 52)
-                    .frame(maxWidth: .infinity)
-                    .background(Capsule().fill(Color.white.opacity(0.55)))
+                VStack(spacing: 1) {
+                    Text(playButtonTitle)
+                        .font(.system(size: 17, weight: .bold))
+                    if let rec = resumeRecord {
+                        Text(resumeSubtitle(rec))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .opacity(0.68)
+                            .lineLimit(1)
+                    }
+                }
+                .foregroundColor(RexTheme.textPrimary)
+                .padding(.horizontal, 14)
+                .frame(height: 52)
+                .frame(maxWidth: .infinity)
+                .background(Capsule().fill(Color.white.opacity(0.55)))
             }
             .buttonStyle(RexPressStyle())
 

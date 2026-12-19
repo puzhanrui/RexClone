@@ -8,6 +8,10 @@ struct RexDockMenuOverlay: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var discoverStore = RexDiscoverStore.shared
     @ObservedObject private var menuStore = RexDockMenuStore.shared
+    @ObservedObject private var historyStore = RexWatchHistoryStore.shared
+    @ObservedObject private var personalStore = RexPersonalStore.shared
+    @ObservedObject private var downloadManager = RexDownloadManager.shared
+    @ObservedObject private var reminderStore = RexCalendarReminderStore.shared
     @State private var showManage = false
 
     var body: some View {
@@ -37,7 +41,7 @@ struct RexDockMenuOverlay: View {
             if !menuStore.visibleOpenEntries.isEmpty {
                 sectionLabel("打开")
                 ForEach(menuStore.visibleOpenEntries) { entry in
-                    menuRow(icon: entry.symbol, title: entry.title) {
+                    menuRow(icon: entry.symbol, title: entry.title, badge: openEntryBadge(entry)) {
                         open(entry)
                     }
                 }
@@ -117,7 +121,24 @@ struct RexDockMenuOverlay: View {
             .padding(.bottom, 4)
     }
 
-    private func menuRow(icon: String, title: String, action: @escaping () -> Void) -> some View {
+    private func openEntryBadge(_ entry: RexDockOpenEntry) -> String? {
+        let count: Int
+        switch entry {
+        case .watching:
+            count = historyStore.records.filter { !$0.isLive }.count
+        case .watchlist:
+            count = personalStore.watchlistItems.count
+        case .favorites:
+            count = personalStore.favoriteItems.count
+        case .downloads:
+            count = downloadManager.tasks.count
+        case .calendar:
+            count = reminderStore.items.count
+        }
+        return count > 0 ? "\(count)" : nil
+    }
+
+    private func menuRow(icon: String, title: String, badge: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
@@ -128,6 +149,14 @@ struct RexDockMenuOverlay: View {
                     .font(.rex(15.5, .medium))
                     .foregroundColor(.primary)
                 Spacer(minLength: 0)
+                if let badge = badge {
+                    Text(badge)
+                        .font(.rex(11.5, .semibold))
+                        .foregroundColor(.primary.opacity(0.7))
+                        .padding(.horizontal, 7)
+                        .frame(height: 20)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
             }
             .padding(.horizontal, 16)
             .frame(height: 42)

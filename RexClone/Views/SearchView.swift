@@ -101,7 +101,10 @@ struct SearchView: View {
     @State private var genreFilter = "不限"
     @State private var yearFilter = "不限"
     @State private var recentIDs: [String] = ["fanren", "doupo", "avengers5", "dune2", "interstellar"]
+    @State private var expandedSections: Set<String> = []
     @FocusState private var searchFocused: Bool
+
+    private let collapsedLimit = 8
 
     private let typeOptions = ["不限", "电影", "剧集"]
 
@@ -238,6 +241,41 @@ struct SearchView: View {
         .task(id: trimmedQuery) {
             store.searchIfNeeded(trimmedQuery)
         }
+        .onChange(of: trimmedQuery) { _ in
+            expandedSections = []
+        }
+    }
+
+    private func isExpanded(_ key: String) -> Bool { expandedSections.contains(key) }
+
+    private func toggleExpanded(_ key: String) {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            if expandedSections.contains(key) {
+                expandedSections.remove(key)
+            } else {
+                expandedSections.insert(key)
+            }
+        }
+    }
+
+    private func expandButton(_ key: String, total: Int, unit: String = "条") -> some View {
+        let expanded = isExpanded(key)
+        return Button {
+            toggleExpanded(key)
+        } label: {
+            HStack(spacing: 4) {
+                Text(expanded ? "收起" : "展开全部 \(total) \(unit)")
+                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+            }
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundColor(RexTheme.textPrimary.opacity(0.8))
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(Capsule().fill(Color.white.opacity(0.55)))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 18)
     }
 
     @ViewBuilder
@@ -311,6 +349,15 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 18)
             }
+            if store.isSearching && store.isSearchingCat && (!store.widgetHits.isEmpty || !store.remoteHits.isEmpty) {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("猫源仍在搜索，结果稍后补充…")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                }
+                .padding(.horizontal, 18)
+            }
             if !store.widgetHits.isEmpty {
                 moduleSection
             }
@@ -319,10 +366,10 @@ struct SearchView: View {
             }
             remotePeopleSection
             if !remoteMovies.isEmpty {
-                remoteMediaSection(title: "电影", hits: remoteMovies)
+                remoteMediaSection(title: "电影", hits: remoteMovies, key: "movie")
             }
             if !remoteSeries.isEmpty {
-                remoteMediaSection(title: "电视剧", hits: remoteSeries)
+                remoteMediaSection(title: "电视剧", hits: remoteSeries, key: "series")
             }
             if store.remoteHits.count > 0 && remoteMovies.isEmpty && remoteSeries.isEmpty && remotePeople.isEmpty && store.catHits.isEmpty && store.widgetHits.isEmpty {
                 Text("当前筛选条件下没有结果")
@@ -332,6 +379,12 @@ struct SearchView: View {
                     .padding(.top, 30)
             }
         }
+    }
+
+    private var visibleModuleHits: [RexWidgetSearchHit] {
+        let all = store.widgetHits
+        if isExpanded("module") || all.count <= collapsedLimit { return all }
+        return Array(all.prefix(collapsedLimit))
     }
 
     private var moduleSection: some View {
@@ -348,32 +401,36 @@ struct SearchView: View {
             .padding(.horizontal, 18)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(store.widgetHits) { hit in
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(visibleModuleHits) { hit in
                         Button {
                             router.push(.widgetItem(hit.widgetURL, hit.item))
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 RexRemoteImage(urlString: hit.item.imageURL)
-                                    .frame(width: 112, height: 160)
+                                    .frame(width: 106, height: 150)
                                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 Text(hit.item.displayTitle)
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundColor(RexTheme.textPrimary)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
-                                    .frame(width: 112, alignment: .leading)
+                                    .frame(width: 106, alignment: .leading)
                                 Text(hit.widgetTitle)
                                     .font(.system(size: 10.5, weight: .regular))
                                     .foregroundColor(RexTheme.textSecondary)
                                     .lineLimit(1)
-                                    .frame(width: 112, alignment: .leading)
+                                    .frame(width: 106, alignment: .leading)
                             }
                         }
                         .buttonStyle(RexPressStyle())
                     }
                 }
                 .padding(.horizontal, 18)
+            }
+
+            if store.widgetHits.count > collapsedLimit {
+                expandButton("module", total: store.widgetHits.count)
             }
         }
     }
@@ -387,8 +444,8 @@ struct SearchView: View {
                     .foregroundColor(RexTheme.textPrimary)
                     .padding(.horizontal, 18)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 22) {
-                        ForEach(remotePeople) { hit in
+                    LazyHStack(alignment: .top, spacing: 22) {
+                        ForEach(Array(remotePeople.prefix(10))) { hit in
                             Button {
                                 openDouban(hit)
                             } label: {
@@ -422,19 +479,24 @@ struct SearchView: View {
         }
     }
 
-    private func remoteMediaSection(title: String, hits: [DoubanHit]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private func remoteMediaSection(title: String, hits: [DoubanHit], key: String) -> some View {
+        let expanded = isExpanded(key)
+        let shown = expanded ? hits : Array(hits.prefix(collapsedLimit))
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 Text(title)
                     .font(.system(size: 19, weight: .bold))
                     .foregroundColor(RexTheme.textPrimary)
+                Text("\(hits.count)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(RexTheme.textSecondary)
                 Spacer()
             }
             .padding(.horizontal, 18)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(hits) { hit in
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(shown) { hit in
                         Button {
                             router.push(.remoteDetail(hit))
                         } label: {
@@ -445,7 +507,17 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 18)
             }
+
+            if hits.count > collapsedLimit {
+                expandButton(key, total: hits.count)
+            }
         }
+    }
+
+    private var visibleCatHits: [CatSourceHit] {
+        let all = store.catHits
+        if isExpanded("cat") || all.count <= 6 { return all }
+        return Array(all.prefix(6))
     }
 
     private var catSection: some View {
@@ -462,8 +534,8 @@ struct SearchView: View {
             .padding(.horizontal, 18)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(store.catHits) { hit in
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(visibleCatHits) { hit in
                         Button {
                             router.push(.catDetail(hit))
                         } label: {
@@ -473,6 +545,10 @@ struct SearchView: View {
                     }
                 }
                 .padding(.horizontal, 18)
+            }
+
+            if store.catHits.count > 6 {
+                expandButton("cat", total: store.catHits.count)
             }
         }
     }
@@ -589,7 +665,7 @@ struct SearchView: View {
             .padding(.horizontal, 18)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
+                LazyHStack(spacing: 14) {
                     ForEach(items) { item in
                         Button {
                             router.push(.detail(item.id))

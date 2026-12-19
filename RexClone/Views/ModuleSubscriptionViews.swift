@@ -939,6 +939,46 @@ struct ModuleWidgetItemView: View {
     private var widget: RexSubscriptionWidget? { store.widget(forURL: widgetURL) }
     private var episodes: [RexWidgetItem] { item.children }
 
+    private var matchedMediaID: String? { RexCatalog.matchID(title: item.displayTitle) }
+
+    private var historyKey: String {
+        if let id = matchedMediaID { return "media:\(id)" }
+        return "title:\(RexTitleMatcher.normalize(item.displayTitle))"
+    }
+
+    private var historyEpisodes: [CatSourceEpisode] {
+        episodes.enumerated().map { idx, ep in
+            CatSourceEpisode(id: episodeKey(ep), name: episodeTitle(ep, index: idx), url: ep.videoUrl)
+        }
+    }
+
+    private func resumeStart(episodeIndex: Int?, episodeName: String) -> Double {
+        guard let rec = RexWatchHistoryStore.shared.latest(mediaID: matchedMediaID, title: item.displayTitle),
+              !rec.isFinished,
+              rec.episodeIndex == episodeIndex,
+              rec.episodeName == episodeName else { return 0 }
+        return rec.position
+    }
+
+    private func pushPlayer(url: String, displayTitle: String, headers: [String: String], episodeName: String?, episodeIndex: Int?, startPosition: Double = 0) {
+        let spec = RexPlayerSpec(
+            url: url,
+            title: displayTitle,
+            mediaTitle: item.displayTitle,
+            headers: headers,
+            historyKey: historyKey,
+            mediaID: matchedMediaID,
+            coverURL: item.imageURL,
+            episodeName: episodeName,
+            episodeIndex: episodeIndex,
+            sourceName: widget?.title ?? "",
+            startPosition: startPosition,
+            isLive: false,
+            episodes: historyEpisodes
+        )
+        router.push(.playerSpec(spec))
+    }
+
     var body: some View {
         ZStack {
             RexPageBackground()
@@ -958,7 +998,7 @@ struct ModuleWidgetItemView: View {
 
                     if !item.videoUrl.isEmpty {
                         Button {
-                            router.push(.player(url: item.videoUrl, title: item.displayTitle))
+                            pushPlayer(url: item.videoUrl, displayTitle: item.displayTitle, headers: [:], episodeName: nil, episodeIndex: nil)
                         } label: {
                             Text("立即播放")
                                 .font(.rex(15, .semibold))
@@ -1022,7 +1062,7 @@ struct ModuleWidgetItemView: View {
                         VStack(spacing: 8) {
                             ForEach(resources) { res in
                                 Button {
-                                    router.push(.playerWithHeaders(url: res.url, title: res.name, headers: res.customHeaders))
+                                    pushPlayer(url: res.url, displayTitle: "\(item.displayTitle) · \(res.name)", headers: res.customHeaders, episodeName: nil, episodeIndex: nil)
                                 } label: {
                                     HStack(spacing: 12) {
                                         Image(systemName: "play.circle.fill")
@@ -1145,7 +1185,16 @@ struct ModuleWidgetItemView: View {
     private func play(episode ep: RexWidgetItem, index: Int) async {
         let title = episodeTitle(ep, index: index)
         if !ep.videoUrl.isEmpty {
-            router.push(.player(url: ep.videoUrl, title: title))
+            pushPlayer(url: ep.videoUrl, displayTitle: "\(item.displayTitle) · \(title)", headers: [:], episodeName: title, episodeIndex: index, startPosition: resumeStart(episodeIndex: index, episodeName: title))
+            return
+        }
+        // 同一集已有历史进度：直接用上次解析出的播放地址续播，不必重新解析
+        if let rec = RexWatchHistoryStore.shared.latest(mediaID: matchedMediaID, title: item.displayTitle),
+           !rec.isFinished,
+           rec.episodeIndex == index,
+           rec.episodeName == title,
+           rec.streamURL.lowercased().hasPrefix("http") {
+            pushPlayer(url: rec.streamURL, displayTitle: "\(item.displayTitle) · \(title)", headers: rec.headers, episodeName: title, episodeIndex: index, startPosition: rec.position)
             return
         }
         guard let widget = widget else {
@@ -1183,11 +1232,14 @@ struct ModuleWidgetItemView: View {
             if let first = list.first, !first.url.isEmpty {
                 RexLog.info(.module, "播放源就绪 \(widget.title) · \(title): \(list.count) 个 · \(first.url.prefix(70))")
                 // 选集后直接起播首个线路，其余线路在页面下方「播放源」里切换
-                router.push(.playerWithHeaders(
+                pushPlayer(
                     url: first.url,
-                    title: "\(item.displayTitle) · \(title)",
-                    headers: first.customHeaders
-                ))
+                    displayTitle: "\(item.displayTitle) · \(title)",
+                    headers: first.customHeaders,
+                    episodeName: title,
+                    episodeIndex: index,
+                    startPosition: resumeStart(episodeIndex: index, episodeName: title)
+                )
             } else {
                 RexLog.warn(.module, "没有获取到播放地址 \(widget.title) · \(title)")
                 showToast("没有获取到播放地址")

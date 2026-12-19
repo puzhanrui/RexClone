@@ -3,10 +3,12 @@ import SwiftUI
 struct DiscoverView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var discoverStore = RexDiscoverStore.shared
+    @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @State private var heroIndex: Int = 0
     @State private var dragOffset: CGFloat = 0
     @State private var toast: String?
     @State private var didStartRotate = false
+    @State private var resuming = false
 
     private let heroes = RexCatalog.heroItems
     private let treending = RexCatalog.trending
@@ -189,42 +191,116 @@ struct DiscoverView: View {
 
     // MARK: - Continue watching
 
+    private var continueRecords: [RexWatchRecord] {
+        Array(historyStore.records.filter { !$0.isLive && !$0.streamURL.isEmpty }.prefix(8))
+    }
+
     private var continueSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button {
-                router.push(.detail(firstWatching.item.id))
-            } label: {
-                HStack {
-                    Text("继续观看")
-                        .font(.system(size: 21, weight: .bold))
-                        .foregroundColor(.white)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.9))
+            HStack(spacing: 8) {
+                Text("继续观看")
+                    .font(.system(size: 21, weight: .bold))
+                    .foregroundColor(.white)
+                if !continueRecords.isEmpty {
+                    Text("\(continueRecords.count)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.85))
+                        .padding(.horizontal, 7)
+                        .frame(height: 20)
+                        .background(Capsule().fill(Color.white.opacity(0.18)))
+                }
+                Spacer()
+                if !continueRecords.isEmpty {
+                    Button {
+                        router.push(.history)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("全部")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundColor(.white.opacity(0.85))
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(Capsule().fill(Color.white.opacity(0.16)))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .buttonStyle(.plain)
             .padding(.horizontal, 22)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(RexCatalog.continueWatching) { item in
-                        Button {
-                            router.push(.detail(item.item.id))
-                        } label: {
-                            WatchProgressCard(item: item)
+            if continueRecords.isEmpty {
+                Button {
+                    router.push(.search)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.9))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("还没有观看记录")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundColor(.white)
+                            Text("去搜索一部想看的影片，播放后会自动记录进度")
+                                .font(.system(size: 11.5, weight: .regular))
+                                .foregroundColor(.white.opacity(0.65))
+                                .lineLimit(2)
                         }
-                        .buttonStyle(RexPressStyle())
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.7))
                     }
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color.white.opacity(0.12))
+                    )
+                    .padding(.horizontal, 22)
                 }
-                .padding(.horizontal, 22)
+                .buttonStyle(.plain)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 14) {
+                        ForEach(continueRecords) { rec in
+                            Button {
+                                resume(rec)
+                            } label: {
+                                WatchProgressCard(record: rec)
+                            }
+                            .buttonStyle(RexPressStyle())
+                        }
+                    }
+                    .padding(.horizontal, 22)
+                }
             }
         }
     }
 
-    private var firstWatching: WatchItem {
-        RexCatalog.continueWatching.first ?? WatchItem(id: "cw", item: currentHero, progress: 0.3, progressText: "看到 06:18", episodeText: "第 1 集")
+    private func resume(_ rec: RexWatchRecord) {
+        guard !resuming else { return }
+        resuming = true
+        Task {
+            let spec = await RexPlaybackLauncher.resumeSpec(for: rec)
+            await MainActor.run {
+                resuming = false
+                if let spec = spec {
+                    router.push(.playerSpec(spec))
+                } else {
+                    showToast("续播地址已失效，可从头重新搜索播放")
+                }
+            }
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation(.easeOut(duration: 0.2)) { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            withAnimation(.easeIn(duration: 0.2)) {
+                if toast == text { toast = nil }
+            }
+        }
     }
 
     // MARK: - Trending
@@ -282,37 +358,54 @@ struct DiscoverView: View {
 // MARK: - Watch progress card
 
 struct WatchProgressCard: View {
-    let item: WatchItem
+    let record: RexWatchRecord
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            RexArt(name: item.item.art, contentMode: .fill)
-                .frame(width: 300, height: 170)
-                .clipped()
+            Group {
+                if let art = record.displayArtName {
+                    RexArt(name: art, contentMode: .fill)
+                } else {
+                    RexRemoteImage(urlString: record.displayCoverURL)
+                }
+            }
+            .frame(width: 300, height: 170)
+            .clipped()
+
             LinearGradient(
-                colors: [Color.black.opacity(0), Color.black.opacity(0.72)],
+                colors: [Color.black.opacity(0), Color.black.opacity(0.78)],
                 startPoint: .center,
                 endPoint: .bottom
             )
+
             VStack(alignment: .leading, spacing: 8) {
                 Spacer()
-                Text(item.item.title)
+                Text(record.title)
                     .font(.system(size: 16, weight: .bold))
                     .foregroundColor(.white)
                     .lineLimit(1)
                 HStack(spacing: 8) {
-                    Text(item.progressText)
+                    Image(systemName: record.isFinished ? "checkmark.circle.fill" : "play.circle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.92))
+                    Text(record.progressText)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(.white.opacity(0.92))
-                    Text(item.episodeText)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.white.opacity(0.7))
+                    if !record.episodeBadge.isEmpty {
+                        Text(record.episodeBadge)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.85))
+                            .padding(.horizontal, 6)
+                            .frame(height: 18)
+                            .background(Capsule().fill(Color.white.opacity(0.2)))
+                            .lineLimit(1)
+                    }
                 }
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.white.opacity(0.28))
                         Capsule().fill(Color.white)
-                            .frame(width: max(6, geo.size.width * item.progress))
+                            .frame(width: max(6, geo.size.width * CGFloat(record.progress)))
                     }
                 }
                 .frame(height: 3.5)

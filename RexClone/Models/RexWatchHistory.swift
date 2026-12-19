@@ -1,0 +1,374 @@
+import Foundation
+#if canImport(Combine)
+import Combine
+#endif
+
+// MARK: - 标题归一化
+
+enum RexTitleMatcher {
+    /// 去掉空白、标点，统一小写，便于跨猫源 / 模块 / 目录匹配同一部影片
+    static func normalize(_ raw: String) -> String {
+        var out = ""
+        out.reserveCapacity(raw.count)
+        for ch in raw.lowercased() {
+            if ch.isLetter || ch.isNumber {
+                out.append(ch)
+            }
+        }
+        return out
+    }
+
+    /// 影片主标题：去掉「第X集 / 第X话」等尾巴，用于显示与匹配
+    static func baseTitle(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let patterns = [
+            "\\s*第\\s*[0-9一二三四五六七八九十百千零两]+\\s*[集话期季部]\\s*$",
+            "\\s*EP?\\s*[0-9]+\\s*$",
+            "\\s*[\\-–—]\\s*[0-9]+\\s*$"
+        ]
+        for p in patterns {
+            if let regex = try? NSRegularExpression(pattern: p, options: [.caseInsensitive]) {
+                let ns = s as NSString
+                if let m = regex.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) {
+                    s = ns.replacingCharacters(in: m.range, with: "")
+                }
+            }
+        }
+        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? raw : trimmed
+    }
+}
+
+extension RexCatalog {
+    /// 把猫源 / 模块返回的标题对应到本地目录条目（用于「在看」历史与详情页「继续播放」打通）
+    static func matchID(title: String) -> String? {
+        let norm = RexTitleMatcher.normalize(title)
+        guard norm.count >= 2 else { return nil }
+        if let exact = all.first(where: { RexTitleMatcher.normalize($0.title) == norm }) {
+            return exact.id
+        }
+        // 包含匹配：取最长的候选（例如「凡人修仙传205集4K」→「凡人修仙传」）
+        var best: (id: String, len: Int)?
+        for item in all {
+            let t = RexTitleMatcher.normalize(item.title)
+            guard t.count >= 2 else { continue }
+            if norm.contains(t) || (norm.count >= 3 && t.contains(norm)) {
+                if best == nil || t.count > (best?.len ?? 0) {
+                    best = (item.id, t.count)
+                }
+            }
+        }
+        return best?.id
+    }
+}
+
+// MARK: - 播放历史模型
+
+struct RexHistoryEpisode: Codable, Hashable {
+    var id: String
+    var name: String
+    var url: String
+}
+
+/// 猫源结果的轻量快照：用于历史续播时重新解析 `catvod|` 播放地址
+struct RexHistoryHit: Codable, Hashable {
+    var sourceName: String
+    var endpoint: String
+    var vodID: String
+    var title: String
+    var pic: String
+    var year: String
+    var genre: String
+    var remarks: String
+    var actor: String
+    var director: String
+    var content: String
+    var playFrom: String
+    var episodes: [RexHistoryEpisode]
+
+    init(_ hit: CatSourceHit) {
+        sourceName = hit.sourceName
+        endpoint = hit.endpoint
+        vodID = hit.vodID
+        title = hit.title
+        pic = hit.pic
+        year = hit.year
+        genre = hit.genre
+        remarks = hit.remarks
+        actor = hit.actor
+        director = hit.director
+        content = hit.content
+        playFrom = hit.playFrom
+        episodes = hit.episodes.map { RexHistoryEpisode(id: $0.id, name: $0.name, url: $0.url) }
+    }
+
+    var asHit: CatSourceHit {
+        CatSourceHit(
+            id: "\(sourceName)|\(endpoint)|\(vodID)|\(title)",
+            sourceName: sourceName,
+            endpoint: endpoint,
+            vodID: vodID,
+            title: title,
+            pic: pic,
+            year: year,
+            genre: genre,
+            remarks: remarks,
+            actor: actor,
+            director: director,
+            content: content,
+            playFrom: playFrom,
+            episodes: episodes.map { CatSourceEpisode(id: $0.id, name: $0.name, url: $0.url) }
+        )
+    }
+}
+
+/// 一条观看记录（按影片聚合，记录最近一次播放的集数与进度）
+struct RexWatchRecord: Codable, Identifiable, Hashable {
+    var id: String
+    var mediaID: String?
+    var title: String
+    var episodeName: String
+    var episodeIndex: Int?
+    var coverURL: String
+    var streamURL: String
+    var headers: [String: String]
+    var position: Double
+    var duration: Double
+    var sourceName: String
+    var updatedAt: Date
+    var episodes: [RexHistoryEpisode]
+    var hit: RexHistoryHit?
+    var isLive: Bool
+
+    var progress: Double {
+        guard duration > 1 else { return 0 }
+        return min(1, max(0, position / duration))
+    }
+
+    var isFinished: Bool {
+        duration > 5 && position >= duration - 5
+    }
+
+    var progressText: String {
+        if isFinished { return "已看完" }
+        if position > 1 { return "看到 \(Self.formatTime(position))" }
+        return "刚开始看"
+    }
+
+    var episodeBadge: String {
+        episodeName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var catalogItem: MediaItem? {
+        if let mediaID = mediaID, let item = RexCatalog.all.first(where: { $0.id == mediaID }) {
+            return item
+        }
+        return nil
+    }
+
+    /// 封面：目录条目用本地海报；猫源 / 模块用远程图片地址
+    var displayArtName: String? { catalogItem?.art ?? catalogItem?.poster }
+    var displayCoverURL: String? {
+        if catalogItem != nil { return nil }
+        return coverURL.isEmpty ? nil : coverURL
+    }
+
+    static func formatTime(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "00:00" }
+        let total = Int(seconds)
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+        return String(format: "%02d:%02d", m, s)
+    }
+}
+
+/// 观看历史持久化：播放器实时写入进度，详情页 / 发现页 / 我的 / 在看页统一读取
+final class RexWatchHistoryStore: ObservableObject {
+    static let shared = RexWatchHistoryStore()
+
+    @Published private(set) var records: [RexWatchRecord] = []
+
+    private let keyRecords = "rex.watchHistory.v2"
+    private let maxRecords = 60
+
+    private init() {
+        load()
+    }
+
+    /// 写入 / 更新一条播放进度
+    func record(_ newRecord: RexWatchRecord) {
+        var rec = newRecord
+        rec.title = rec.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rec.id.isEmpty, !rec.isLive else { return }
+        rec.updatedAt = Date()
+        if let idx = records.firstIndex(where: { $0.id == rec.id }) {
+            let old = records[idx]
+            let restarted = rec.position + 5 < old.position
+            let switched = rec.streamURL != old.streamURL || rec.episodeIndex != old.episodeIndex || rec.episodeName != old.episodeName
+            records[idx] = rec
+            if restarted || switched {
+                records.remove(at: idx)
+                records.insert(rec, at: 0)
+            }
+        } else {
+            records.insert(rec, at: 0)
+        }
+        if records.count > maxRecords {
+            records = Array(records.prefix(maxRecords))
+        }
+        persist()
+    }
+
+    func latest(mediaID: String?, title: String) -> RexWatchRecord? {
+        let norm = RexTitleMatcher.normalize(title)
+        for rec in records where !rec.isLive {
+            if let mediaID = mediaID, rec.mediaID == mediaID { return rec }
+            let rt = RexTitleMatcher.normalize(rec.title)
+            if !norm.isEmpty, rt == norm { return rec }
+        }
+        return nil
+    }
+
+    func record(forMediaID mediaID: String) -> RexWatchRecord? {
+        records.first { $0.mediaID == mediaID }
+    }
+
+    func remove(_ id: String) {
+        records.removeAll { $0.id == id }
+        persist()
+    }
+
+    func clearAll() {
+        records.removeAll()
+        persist()
+    }
+
+    /// 今天 / 近 7 天统计（「我的」页面展示）
+    func watchedSeconds(on day: Date) -> Double {
+        let cal = Calendar.current
+        return records.filter { cal.isDate($0.updatedAt, inSameDayAs: day) }
+            .reduce(0) { $0 + max(0, $1.isFinished ? $1.duration : $1.position) }
+    }
+
+    func watchedCount(on day: Date) -> (movies: Int, episodes: Int) {
+        let cal = Calendar.current
+        let todays = records.filter { cal.isDate($0.updatedAt, inSameDayAs: day) }
+        var movies = 0
+        var episodes = 0
+        for rec in todays {
+            if rec.episodeIndex != nil || rec.episodes.count > 1 {
+                episodes += 1
+            } else {
+                movies += 1
+            }
+        }
+        return (movies, episodes)
+    }
+
+    private func load() {
+        guard let data = UserDefaults.standard.data(forKey: keyRecords),
+              let saved = try? JSONDecoder().decode([RexWatchRecord].self, from: data) else { return }
+        records = saved.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    private func persist() {
+        if let data = try? JSONEncoder().encode(records) {
+            UserDefaults.standard.set(data, forKey: keyRecords)
+        }
+    }
+}
+
+// MARK: - 播放器参数
+
+/// 统一的播放参数：旧路由（.player / .playerWithHeaders / .playerSeries）与新的历史续播都转成它
+struct RexPlayerSpec: Equatable {
+    var url: String
+    /// 播放器顶部显示的标题
+    var title: String
+    /// 历史记录 / 列表展示的影片名（不含集数）
+    var mediaTitle: String? = nil
+    var headers: [String: String] = [:]
+    var historyKey: String? = nil
+    var mediaID: String? = nil
+    var coverURL: String? = nil
+    var episodeName: String? = nil
+    var episodeIndex: Int? = nil
+    var sourceName: String? = nil
+    var startPosition: Double = 0
+    var isLive: Bool = false
+    var isLocal: Bool = false
+    var hit: CatSourceHit? = nil
+    var episodes: [CatSourceEpisode] = []
+
+    /// 历史记录主键：显式 key > 目录条目 mediaID > 标题归一化
+    var resolvedHistoryKey: String? {
+        if let key = historyKey, !key.isEmpty { return key }
+        if let mediaID = mediaID, !mediaID.isEmpty { return "media:\(mediaID)" }
+        let base = mediaTitle ?? RexTitleMatcher.baseTitle(title)
+        let norm = RexTitleMatcher.normalize(base)
+        return norm.isEmpty ? nil : "title:\(norm)"
+    }
+
+    var resolvedMediaTitle: String {
+        if let mt = mediaTitle, !mt.isEmpty { return mt }
+        if let hit = hit, !hit.title.isEmpty { return hit.title }
+        let base = RexTitleMatcher.baseTitle(title)
+        return base.isEmpty ? title : base
+    }
+}
+
+// MARK: - 续播入口
+
+enum RexPlaybackLauncher {
+    /// 由观看记录生成续播参数（自动处理「已看完 → 下一集」与猫源 catvod 地址重解析）
+    static func resumeSpec(for record: RexWatchRecord, mediaIDFallback: String? = nil) async -> RexPlayerSpec? {
+        guard !record.isLive else { return nil }
+        var epIndex = record.episodeIndex
+        var epName = record.episodeName
+        var url = record.streamURL
+        var start = record.isFinished ? 0 : record.position
+        let historyEpisodes = record.episodes
+        let catEpisodes = historyEpisodes.map { CatSourceEpisode(id: $0.id, name: $0.name, url: $0.url) }
+        let hit = record.hit?.asHit
+
+        if record.isFinished, let idx = epIndex, idx + 1 < catEpisodes.count {
+            let next = catEpisodes[idx + 1]
+            epIndex = idx + 1
+            epName = next.name
+            url = next.url
+            start = 0
+        }
+        guard !url.isEmpty else { return nil }
+
+        if url.hasPrefix("catvod|") {
+            guard let hit = hit, let idx = epIndex, catEpisodes.indices.contains(idx),
+                  let resolved = await CatSourceService.shared.resolvePlay(hit: hit, episode: catEpisodes[idx]),
+                  !resolved.isEmpty else { return nil }
+            url = resolved
+        }
+        let lower = url.lowercased()
+        guard lower.hasPrefix("http") || url.hasPrefix("file://") else { return nil }
+
+        let baseTitle = record.title
+        let displayTitle = epName.isEmpty ? baseTitle : "\(baseTitle) \(epName)"
+        return RexPlayerSpec(
+            url: url,
+            title: displayTitle,
+            mediaTitle: baseTitle,
+            headers: record.headers,
+            historyKey: record.id,
+            mediaID: record.mediaID ?? mediaIDFallback ?? RexCatalog.matchID(title: baseTitle),
+            coverURL: record.coverURL,
+            episodeName: epName,
+            episodeIndex: epIndex,
+            sourceName: record.sourceName,
+            startPosition: max(0, start),
+            isLive: false,
+            isLocal: lower.hasPrefix("file://"),
+            hit: hit,
+            episodes: catEpisodes
+        )
+    }
+}

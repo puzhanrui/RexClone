@@ -11,7 +11,10 @@ final class RexSearchStore: ObservableObject {
     @Published private(set) var remoteHits: [DoubanHit] = []
     @Published private(set) var catHits: [CatSourceHit] = []
     @Published private(set) var widgetHits: [RexWidgetSearchHit] = []
+    /// 豆瓣 / 猫源首屏仍在搜索
     @Published private(set) var isSearching = false
+    /// 猫源仍在搜索（用于首屏后的提示）
+    @Published private(set) var isSearchingCat = false
     @Published private(set) var isSearchingModules = false
     @Published private(set) var searchError: String?
 
@@ -47,15 +50,40 @@ final class RexSearchStore: ObservableObject {
         catHits = []
         widgetHits = []
         isSearching = false
+        isSearchingCat = false
         isSearchingModules = false
         searchError = nil
+    }
+
+    private enum SearchEvent {
+        case douban([DoubanHit]?)
+        case cat([CatSourceHit])
+        case modules([RexWidgetSearchHit])
+    }
+
+    private final class PartialThrottle {
+        private let lock = NSLock()
+        private var last = Date.distantPast
+
+        func shouldEmit() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            let now = Date()
+            // 模块每完成一个都会回调一次，这里限制推送频率，避免整页频繁重排导致卡顿
+            if now.timeIntervalSince(last) >= 0.45 {
+                last = now
+                return true
+            }
+            return false
+        }
     }
 
     private func start(_ q: String) {
         searchTask?.cancel()
         activeQuery = q
         isSearching = true
-        isSearchingModules = false
+        isSearchingCat = true
+        isSearchingModules = true
         searchError = nil
         remoteHits = []
         catHits = []
@@ -64,34 +92,72 @@ final class RexSearchStore: ObservableObject {
         RexLog.info(.search, "搜索 \"\(q)\" 开始")
         // 独立任务：离开搜索页（进入详情等）时不会被取消，返回时结果已经就绪
         searchTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            if Task.isCancelled { return }
-            async let doubanTask = Self.fetchDouban(q)
-            async let catTask = CatSourceService.shared.search(q)
-            let (douban, cats) = await (doubanTask, catTask)
+            try? await Task.sleep(nanoseconds: 250_000_000)
             if Task.isCancelled { return }
             guard let self = self, self.activeQuery == q else { return }
-            self.remoteHits = douban ?? []
-            self.catHits = cats
-            self.isSearching = false
-            let firstMs = Int(Date().timeIntervalSince(started) * 1000)
-            RexLog.info(.search, "搜索 \"\(q)\" 首批: 豆瓣 \(douban?.count ?? 0) · 猫源 \(cats.count) · \(firstMs)ms")
 
-            self.isSearchingModules = true
-            // 模块并行搜索，每完成一个模块就把累计结果刷到界面，不必等最慢的模块
-            let modules = await RexSubscriptionStore.shared.search(q) { partial in
-                Task { @MainActor [weak self] in
-                    guard let self = self, self.activeQuery == q, !Task.isCancelled else { return }
-                    self.widgetHits = partial
+            let throttle = PartialThrottle()
+            var doubanCount = 0
+            var catCount = 0
+            var moduleCount = 0
+
+            await withTaskGroup(of: SearchEvent.self) { group in
+                group.addTask {
+                    let hits = await Self.fetchDouban(q)
+                    return .douban(hits)
+                }
+                group.addTask {
+                    let cats = await CatSourceService.shared.search(q)
+                    return .cat(cats)
+                }
+                group.addTask {
+                    let modules = await RexSubscriptionStore.shared.search(q) { partial in
+                        guard throttle.shouldEmit() else { return }
+                        Task { @MainActor [weak self] in
+                            guard let self = self, self.activeQuery == q, !Task.isCancelled else { return }
+                            self.widgetHits = partial
+                        }
+                    }
+                    return .modules(modules)
+                }
+
+                var doubanDone = false
+                var catDone = false
+                for await event in group {
+                    if Task.isCancelled { group.cancelAll(); break }
+                    guard self.activeQuery == q else { group.cancelAll(); break }
+                    let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+                    switch event {
+                    case .douban(let hits):
+                        doubanDone = true
+                        doubanCount = hits?.count ?? 0
+                        self.remoteHits = hits ?? []
+                        if catDone { self.isSearching = false }
+                        RexLog.info(.search, "搜索 \"\(q)\" 豆瓣: \(doubanCount) 条 · \(elapsed)ms")
+                    case .cat(let cats):
+                        catDone = true
+                        catCount = cats.count
+                        self.catHits = cats
+                        self.isSearchingCat = false
+                        if doubanDone { self.isSearching = false }
+                        RexLog.info(.search, "搜索 \"\(q)\" 猫源: \(catCount) 条 · \(elapsed)ms")
+                    case .modules(let modules):
+                        moduleCount = modules.count
+                        self.widgetHits = modules
+                        self.isSearchingModules = false
+                        RexLog.info(.search, "搜索 \"\(q)\" 模块: \(moduleCount) 条 · \(elapsed)ms")
+                    }
                 }
             }
+
             if Task.isCancelled { return }
             guard self.activeQuery == q else { return }
-            self.widgetHits = modules
+            self.isSearching = false
+            self.isSearchingCat = false
             self.isSearchingModules = false
             let totalMs = Int(Date().timeIntervalSince(started) * 1000)
-            RexLog.info(.search, "搜索 \"\(q)\" 完成: 模块 \(modules.count) · 总计 \(totalMs)ms")
-            if douban == nil && cats.isEmpty && modules.isEmpty {
+            RexLog.info(.search, "搜索 \"\(q)\" 完成: 豆瓣 \(doubanCount) · 猫源 \(catCount) · 模块 \(moduleCount) · 总计 \(totalMs)ms")
+            if self.remoteHits.isEmpty && self.catHits.isEmpty && self.widgetHits.isEmpty {
                 self.searchError = "搜索失败，请检查网络后重试"
             } else {
                 self.searchError = nil

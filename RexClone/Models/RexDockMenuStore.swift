@@ -303,13 +303,20 @@ final class RexPersonalStore: ObservableObject {
         let defaults = UserDefaults.standard
         if let saved = defaults.stringArray(forKey: keyWatchlist) {
             watchlistIDs = saved
-        } else {
-            // 首次启动沿用原来的默认待看示例，保持页面不为空
-            watchlistIDs = RexCatalog.trending.prefix(4).map { $0.id }
-            defaults.set(watchlistIDs, forKey: keyWatchlist)
         }
         if let saved = defaults.stringArray(forKey: keyFavorites) {
             favoriteIDs = saved
+        }
+        // 旧版本首次启动时写入的示例待看（热门前 4 部）不是用户主动添加的，升级后清掉
+        let seedClearedKey = "rex.personal.watchlist.seedCleared.v2"
+        if !defaults.bool(forKey: seedClearedKey) {
+            let seeded = Set(RexCatalog.trending.prefix(4).map { $0.id })
+            let cleaned = watchlistIDs.filter { !seeded.contains($0) }
+            if cleaned.count != watchlistIDs.count {
+                watchlistIDs = cleaned
+                defaults.set(watchlistIDs, forKey: keyWatchlist)
+            }
+            defaults.set(true, forKey: seedClearedKey)
         }
     }
 
@@ -369,5 +376,55 @@ final class RexDownloadStore: ObservableObject {
         if let data = try? JSONEncoder().encode(items) {
             UserDefaults.standard.set(data, forKey: keyItems)
         }
+    }
+}
+
+
+// MARK: - 追剧日历提醒
+
+final class RexCalendarReminderStore: ObservableObject {
+    static let shared = RexCalendarReminderStore()
+
+    @Published private(set) var itemIDs: [String] = []
+
+    private let keyIDs = "rex.calendar.reminders.v1"
+
+    private init() {
+        itemIDs = UserDefaults.standard.stringArray(forKey: keyIDs) ?? []
+    }
+
+    func isReminded(_ id: String) -> Bool {
+        itemIDs.contains(id)
+    }
+
+    @discardableResult
+    func toggle(_ id: String) -> Bool {
+        if let idx = itemIDs.firstIndex(of: id) {
+            itemIDs.remove(at: idx)
+            persist()
+            return false
+        }
+        itemIDs.insert(id, at: 0)
+        persist()
+        return true
+    }
+
+    func add(_ id: String) {
+        guard !itemIDs.contains(id) else { return }
+        itemIDs.insert(id, at: 0)
+        persist()
+    }
+
+    func remove(_ id: String) {
+        itemIDs.removeAll { $0 == id }
+        persist()
+    }
+
+    var items: [MediaItem] {
+        itemIDs.compactMap { id in RexCatalog.all.first(where: { $0.id == id }) }
+    }
+
+    private func persist() {
+        UserDefaults.standard.set(itemIDs, forKey: keyIDs)
     }
 }

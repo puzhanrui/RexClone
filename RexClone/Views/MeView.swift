@@ -3,9 +3,10 @@ import SwiftUI
 struct MeView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var personalStore = RexPersonalStore.shared
+    @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @State private var selectedDay: Int = 0
+    @State private var resuming = false
     @State private var calendar: [CalendarDay] = CalendarDay.week(offset: 0)
-    @State private var dayStats = DayStats.empty
 
     private let weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
 
@@ -91,7 +92,6 @@ struct MeView: View {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         selectedDay = idx
-                        dayStats = .empty
                     }
                 } label: {
                     VStack(spacing: 4) {
@@ -156,6 +156,13 @@ struct MeView: View {
 
     // MARK: - Schedule card
 
+    private var dayStats: (hoursText: String, movies: Int, episodes: Int) {
+        let selected = calendar.indices.contains(selectedDay) ? calendar[selectedDay] : CalendarDay.today
+        let seconds = historyStore.watchedSeconds(on: selected.date)
+        let counts = historyStore.watchedCount(on: selected.date)
+        return (String(format: "%.1f", seconds / 3600), counts.movies, counts.episodes)
+    }
+
     private var scheduleCard: some View {
         let selected = calendar.indices.contains(selectedDay) ? calendar[selectedDay] : CalendarDay.today
         return VStack(alignment: .leading, spacing: 12) {
@@ -185,11 +192,11 @@ struct MeView: View {
             }
 
             HStack(spacing: 0) {
-                statColumn(value: "0.0", unit: "小时", caption: "观看时长")
+                statColumn(value: dayStats.hoursText, unit: "小时", caption: "观看时长")
                 divider
-                statColumn(value: "0", unit: "部", caption: "电影")
+                statColumn(value: "\(dayStats.movies)", unit: "部", caption: "电影")
                 divider
-                statColumn(value: "0", unit: "集", caption: "剧集")
+                statColumn(value: "\(dayStats.episodes)", unit: "集", caption: "剧集")
             }
 
             TimelineBar()
@@ -236,56 +243,78 @@ struct MeView: View {
 
     // MARK: - History card
 
+    private var recentRecords: [RexWatchRecord] {
+        Array(historyStore.records.filter { !$0.isLive }.prefix(9))
+    }
+
     private var historyCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 6) {
-                Text("历史观看")
+                Text("历史播放")
                     .font(.rex(18, .bold))
                     .foregroundColor(RexTheme.textPrimary)
-                HStack(spacing: 3) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 9, weight: .semibold))
-                    Text("近7天")
-                        .font(.rex(11, .medium))
+                if !recentRecords.isEmpty {
+                    Text("\(historyStore.records.filter { !$0.isLive }.count)")
+                        .font(.rex(11.5, .semibold))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.white.opacity(0.7)))
                 }
-                .foregroundColor(RexTheme.textSecondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(Color.white.opacity(0.7)))
                 Spacer()
                 Button {
                     router.push(.history)
                 } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(RexTheme.textTertiary)
+                    HStack(spacing: 3) {
+                        Text("全部")
+                            .font(.rex(12, .medium))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundColor(RexTheme.textSecondary)
                 }
                 .buttonStyle(.plain)
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                ForEach(0..<9, id: \.self) { _ in
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.white.opacity(0.42))
-                        .frame(height: 50)
-                        .overlay(
-                            Image(systemName: "film")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(RexTheme.textTertiary.opacity(0.55))
-                        )
+            if recentRecords.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "play.rectangle.on.rectangle")
+                        .font(.system(size: 26, weight: .medium))
+                        .foregroundColor(RexTheme.textTertiary)
+                    Text("暂无观看记录")
+                        .font(.rex(14, .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                    Text("播放的影片会自动记录观看进度，方便下次继续")
+                        .font(.rex(12, .regular))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .multilineTextAlignment(.center)
+                    Button {
+                        router.push(.search)
+                    } label: {
+                        Text("去搜索影片")
+                            .font(.rex(12.5, .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 18)
+                            .frame(height: 34)
+                            .background(Capsule().fill(RexTheme.accent))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 10) {
+                    ForEach(recentRecords) { rec in
+                        Button {
+                            resume(rec)
+                        } label: {
+                            historyTile(rec)
+                        }
+                        .buttonStyle(RexPressStyle())
+                    }
                 }
             }
-
-            HStack(spacing: 8) {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(RexTheme.textTertiary)
-                Text("暂无观看记录")
-                    .font(.rex(13, .medium))
-                    .foregroundColor(RexTheme.textSecondary)
-                Spacer()
-            }
-            .padding(.top, 2)
         }
         .padding(16)
         .background(
@@ -296,6 +325,63 @@ struct MeView: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .stroke(Color.white.opacity(0.7), lineWidth: 1)
         )
+    }
+
+    private func historyTile(_ rec: RexWatchRecord) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            Group {
+                if let art = rec.displayArtName {
+                    RexArt(name: art, contentMode: .fill)
+                } else {
+                    RexRemoteImage(urlString: rec.displayCoverURL)
+                }
+            }
+            .frame(height: 84)
+            .frame(maxWidth: .infinity)
+            .clipped()
+            LinearGradient(
+                colors: [Color.black.opacity(0.0), Color.black.opacity(0.72)],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+            VStack(alignment: .leading, spacing: 3) {
+                Text(rec.title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                Text(rec.isFinished ? "已看完" : rec.progressText)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundColor(.white.opacity(0.82))
+                    .lineLimit(1)
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.3))
+                        Capsule().fill(Color.white)
+                            .frame(width: max(3, geo.size.width * CGFloat(rec.progress)))
+                    }
+                }
+                .frame(height: 2.5)
+            }
+            .padding(7)
+        }
+        .frame(height: 84)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func resume(_ rec: RexWatchRecord) {
+        guard !resuming else { return }
+        resuming = true
+        Task {
+            let spec = await RexPlaybackLauncher.resumeSpec(for: rec)
+            await MainActor.run {
+                resuming = false
+                if let spec = spec {
+                    router.push(.playerSpec(spec))
+                } else {
+                    router.push(.history)
+                }
+            }
+        }
     }
 
     // MARK: - Watchlist row
@@ -381,12 +467,16 @@ struct CalendarDay: Identifiable {
         )
     }
 
+    /// 以周一为一周起点，offset = 0 表示本周
     static func week(offset: Int) -> [CalendarDay] {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
-        let start = cal.date(byAdding: .day, value: -3, to: today) ?? today
+        let shifted = cal.date(byAdding: .day, value: offset * 7, to: today) ?? today
+        let weekday = cal.component(.weekday, from: shifted) // 1 = 周日
+        let daysFromMonday = (weekday + 5) % 7
+        let monday = cal.date(byAdding: .day, value: -daysFromMonday, to: shifted) ?? shifted
         return (0..<7).compactMap { i in
-            guard let d = cal.date(byAdding: .day, value: i, to: start) else { return nil }
+            guard let d = cal.date(byAdding: .day, value: i, to: monday) else { return nil }
             return make(date: d, today: today)
         }
     }

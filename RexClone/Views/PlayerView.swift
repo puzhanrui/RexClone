@@ -30,14 +30,38 @@ private struct PlayerSurfaceView: UIViewRepresentable {
 // MARK: - 播放器
 
 struct PlayerView: View {
-    let urlString: String
-    let title: String
-    var headers: [String: String] = [:]
-    var hit: CatSourceHit? = nil
-    var episodes: [CatSourceEpisode] = []
-    var episodeIndex: Int? = nil
+    let spec: RexPlayerSpec
 
     @EnvironmentObject private var router: RexRouter
+
+    init(spec: RexPlayerSpec) {
+        self.spec = spec
+    }
+
+    init(urlString: String, title: String, headers: [String: String] = [:], hit: CatSourceHit? = nil, episodes: [CatSourceEpisode] = [], episodeIndex: Int? = nil) {
+        var episodeName: String? = nil
+        if let idx = episodeIndex, episodes.indices.contains(idx) {
+            episodeName = episodes[idx].name
+        }
+        self.spec = RexPlayerSpec(
+            url: urlString,
+            title: title,
+            mediaTitle: hit?.title,
+            headers: headers,
+            episodeName: episodeName,
+            episodeIndex: episodeIndex,
+            sourceName: hit?.sourceName,
+            hit: hit,
+            episodes: episodes
+        )
+    }
+
+    private var urlString: String { spec.url }
+    private var title: String { spec.title }
+    private var headers: [String: String] { spec.headers }
+    private var hit: CatSourceHit? { spec.hit }
+    private var episodes: [CatSourceEpisode] { spec.episodes }
+    private var episodeIndex: Int? { spec.episodeIndex }
 
     @State private var player: AVPlayer?
     @State private var currentIndex: Int?
@@ -57,6 +81,9 @@ struct PlayerView: View {
     @State private var showSpeed = false
     @State private var timeObserver: Any?
     @State private var didSetup = false
+    @State private var currentStreamURL: String = ""
+    @State private var lastSavedPosition: Double = -1
+    @State private var notice: String?
 
     private let speedOptions: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
 
@@ -125,6 +152,19 @@ struct PlayerView: View {
             if showSpeed {
                 speedPanel
             }
+            if let notice = notice {
+                VStack {
+                    Text(notice)
+                        .font(.rex(13, .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 16)
+                        .frame(height: 36)
+                        .background(Capsule().fill(Color.black.opacity(0.72)))
+                        .padding(.top, 64)
+                    Spacer()
+                }
+                .transition(.opacity)
+            }
         }
         .onAppear {
             OrientationManager.shared.enterPlayer()
@@ -134,9 +174,13 @@ struct PlayerView: View {
             }
         }
         .onDisappear {
+            persistProgress(force: true)
             removeTimeObserver()
             player?.pause()
             OrientationManager.shared.exitPlayer()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            persistProgress(force: true)
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { note in
             guard let item = note.object as? AVPlayerItem,
@@ -144,6 +188,8 @@ struct PlayerView: View {
             if let index = currentIndex, index + 1 < episodes.count {
                 selectEpisode(index + 1)
             } else {
+                if duration > 0.5 { currentTime = duration }
+                persistProgress(force: true)
                 isPlaying = false
                 showControls()
             }
@@ -193,6 +239,21 @@ struct PlayerView: View {
 
             if isResolvingEpisode {
                 ProgressView().tint(.white)
+            }
+
+            if canDownloadCurrent {
+                Button {
+                    showControls()
+                    enqueueDownload()
+                } label: {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 38, height: 38)
+                        .background(Circle().fill(Color.black.opacity(0.35)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("下载")
             }
 
             Button {
@@ -247,6 +308,7 @@ struct PlayerView: View {
                     if !editing {
                         let target = CMTime(seconds: currentTime, preferredTimescale: 600)
                         player?.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+                        persistProgress(force: true)
                     }
                 })
                 .tint(.white)
@@ -447,15 +509,17 @@ struct PlayerView: View {
     private func setup() {
         currentIndex = episodeIndex
         currentTitle = title
+        currentStreamURL = urlString
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
-        load(urlString: urlString, title: title)
+        load(urlString: urlString, title: title, startAt: spec.startPosition)
     }
 
-    private func load(urlString raw: String, title: String) {
+    private func load(urlString raw: String, title: String, startAt: Double = 0) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" || (scheme == "file" && spec.isLocal) else {
             loadFailed = true
             RexLog.warn(.app, "播放地址无效: \(trimmed.prefix(80))")
             return
@@ -477,11 +541,17 @@ struct PlayerView: View {
             attachTimeObserver(to: p)
         }
         p.replaceCurrentItem(with: item)
-        currentTime = 0
+        currentStreamURL = trimmed
+        currentTime = max(0, startAt)
         duration = 0
+        if startAt > 0.5 {
+            p.seek(to: CMTime(seconds: startAt, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
         p.playImmediately(atRate: rate)
         isPlaying = true
         showControls()
+        // 记录当前播放的集数 / 起始进度，保证「在看」「继续播放」立刻能反映
+        persistProgress(force: true)
         RexLog.info(.app, "开始播放 \(title) · \(url.host ?? "") \(headers.isEmpty ? "" : "带请求头")")
     }
 
@@ -497,6 +567,7 @@ struct PlayerView: View {
             if isPlaying != playing { isPlaying = playing }
             let buffering = p.timeControlStatus == .waitingToPlayAtSpecifiedRate
             if isBuffering != buffering { isBuffering = buffering }
+            if duration > 0.5 { persistProgress() }
         }
     }
 
@@ -520,6 +591,7 @@ struct PlayerView: View {
         } else {
             p.pause()
             isPlaying = false
+            persistProgress(force: true)
         }
     }
 
@@ -536,7 +608,8 @@ struct PlayerView: View {
         guard episodes.indices.contains(index) else { return }
         let ep = episodes[index]
         showEpisodes = false
-        let nextTitle = [hit?.title ?? "", ep.name].filter { !$0.isEmpty }.joined(separator: " ")
+        persistProgress(force: true)
+        let nextTitle = [spec.resolvedMediaTitle, ep.name].filter { !$0.isEmpty }.joined(separator: " ")
         if ep.url.hasPrefix("catvod|") {
             guard let hit = hit, !isResolvingEpisode else { return }
             isResolvingEpisode = true
@@ -554,6 +627,77 @@ struct PlayerView: View {
             currentIndex = index
             currentTitle = nextTitle
             load(urlString: ep.url, title: nextTitle)
+        }
+    }
+
+    // MARK: - 历史进度 / 下载
+
+    private var historyKey: String? {
+        spec.resolvedHistoryKey
+    }
+
+    private var currentEpisodeName: String {
+        if let idx = currentIndex, episodes.indices.contains(idx) { return episodes[idx].name }
+        return spec.episodeName ?? ""
+    }
+
+    /// 把当前播放进度写入观看历史（节流：位置变化 ≥ 2 秒才写一次）
+    private func persistProgress(force: Bool = false) {
+        guard !spec.isLive, let key = historyKey else { return }
+        let pos = max(0, currentTime)
+        if !force {
+            guard duration > 0.5 || pos > 0.5 else { return }
+            guard abs(pos - lastSavedPosition) >= 2 else { return }
+        }
+        lastSavedPosition = pos
+        let eps = episodes.map { RexHistoryEpisode(id: $0.id, name: $0.name, url: $0.url) }
+        let existingDuration = RexWatchHistoryStore.shared.records.first(where: { $0.id == key })?.duration ?? 0
+        let effectiveDuration = duration > 0 ? duration : existingDuration
+        let record = RexWatchRecord(
+            id: key,
+            mediaID: spec.mediaID,
+            title: spec.resolvedMediaTitle,
+            episodeName: currentEpisodeName,
+            episodeIndex: currentIndex ?? spec.episodeIndex,
+            coverURL: spec.coverURL ?? "",
+            streamURL: currentStreamURL.isEmpty ? urlString : currentStreamURL,
+            headers: spec.headers,
+            position: pos,
+            duration: effectiveDuration,
+            sourceName: spec.sourceName ?? "",
+            updatedAt: Date(),
+            episodes: eps,
+            hit: spec.hit.map { RexHistoryHit($0) },
+            isLive: false
+        )
+        RexWatchHistoryStore.shared.record(record)
+    }
+
+    private var canDownloadCurrent: Bool {
+        guard !spec.isLive, !spec.isLocal else { return false }
+        let lower = currentStreamURL.lowercased()
+        return lower.hasPrefix("http://") || lower.hasPrefix("https://")
+    }
+
+    private func enqueueDownload() {
+        let url = currentStreamURL.isEmpty ? urlString : currentStreamURL
+        let added = RexDownloadManager.shared.enqueue(
+            title: spec.resolvedMediaTitle,
+            subtitle: currentEpisodeName,
+            coverURL: spec.coverURL ?? "",
+            sourceURL: url,
+            headers: spec.headers,
+            mediaID: spec.mediaID
+        )
+        showNotice(added ? "已加入下载列表" : "已在下载列表中")
+    }
+
+    private func showNotice(_ text: String) {
+        withAnimation(.easeOut(duration: 0.18)) { notice = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            withAnimation(.easeIn(duration: 0.2)) {
+                if notice == text { notice = nil }
+            }
         }
     }
 
