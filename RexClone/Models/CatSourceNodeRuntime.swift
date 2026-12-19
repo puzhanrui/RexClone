@@ -135,17 +135,27 @@ final class CatSourceNodeRuntime {
         lock.unlock()
 
         let thread = Thread { [weak self] in
+            // Node 的 libuv 要求 argv 字符串位于连续内存中
             let rawArgs: [String] = ["node", runnerPath]
-            var args: [UnsafeMutablePointer<CChar>?] = rawArgs.map { text -> UnsafeMutablePointer<CChar>? in
-                guard let pointer = strdup(text) else { return nil }
-                return pointer
+            var totalBytes = 0
+            for arg in rawArgs { totalBytes += arg.utf8.count + 1 }
+            let buffer = UnsafeMutablePointer<CChar>.allocate(capacity: max(totalBytes, 1))
+            buffer.initialize(repeating: 0, count: max(totalBytes, 1))
+            var pointers: [UnsafeMutablePointer<CChar>?] = []
+            var cursor = buffer
+            for arg in rawArgs {
+                let bytes = Array(arg.utf8)
+                for (index, byte) in bytes.enumerated() {
+                    cursor[index] = CChar(bitPattern: byte)
+                }
+                cursor[bytes.count] = 0
+                pointers.append(cursor)
+                cursor = cursor.advanced(by: bytes.count + 1)
             }
-            args.append(nil)
-            _ = node_start(Int32(args.count - 1), &args)
+            pointers.append(nil)
+            _ = node_start(Int32(rawArgs.count), &pointers)
+            buffer.deallocate()
             // node_start 正常不会返回；若返回说明 Node 已退出
-            for item in args {
-                if let item = item { free(item) }
-            }
             self?.finishBoot(result: .failure(NSError(domain: "CatSourceNode", code: 4, userInfo: [
                 NSLocalizedDescriptionKey: "猫源节点已退出"
             ])))
