@@ -231,6 +231,15 @@ struct SearchView: View {
                     .padding(.bottom, 8)
             }
         }
+        .onAppear {
+            // 从详情页返回时恢复上次的搜索词
+            if query.isEmpty && !router.searchQuery.isEmpty {
+                query = router.searchQuery
+            }
+        }
+        .onChange(of: query) { newValue in
+            router.searchQuery = newValue
+        }
         .task(id: trimmedQuery) {
             await runSearch()
         }

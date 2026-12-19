@@ -830,7 +830,7 @@ struct ModuleWidgetRunView: View {
 
     private func resourceRow(_ res: RexWidgetResource) -> some View {
         Button {
-            router.push(.player(url: res.url, title: res.name))
+            router.push(.playerWithHeaders(url: res.url, title: res.name, headers: res.customHeaders))
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "play.circle.fill")
@@ -927,6 +927,7 @@ struct ModuleWidgetItemView: View {
     @State private var loading = true
     @State private var resources: [RexWidgetResource] = []
     @State private var loadingResources = false
+    @State private var loadingEpisodeID: String?
     @State private var errorText: String?
     @State private var toast: String?
 
@@ -976,13 +977,20 @@ struct ModuleWidgetItemView: View {
                                 Button {
                                     Task { await play(episode: ep, index: idx) }
                                 } label: {
-                                    Text(episodeTitle(ep, index: idx))
-                                        .font(.rex(12.5, .medium))
-                                        .foregroundColor(RexTheme.textPrimary)
-                                        .lineLimit(1)
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 36)
-                                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.8)))
+                                    Group {
+                                        if loadingEpisodeID == episodeKey(ep) {
+                                            ProgressView()
+                                                .scaleEffect(0.7)
+                                        } else {
+                                            Text(episodeTitle(ep, index: idx))
+                                                .font(.rex(12.5, .medium))
+                                                .foregroundColor(RexTheme.textPrimary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 36)
+                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.8)))
                                 }
                                 .buttonStyle(RexPressStyle())
                             }
@@ -1014,7 +1022,7 @@ struct ModuleWidgetItemView: View {
                         VStack(spacing: 8) {
                             ForEach(resources) { res in
                                 Button {
-                                    router.push(.player(url: res.url, title: res.name))
+                                    router.push(.playerWithHeaders(url: res.url, title: res.name, headers: res.customHeaders))
                                 } label: {
                                     HStack(spacing: 12) {
                                         Image(systemName: "play.circle.fill")
@@ -1129,6 +1137,10 @@ struct ModuleWidgetItemView: View {
         }
     }
 
+    private func episodeKey(_ ep: RexWidgetItem) -> String {
+        ep.id.isEmpty ? ep.link : ep.id
+    }
+
     @MainActor
     private func play(episode ep: RexWidgetItem, index: Int) async {
         let title = episodeTitle(ep, index: index)
@@ -1136,24 +1148,52 @@ struct ModuleWidgetItemView: View {
             router.push(.player(url: ep.videoUrl, title: title))
             return
         }
-        guard let widget = widget, let meta = meta else { return }
+        guard let widget = widget else {
+            showToast("模块不存在")
+            return
+        }
+        guard let meta = meta else {
+            showToast("详情还在加载，请稍候")
+            return
+        }
         guard let streamModule = meta.modules.first(where: { $0.isStream }) else {
             showToast("没有可用的播放源模块")
             return
         }
+        if loadingEpisodeID != nil { return }
+        loadingEpisodeID = episodeKey(ep)
         loadingResources = true
         resources = []
-        defer { loadingResources = false }
+        defer {
+            loadingEpisodeID = nil
+            loadingResources = false
+        }
         do {
             let src = try await store.source(for: widget)
             var params: [String: Any] = store.paramDictionary(for: streamModule.params, widget: widget, meta: meta)
-            params["link"] = ep.link.isEmpty ? ep.id : ep.link
-            params["id"] = ep.id
-            params["item"] = ["link": ep.link, "id": ep.id]
-            let list = try await RexModuleEngine.shared.runResources(source: src, functionName: streamModule.functionName, params: params)
+            let rawLink = ep.link.isEmpty ? ep.id : ep.link
+            params["link"] = rawLink
+            params["id"] = ep.id.isEmpty ? rawLink : ep.id
+            params["item"] = ["link": rawLink, "id": ep.id]
+            RexLog.info(.module, "获取播放源 \(widget.title) · \(title)")
+            let list = try await RexModuleEngine.shared.runResources(
+                source: src, functionName: streamModule.functionName, params: params, timeout: 20
+            )
             resources = list
-            if list.isEmpty { showToast("没有获取到播放地址") }
+            if let first = list.first, !first.url.isEmpty {
+                RexLog.info(.module, "播放源就绪 \(widget.title) · \(title): \(list.count) 个 · \(first.url.prefix(70))")
+                // 选集后直接起播首个线路，其余线路在页面下方「播放源」里切换
+                router.push(.playerWithHeaders(
+                    url: first.url,
+                    title: "\(item.displayTitle) · \(title)",
+                    headers: first.customHeaders
+                ))
+            } else {
+                RexLog.warn(.module, "没有获取到播放地址 \(widget.title) · \(title)")
+                showToast("没有获取到播放地址")
+            }
         } catch {
+            RexLog.warn(.module, "获取播放源失败 \(widget.title) · \(title): \(error.localizedDescription)")
             showToast("获取播放源失败：\(error.localizedDescription)")
         }
     }

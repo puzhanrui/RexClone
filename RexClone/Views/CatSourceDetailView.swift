@@ -4,6 +4,7 @@ import UIKit
 // MARK: - 猫源详情（设置 / 账号 Cookie / 站源设置 / 直播站点）
 
 private enum CatSourceSheet: Identifiable {
+    case settingsPanel
     case credential(CatSourceProviderSpec)
     case sites
     case playback
@@ -15,6 +16,7 @@ private enum CatSourceSheet: Identifiable {
 
     var id: String {
         switch self {
+        case .settingsPanel: return "settings-panel"
         case .credential(let spec): return "credential-\(spec.id)"
         case .sites: return "sites"
         case .playback: return "playback"
@@ -47,7 +49,9 @@ struct CatSourceDetailView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: resource.name)
+                    RexNavHeader(title: resource.name, trailing: "设置") {
+                        sheet = .settingsPanel
+                    }
 
                     overviewCard
 
@@ -95,6 +99,12 @@ struct CatSourceDetailView: View {
     @ViewBuilder
     private func sheetContent(_ item: CatSourceSheet) -> some View {
         switch item {
+        case .settingsPanel:
+            if let bundle = bundle {
+                CatSourceSettingsPanelView(resource: resource, bundle: bundle, sourceKey: sourceKey)
+            } else {
+                EmptyView()
+            }
         case .credential(let spec):
             CatSourceCredentialEditorView(sourceKey: sourceKey, provider: spec)
         case .sites:
@@ -263,85 +273,39 @@ struct CatSourceDetailView: View {
 
     private func settingsSection(_ bundle: CatSourceBundle) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("设置", subtitle: bundle.hasConfigCenter ? "点击站点填写 Cookie / 配置" : "点击填写 Cookie / 配置")
-
-            // 账号与 Cookie
-            if !providerSpecs().isEmpty {
-                groupTitle("网盘账号与 Cookie")
-                RexSettingsGroup {
-                    ForEach(providerSpecs()) { spec in
-                        Button {
-                            sheet = .credential(spec)
-                        } label: {
-                            providerRow(spec)
+            sectionHeader("设置", subtitle: "点击设置填写网盘账号、站源 Cookie 与播放选项")
+            RexSettingsGroup {
+                Button {
+                    sheet = .settingsPanel
+                } label: {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Color(hex: 0xE8875A).opacity(0.14))
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(Color(hex: 0xE8875A))
                         }
-                        .buttonStyle(.plain)
-                        if spec.id != providerSpecs().last?.id {
-                            RexDivider()
-                        }
-                    }
-                }
-            }
+                        .frame(width: 32, height: 32)
 
-            // 站源设置
-            if !bundle.sites.isEmpty {
-                groupTitle("站源")
-                RexSettingsGroup {
-                    Button {
-                        sheet = .sites
-                    } label: {
-                        HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(Color(hex: 0x3BA66B).opacity(0.14))
-                                Image(systemName: "list.bullet")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(Color(hex: 0x3BA66B))
-                            }
-                            .frame(width: 32, height: 32)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("站源设置")
-                                    .font(.rex(15, .medium))
-                                    .foregroundColor(RexTheme.textPrimary)
-                                Text("已启用 \(enabledSiteCount(bundle)) / \(bundle.sites.count) 个站源 · 开关、排序、填写 Cookie")
-                                    .font(.rex(10.5, .regular))
-                                    .foregroundColor(RexTheme.textTertiary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "pencil")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(RexTheme.accent)
-                                .frame(width: 28, height: 28)
-                                .background(Circle().fill(RexTheme.accent.opacity(0.10)))
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("猫源设置")
+                                .font(.rex(15, .medium))
+                                .foregroundColor(RexTheme.textPrimary)
+                            Text("账号已配置 \(configuredProviderCount(bundle)) / \(providerSpecs().count) · 站源已启用 \(enabledSiteCount(bundle)) / \(bundle.sites.count)")
+                                .font(.rex(10.5, .regular))
                                 .foregroundColor(RexTheme.textTertiary)
+                                .lineLimit(1)
                         }
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(RexTheme.textTertiary)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
                 }
-            }
-
-            // 其他设置项
-            if !otherSettingEntries(bundle).isEmpty {
-                groupTitle("综合设置")
-                RexSettingsGroup {
-                    ForEach(otherSettingEntries(bundle)) { entry in
-                        Button {
-                            openSettingEntry(entry)
-                        } label: {
-                            settingRow(entry)
-                        }
-                        .buttonStyle(.plain)
-                        if entry.id != otherSettingEntries(bundle).last?.id {
-                            RexDivider()
-                        }
-                    }
-                }
+                .buttonStyle(.plain)
             }
         }
     }

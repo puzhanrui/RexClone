@@ -408,10 +408,11 @@ struct RexWidgetResource: Codable, Hashable, Identifiable {
     var summary: String
     var url: String
     var playerType: String
+    var customHeaders: [String: String] = [:]
 
     var id: String { name + "|" + url }
 
-    enum CodingKeys: String, CodingKey { case name, summary = "description", url, playerType }
+    enum CodingKeys: String, CodingKey { case name, summary = "description", url, playerType, customHeaders }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -419,7 +420,16 @@ struct RexWidgetResource: Codable, Hashable, Identifiable {
         summary = RexJSON.str(c, .summary) ?? ""
         url = RexJSON.str(c, .url) ?? ""
         playerType = RexJSON.str(c, .playerType) ?? ""
+        customHeaders = (try? c.decodeIfPresent([String: String].self, forKey: .customHeaders)) ?? [:]
         if name.isEmpty { name = "线路" }
+    }
+
+    init(name: String, summary: String = "", url: String, playerType: String = "app", customHeaders: [String: String] = [:]) {
+        self.name = name
+        self.summary = summary
+        self.url = url
+        self.playerType = playerType
+        self.customHeaders = customHeaders
     }
 
     func encode(to encoder: Encoder) throws {
@@ -428,6 +438,18 @@ struct RexWidgetResource: Codable, Hashable, Identifiable {
         try c.encode(summary, forKey: .summary)
         try c.encode(url, forKey: .url)
         try c.encode(playerType, forKey: .playerType)
+        try c.encode(customHeaders, forKey: .customHeaders)
+    }
+
+    static func == (lhs: RexWidgetResource, rhs: RexWidgetResource) -> Bool {
+        lhs.name == rhs.name && lhs.summary == rhs.summary && lhs.url == rhs.url
+            && lhs.playerType == rhs.playerType && lhs.customHeaders == rhs.customHeaders
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(name)
+        hasher.combine(url)
+        hasher.combine(playerType)
     }
 }
 

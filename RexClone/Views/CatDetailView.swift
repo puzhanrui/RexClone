@@ -227,8 +227,10 @@ struct CatSourceRow: View {
 struct PlayerView: View {
     let urlString: String
     let title: String
+    var headers: [String: String] = [:]
     @EnvironmentObject private var router: RexRouter
     @State private var player: AVPlayer?
+    @State private var loadFailed = false
 
     var body: some View {
         ZStack {
@@ -242,7 +244,7 @@ struct PlayerView: View {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 28))
                         .foregroundColor(.white.opacity(0.7))
-                    Text("无法播放该地址")
+                    Text(loadFailed ? "无法播放该地址" : "正在加载…")
                         .font(.rex(14, .medium))
                         .foregroundColor(.white.opacity(0.85))
                 }
@@ -276,9 +278,22 @@ struct PlayerView: View {
     }
 
     private func setup() {
-        guard let url = URL(string: urlString) else { return }
-        let p = AVPlayer(url: url)
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            loadFailed = true
+            RexLog.warn(.app, "播放地址无效: \(trimmed.prefix(80))")
+            return
+        }
+        var options: [String: Any] = [:]
+        if !headers.isEmpty {
+            // 部分 CDN 校验 Referer / User-Agent，带上网盘与站点要求的请求头
+            options["AVURLAssetHTTPHeaderFieldsKey"] = headers
+        }
+        let asset = AVURLAsset(url: url, options: options.isEmpty ? nil : options)
+        let item = AVPlayerItem(asset: asset)
+        let p = AVPlayer(playerItem: item)
         player = p
         p.play()
+        RexLog.info(.app, "开始播放 \(title) · \(url.host ?? "") \(headers.isEmpty ? "" : "带请求头")")
     }
 }

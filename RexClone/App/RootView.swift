@@ -30,6 +30,7 @@ enum RexRoute: Equatable {
     case catDetail(CatSourceHit)
     case catSourceDetail(RexResource)
     case player(url: String, title: String)
+    case playerWithHeaders(url: String, title: String, headers: [String: String])
     case subscriptions
     case subscriptionDetail(String)
     case widgetDetail(String)
@@ -39,15 +40,27 @@ enum RexRoute: Equatable {
 }
 
 final class RexRouter: ObservableObject {
-    @Published var route: RexRoute?
+    /// 真正的导航栈：push 入栈、pop 出栈，返回时会回到来源页（搜索页 / 详情页 / 猫源页）。
+    @Published private(set) var stack: [RexRoute] = []
     @Published var tab: RexTab = .discover
+    /// 搜索页的搜索词，离开搜索页再返回时用于恢复结果
+    @Published var searchQuery: String = ""
+
+    var route: RexRoute? { stack.last }
+    var canPop: Bool { !stack.isEmpty }
 
     func push(_ route: RexRoute) {
-        self.route = route
+        if stack.last == route { return }
+        stack.append(route)
     }
 
     func pop() {
-        route = nil
+        guard !stack.isEmpty else { return }
+        stack.removeLast()
+    }
+
+    func popToRoot() {
+        stack.removeAll()
     }
 }
 
@@ -174,6 +187,8 @@ struct RootView: View {
             CatSourceDetailView(resource: resource)
         case .player(let url, let title):
             PlayerView(urlString: url, title: title)
+        case .playerWithHeaders(let url, let title, let headers):
+            PlayerView(urlString: url, title: title, headers: headers)
         case .subscriptions:
             ModuleSubscriptionsView()
         case .subscriptionDetail(let url):
