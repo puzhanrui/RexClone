@@ -86,7 +86,7 @@ final class RexSearchStore: ObservableObject {
                 }
             }
             if Task.isCancelled { return }
-            guard let self = self, self.activeQuery == q else { return }
+            guard self.activeQuery == q else { return }
             self.widgetHits = modules
             self.isSearchingModules = false
             let totalMs = Int(Date().timeIntervalSince(started) * 1000)
