@@ -1,15 +1,28 @@
 import SwiftUI
 
 private enum DetailSheetItem: Identifiable {
-    case resourceGroup(CatSourceResourceGroup)
+    case resourceGroups([CatSourceResourceGroup])
+    case moduleHits([RexWidgetSearchHit])
     case web(title: String, url: URL)
 
     var id: String {
         switch self {
-        case .resourceGroup(let group): return "group-\(group.id)"
-        case .web(let title, let url): return "web-\(title)-\(url.absoluteString)"
+        case .resourceGroups(let groups):
+            let key = groups.first?.id ?? ""
+            return "groups-\(key)-\(groups.count)"
+        case .moduleHits(let hits):
+            return "module-\(hits.count)-\(hits.first?.id ?? "")"
+        case .web(let title, let url):
+            return "web-\(title)-\(url.absoluteString)"
         }
     }
+}
+
+private enum PlayResourceTab: String, CaseIterable, Identifiable {
+    case catSource = "猫源"
+    case module = "模块"
+
+    var id: String { rawValue }
 }
 
 struct DetailView: View {
@@ -28,6 +41,7 @@ struct DetailView: View {
     @State private var playResources: [CatSourcePlayResource] = []
     @State private var playResLoading = false
     @State private var playResourceQuality: CatSourceQuality = .uhd4k
+    @State private var playResourceTab: PlayResourceTab = .catSource
     @State private var detailSheet: DetailSheetItem?
     @State private var resolvingResourceID: String?
 
@@ -82,9 +96,16 @@ struct DetailView: View {
         }
         .sheet(item: $detailSheet) { sheet in
             switch sheet {
-            case .resourceGroup(let group):
-                CatSourceResourceSheet(group: group, resolvingID: resolvingResourceID) { res in
+            case .resourceGroups(let groups):
+                CatSourceResourceSheet(groups: groups, resolvingID: resolvingResourceID) { res in
                     playResource(res)
+                }
+            case .moduleHits(let hits):
+                ModuleResourceSheet(hits: hits) { hit in
+                    detailSheet = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        router.push(.widgetItem(hit.widgetURL, hit.item))
+                    }
                 }
             case .web(let title, let url):
                 ResourceLinkWebSheet(title: title, url: url)
@@ -382,102 +403,174 @@ struct DetailView: View {
         }
     }
 
+    /// 当前选中清晰度下的全部分组
+    private var currentQualityGroups: [CatSourceResourceGroup] {
+        playResourceGroups
+    }
+
+    private var currentQualityResources: [CatSourcePlayResource] {
+        playResources.filter { $0.quality == playResourceQuality }
+    }
+
+    private var hasPlaySectionContent: Bool {
+        playResLoading || !playResources.isEmpty || widgetLoading || !widgetHits.isEmpty
+    }
+
     @ViewBuilder
     private var playResourcesSection: some View {
-        if playResLoading || !playResources.isEmpty {
+        if hasPlaySectionContent {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Text("播放资源")
                         .font(.system(size: 20, weight: .bold))
                         .foregroundColor(RexTheme.textPrimary)
-                    if playResLoading {
+                    if playResourceTab == .catSource ? playResLoading : widgetLoading {
                         ProgressView().scaleEffect(0.7)
                     }
                     Spacer(minLength: 0)
-                    if !playResources.isEmpty {
-                        Text("\(playResources.count) 个资源")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(RexTheme.textSecondary)
-                    }
+                    playResourceTabSwitcher
                 }
 
-                if playResources.isEmpty {
-                    Text("正在搜索猫源网盘 / 频道资源…")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundColor(RexTheme.textSecondary)
+                if playResourceTab == .catSource {
+                    catPlayResourceContent
                 } else {
-                    playQualityTabs
-                    let groups = playResourceGroups
-                    VStack(spacing: 10) {
-                        ForEach(groups) { group in
-                            Button {
-                                detailSheet = .resourceGroup(group)
-                            } label: {
-                                playResourceCard(group)
-                            }
-                            .buttonStyle(RexPressStyle())
-                        }
-                    }
-                    if groups.isEmpty {
-                        Text("该清晰度下暂无资源，可切换上方清晰度")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundColor(RexTheme.textSecondary)
-                    } else if playResLoading {
-                        Text("仍在继续搜索其他猫源…")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundColor(RexTheme.textSecondary)
-                    }
+                    modulePreviewContent
                 }
             }
             .padding(.top, 4)
         }
     }
 
-    private var playQualityTabs: some View {
-        HStack(spacing: 8) {
-            ForEach(availablePlayQualities) { quality in
-                let count = playResources.filter { $0.quality == quality }.count
+    private var playResourceTabSwitcher: some View {
+        HStack(spacing: 0) {
+            ForEach(PlayResourceTab.allCases) { tab in
                 Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { playResourceQuality = quality }
+                    withAnimation(.easeInOut(duration: 0.15)) { playResourceTab = tab }
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(quality.rawValue)
-                            .font(.system(size: 13, weight: playResourceQuality == quality ? .bold : .medium))
-                        Text("\(count)")
-                            .font(.system(size: 11, weight: .semibold))
-                            .opacity(0.7)
-                    }
-                    .foregroundColor(playResourceQuality == quality ? RexTheme.textPrimary : RexTheme.textSecondary)
-                    .padding(.horizontal, 14)
-                    .frame(height: 34)
-                    .background(
-                        Capsule().fill(playResourceQuality == quality ? Color.white.opacity(0.92) : Color.white.opacity(0.42))
-                    )
+                    Text(tab.rawValue)
+                        .font(.system(size: 12.5, weight: playResourceTab == tab ? .bold : .medium))
+                        .foregroundColor(playResourceTab == tab ? RexTheme.textPrimary : RexTheme.textSecondary)
+                        .padding(.horizontal, 14)
+                        .frame(height: 30)
+                        .background(
+                            Group {
+                                if playResourceTab == tab {
+                                    Capsule().fill(Color.white.opacity(0.55))
+                                }
+                            }
+                        )
                 }
                 .buttonStyle(.plain)
             }
-            Spacer(minLength: 0)
+        }
+        .padding(3)
+        .background(Capsule().fill(Color.white.opacity(0.26)))
+    }
+
+    @ViewBuilder
+    private var catPlayResourceContent: some View {
+        if playResources.isEmpty {
+            Text(playResLoading ? "正在搜索猫源网盘 / 频道资源…" : "暂无猫源资源")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundColor(RexTheme.textSecondary)
+        } else {
+            playQualityTabs
+            let groups = currentQualityGroups
+            if let first = currentQualityResources.first {
+                Button {
+                    detailSheet = .resourceGroups(groups)
+                } label: {
+                    playResourceCard(first, totalCount: currentQualityResources.count, groupCount: groups.count)
+                }
+                .buttonStyle(RexPressStyle())
+                if groups.isEmpty {
+                    Text("该清晰度下暂无资源，可切换上方清晰度")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                } else if playResLoading {
+                    Text("仍在继续搜索其他猫源…")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                }
+            } else {
+                Text("该清晰度下暂无资源，可切换上方清晰度")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+            }
         }
     }
 
-    private func playResourceCard(_ group: CatSourceResourceGroup) -> some View {
-        let first = group.resources.first
-        return VStack(alignment: .leading, spacing: 8) {
+    @ViewBuilder
+    private var modulePreviewContent: some View {
+        if widgetHits.isEmpty {
+            Text(widgetLoading ? "正在搜索模块资源…" : "暂无模块资源")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundColor(RexTheme.textSecondary)
+        } else if let first = widgetHits.first {
+            Button {
+                detailSheet = .moduleHits(widgetHits)
+            } label: {
+                modulePreviewCard(first, totalCount: widgetHits.count)
+            }
+            .buttonStyle(RexPressStyle())
+        }
+    }
+
+    private var playQualityTabs: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(availablePlayQualities) { quality in
+                    let count = playResources.filter { $0.quality == quality }.count
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) { playResourceQuality = quality }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(quality.rawValue)
+                                .font(.system(size: 13, weight: playResourceQuality == quality ? .bold : .medium))
+                            Text("\(count)")
+                                .font(.system(size: 11, weight: .semibold))
+                                .opacity(0.7)
+                        }
+                        .foregroundColor(playResourceQuality == quality ? RexTheme.textPrimary : RexTheme.textSecondary)
+                        .padding(.horizontal, 14)
+                        .frame(height: 34)
+                        .background(
+                            Capsule().fill(playResourceQuality == quality ? Color.white.opacity(0.55) : Color.white.opacity(0.26))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    /// 折叠后的单个预览卡片：只展示第一条资源，点击弹出当前清晰度的全部资源
+    private func playResourceCard(_ first: CatSourcePlayResource, totalCount: Int, groupCount: Int) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(first?.badgeTitle ?? group.quality.rawValue)
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(RexTheme.textPrimary)
-                        .lineLimit(1)
-                    if let first = first {
-                        Text(first.title)
-                            .font(.system(size: 12, weight: .regular))
-                            .foregroundColor(RexTheme.textSecondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        Text(first.badgeTitle)
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundColor(RexTheme.textPrimary)
+                            .lineLimit(1)
+                        if !first.panName.isEmpty {
+                            Text(first.panName)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(RexTheme.textPrimary.opacity(0.75))
+                                .padding(.horizontal, 7)
+                                .frame(height: 20)
+                                .background(Capsule().fill(Color.white.opacity(0.34)))
+                        }
                     }
-                    if let first = first, !first.metaLine.isEmpty {
+                    Text(first.title)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !first.metaLine.isEmpty {
                         Text(first.metaLine)
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundColor(RexTheme.textSecondary)
@@ -486,16 +579,22 @@ struct DetailView: View {
                 }
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 6) {
-                    Text(group.displayTitle)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundColor(RexTheme.textPrimary.opacity(0.78))
-                        .lineLimit(1)
-                    Text("\(group.resources.count) 条")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(RexTheme.textSecondary)
+                    HStack(spacing: 3) {
+                        Text("全部 \(totalCount)")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(RexTheme.textPrimary.opacity(0.82))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(RexTheme.textTertiary)
+                    }
+                    if groupCount > 1 {
+                        Text("\(groupCount) 个来源")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                    }
                 }
             }
-            if let first = first, !first.tags.isEmpty {
+            if !first.tags.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(first.tags.prefix(5), id: \.self) { tag in
@@ -504,7 +603,7 @@ struct DetailView: View {
                                 .foregroundColor(RexTheme.textPrimary.opacity(0.78))
                                 .padding(.horizontal, 8)
                                 .frame(height: 22)
-                                .background(Capsule().fill(Color.black.opacity(0.05)))
+                                .background(Capsule().fill(Color.white.opacity(0.3)))
                         }
                     }
                 }
@@ -514,11 +613,53 @@ struct DetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.white.opacity(0.62))
+                .fill(Color.white.opacity(0.34))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.white.opacity(0.72), lineWidth: 1)
+                .stroke(Color.white.opacity(0.45), lineWidth: 1)
+        )
+    }
+
+    /// 模块 tab 折叠后的预览卡片：只展示第一个模块结果，点击弹出全部模块资源
+    private func modulePreviewCard(_ first: RexWidgetSearchHit, totalCount: Int) -> some View {
+        HStack(spacing: 12) {
+            RexRemoteImage(urlString: first.item.imageURL)
+                .frame(width: 52, height: 74)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(first.item.displayTitle)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(first.widgetTitle)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .lineLimit(1)
+                Text("点击查看全部")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 4) {
+                Text("全部 \(totalCount)")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(RexTheme.textPrimary.opacity(0.82))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white.opacity(0.34))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.white.opacity(0.45), lineWidth: 1)
         )
     }
 

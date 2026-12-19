@@ -1,10 +1,10 @@
 import SwiftUI
 import WebKit
 
-// MARK: - 播放资源分组列表（半屏弹出，对应猫源详情里的「Drivemby (5) / 115 网盘」资源列表）
+// MARK: - 播放资源列表（半屏弹出，列出当前清晰度下全部来源/网盘的资源）
 
 struct CatSourceResourceSheet: View {
-    let group: CatSourceResourceGroup
+    let groups: [CatSourceResourceGroup]
     let resolvingID: String?
     let onPick: (CatSourcePlayResource) -> Void
 
@@ -18,8 +18,33 @@ struct CatSourceResourceSheet: View {
         var id: String { rawValue }
     }
 
-    private var items: [CatSourcePlayResource] {
-        mediaKind == .video ? group.videoResources : group.audioResources
+    private var allResources: [CatSourcePlayResource] {
+        groups.flatMap { $0.resources }
+    }
+
+    private var videoCount: Int { allResources.filter { !$0.isAudio }.count }
+    private var audioCount: Int { allResources.filter { $0.isAudio }.count }
+
+    private var visibleGroups: [(group: CatSourceResourceGroup, items: [CatSourcePlayResource])] {
+        groups.compactMap { group in
+            let items = mediaKind == .video ? group.videoResources : group.audioResources
+            return items.isEmpty ? nil : (group, items)
+        }
+    }
+
+    private var titleText: String {
+        if groups.count == 1, let first = groups.first { return first.displayTitle }
+        return "全部资源"
+    }
+
+    private var subtitleText: String {
+        let source = groups.first?.sourceName ?? ""
+        let quality = groups.first?.quality.rawValue ?? ""
+        var parts: [String] = []
+        if !source.isEmpty { parts.append(source) }
+        if !quality.isEmpty { parts.append(quality) }
+        parts.append("共 \(allResources.count) 条")
+        return parts.joined(separator: " · ")
     }
 
     var body: some View {
@@ -32,7 +57,7 @@ struct CatSourceResourceSheet: View {
                     .padding(.top, 14)
                     .padding(.bottom, 10)
 
-                if items.isEmpty {
+                if visibleGroups.isEmpty {
                     VStack(spacing: 10) {
                         Spacer()
                         Image(systemName: mediaKind == .video ? "film" : "music.note")
@@ -46,15 +71,30 @@ struct CatSourceResourceSheet: View {
                     .frame(maxWidth: .infinity)
                 } else {
                     ScrollView(showsIndicators: false) {
-                        VStack(spacing: 12) {
-                            ForEach(items) { res in
-                                Button {
-                                    onPick(res)
-                                } label: {
-                                    resourceCard(res)
+                        LazyVStack(spacing: 12, pinnedViews: []) {
+                            ForEach(visibleGroups, id: \.group.id) { entry in
+                                if groups.count > 1 {
+                                    HStack(spacing: 6) {
+                                        Text(entry.group.displayTitle)
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundColor(RexTheme.textSecondary)
+                                            .lineLimit(1)
+                                        Text("\(entry.items.count) 条")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundColor(RexTheme.textTertiary)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.top, 2)
                                 }
-                                .buttonStyle(RexPressStyle())
-                                .disabled(resolvingID != nil)
+                                ForEach(entry.items) { res in
+                                    Button {
+                                        onPick(res)
+                                    } label: {
+                                        resourceCard(res)
+                                    }
+                                    .buttonStyle(RexPressStyle())
+                                    .disabled(resolvingID != nil)
+                                }
                             }
                             Spacer(minLength: 12)
                         }
@@ -70,7 +110,7 @@ struct CatSourceResourceSheet: View {
             }
         }
         .onAppear {
-            if group.videoResources.isEmpty && !group.audioResources.isEmpty {
+            if videoCount == 0 && audioCount > 0 {
                 mediaKind = .audio
             }
         }
@@ -79,13 +119,14 @@ struct CatSourceResourceSheet: View {
     private var header: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(group.displayTitle)
+                Text(titleText)
                     .font(.rex(19, .bold))
                     .foregroundColor(RexTheme.textPrimary)
                     .lineLimit(1)
-                Text("\(group.sourceName) · \(group.quality.rawValue) · 共 \(group.resources.count) 条")
+                Text(subtitleText)
                     .font(.rex(12, .medium))
                     .foregroundColor(RexTheme.textSecondary)
+                    .lineLimit(1)
             }
             Spacer(minLength: 0)
             Button {
@@ -95,7 +136,7 @@ struct CatSourceResourceSheet: View {
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(RexTheme.textSecondary)
                     .frame(width: 32, height: 32)
-                    .background(Circle().fill(Color.white.opacity(0.72)))
+                    .background(Circle().fill(Color.white.opacity(0.42)))
             }
             .buttonStyle(.plain)
         }
@@ -114,7 +155,7 @@ struct CatSourceResourceSheet: View {
                         .foregroundColor(RexTheme.textPrimary.opacity(0.75))
                         .padding(.horizontal, 7)
                         .frame(height: 20)
-                        .background(Capsule().fill(Color.black.opacity(0.06)))
+                        .background(Capsule().fill(Color.white.opacity(0.34)))
                 }
                 Spacer(minLength: 0)
                 if resolvingID == res.id {
@@ -154,7 +195,7 @@ struct CatSourceResourceSheet: View {
                                 .foregroundColor(RexTheme.textPrimary.opacity(0.78))
                                 .padding(.horizontal, 8)
                                 .frame(height: 22)
-                                .background(Capsule().fill(Color.black.opacity(0.05)))
+                                .background(Capsule().fill(Color.white.opacity(0.3)))
                         }
                     }
                 }
@@ -164,11 +205,11 @@ struct CatSourceResourceSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.white.opacity(0.66))
+                .fill(Color.white.opacity(0.34))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.white.opacity(0.72), lineWidth: 1)
+                .stroke(Color.white.opacity(0.45), lineWidth: 1)
         )
     }
 
@@ -186,7 +227,7 @@ struct CatSourceResourceSheet: View {
     private var mediaSwitcher: some View {
         HStack(spacing: 0) {
             ForEach(MediaKind.allCases) { kind in
-                let count = kind == .video ? group.videoResources.count : group.audioResources.count
+                let count = kind == .video ? videoCount : audioCount
                 Button {
                     withAnimation(.easeInOut(duration: 0.15)) { mediaKind = kind }
                 } label: {
@@ -207,7 +248,7 @@ struct CatSourceResourceSheet: View {
                     .background(
                         Group {
                             if mediaKind == kind {
-                                Capsule().fill(Color.white.opacity(0.95))
+                                Capsule().fill(Color.white.opacity(0.55))
                             }
                         }
                     )
@@ -216,7 +257,103 @@ struct CatSourceResourceSheet: View {
             }
         }
         .padding(4)
-        .background(Capsule().fill(Color.white.opacity(0.5)))
+        .background(Capsule().fill(Color.white.opacity(0.28)))
+    }
+}
+
+// MARK: - 模块资源列表（半屏弹出，列出所有模块搜索结果）
+
+struct ModuleResourceSheet: View {
+    let hits: [RexWidgetSearchHit]
+    let onPick: (RexWidgetSearchHit) -> Void
+
+    @Environment(\.presentationMode) private var presentationMode
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("全部模块资源")
+                            .font(.rex(19, .bold))
+                            .foregroundColor(RexTheme.textPrimary)
+                            .lineLimit(1)
+                        Text("共 \(hits.count) 条")
+                            .font(.rex(12, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        presentationMode.wrappedValue.dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(Color.white.opacity(0.42)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(spacing: 10) {
+                        ForEach(hits) { hit in
+                            Button {
+                                onPick(hit)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    RexRemoteImage(urlString: hit.item.imageURL)
+                                        .frame(width: 56, height: 80)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text(hit.item.displayTitle)
+                                            .font(.system(size: 14.5, weight: .semibold))
+                                            .foregroundColor(RexTheme.textPrimary)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                        Text(hit.widgetTitle)
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .foregroundColor(RexTheme.textSecondary)
+                                            .lineLimit(1)
+                                        let meta = [hit.item.releaseDate, hit.item.rating.isEmpty ? "" : "评分 \(hit.item.rating)", hit.item.episode].filter { !$0.isEmpty }.joined(separator: " · ")
+                                        if !meta.isEmpty {
+                                            Text(meta)
+                                                .font(.system(size: 11, weight: .regular))
+                                                .foregroundColor(RexTheme.textTertiary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(RexTheme.textTertiary)
+                                }
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .fill(Color.white.opacity(0.34))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(RexPressStyle())
+                        }
+                        Spacer(minLength: 12)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 2)
+                    .padding(.bottom, 16)
+                }
+            }
+        }
     }
 }
 
