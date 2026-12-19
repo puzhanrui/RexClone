@@ -273,7 +273,7 @@ struct CatSourceDetailView: View {
 
     private func settingsSection(_ bundle: CatSourceBundle) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("设置", subtitle: "点击设置填写网盘账号、站源 Cookie 与播放选项")
+            sectionHeader("设置", subtitle: "点击设置，打开登录 / 设置 / 同步 / 备份面板")
             RexSettingsGroup {
                 Button {
                     sheet = .settingsPanel

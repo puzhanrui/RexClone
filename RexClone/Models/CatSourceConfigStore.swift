@@ -214,17 +214,38 @@ struct CatSourceSiteSetting: Codable, Equatable {
     }
 }
 
+struct CatSourceCustomSite: Codable, Equatable, Identifiable {
+    var id: String = UUID().uuidString
+    var name: String = ""
+    var url: String = ""
+}
+
 struct CatSourceOptions: Codable, Equatable {
     var showTranscode: Bool = true
     var autoDanmaku: Bool = true
     var proxyMode: String = "legacy"
     var liveToVodURL: String = ""
     var panPriority: [String] = []
+    // 通用配置：登录 / 设置 / 同步 / 备份
+    var panFreeLogin: Bool = false
+    var danmuDebug: Bool = false
+    var danmuAPI: String = ""
+    var subAccount: String = ""
+    var subPassword: String = ""
+    var panelPasswordEnabled: Bool = false
+    var panelPassword: String = ""
+    var webdavURL: String = ""
+    var webdavUser: String = ""
+    var webdavPassword: String = ""
+    var webdavDir: String = "/wexfnw"
 
     init() {}
 
     enum CodingKeys: String, CodingKey {
         case showTranscode, autoDanmaku, proxyMode, liveToVodURL, panPriority
+        case panFreeLogin, danmuDebug, danmuAPI, subAccount, subPassword
+        case panelPasswordEnabled, panelPassword
+        case webdavURL, webdavUser, webdavPassword, webdavDir
     }
 
     init(from decoder: Decoder) throws {
@@ -234,6 +255,17 @@ struct CatSourceOptions: Codable, Equatable {
         proxyMode = (try? c.decodeIfPresent(String.self, forKey: .proxyMode)) ?? "legacy"
         liveToVodURL = (try? c.decodeIfPresent(String.self, forKey: .liveToVodURL)) ?? ""
         panPriority = (try? c.decodeIfPresent([String].self, forKey: .panPriority)) ?? []
+        panFreeLogin = (try? c.decodeIfPresent(Bool.self, forKey: .panFreeLogin)) ?? false
+        danmuDebug = (try? c.decodeIfPresent(Bool.self, forKey: .danmuDebug)) ?? false
+        danmuAPI = (try? c.decodeIfPresent(String.self, forKey: .danmuAPI)) ?? ""
+        subAccount = (try? c.decodeIfPresent(String.self, forKey: .subAccount)) ?? ""
+        subPassword = (try? c.decodeIfPresent(String.self, forKey: .subPassword)) ?? ""
+        panelPasswordEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .panelPasswordEnabled)) ?? false
+        panelPassword = (try? c.decodeIfPresent(String.self, forKey: .panelPassword)) ?? ""
+        webdavURL = (try? c.decodeIfPresent(String.self, forKey: .webdavURL)) ?? ""
+        webdavUser = (try? c.decodeIfPresent(String.self, forKey: .webdavUser)) ?? ""
+        webdavPassword = (try? c.decodeIfPresent(String.self, forKey: .webdavPassword)) ?? ""
+        webdavDir = (try? c.decodeIfPresent(String.self, forKey: .webdavDir)) ?? "/wexfnw"
     }
 }
 
@@ -243,12 +275,14 @@ struct CatSourceConfig: Codable, Equatable {
     var siteOrder: [String] = []
     var options: CatSourceOptions = CatSourceOptions()
     var embyServers: [CatSourceEmbyServer] = []
+    var disabledProviders: [String] = []
+    var customSites: [CatSourceCustomSite] = []
     var updatedAt: Date = Date()
 
     init() {}
 
     enum CodingKeys: String, CodingKey {
-        case credentials, sites, siteOrder, options, embyServers, updatedAt
+        case credentials, sites, siteOrder, options, embyServers, disabledProviders, customSites, updatedAt
     }
 
     init(from decoder: Decoder) throws {
@@ -258,6 +292,8 @@ struct CatSourceConfig: Codable, Equatable {
         siteOrder = (try? c.decodeIfPresent([String].self, forKey: .siteOrder)) ?? []
         options = (try? c.decodeIfPresent(CatSourceOptions.self, forKey: .options)) ?? CatSourceOptions()
         embyServers = (try? c.decodeIfPresent([CatSourceEmbyServer].self, forKey: .embyServers)) ?? []
+        disabledProviders = (try? c.decodeIfPresent([String].self, forKey: .disabledProviders)) ?? []
+        customSites = (try? c.decodeIfPresent([CatSourceCustomSite].self, forKey: .customSites)) ?? []
         updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? Date()
     }
 }
@@ -488,6 +524,45 @@ final class CatSourceConfigStore {
             cfg.embyServers = servers
         }
         RexLog.info(.cat, "猫源设置：保存 \(servers.count) 个 Emby 服务器")
+    }
+
+    func providerEnabled(_ provider: String, forKey key: String) -> Bool {
+        let id = CatSourceProviderSpec.normalizeID(provider)
+        return !config(forKey: key).disabledProviders.contains(id)
+    }
+
+    func setProviderEnabled(_ enabled: Bool, provider: String, forKey key: String) {
+        let id = CatSourceProviderSpec.normalizeID(provider)
+        update(forKey: key) { cfg in
+            if enabled {
+                cfg.disabledProviders.removeAll { $0 == id }
+            } else if !cfg.disabledProviders.contains(id) {
+                cfg.disabledProviders.append(id)
+            }
+        }
+        RexLog.info(.cat, "猫源设置：网盘 \(id) \(enabled ? "启用" : "停用")")
+    }
+
+    func addCustomSite(name: String, url: String, cookie: String, forKey key: String) -> CatSourceCustomSite {
+        let site = CatSourceCustomSite(id: "custom_\(UUID().uuidString.prefix(8))", name: name, url: url)
+        update(forKey: key) { cfg in
+            cfg.customSites.append(site)
+            var setting = cfg.sites[site.id] ?? CatSourceSiteSetting()
+            setting.url = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            setting.cookie = cookie.trimmingCharacters(in: .whitespacesAndNewlines)
+            cfg.sites[site.id] = setting
+        }
+        RexLog.info(.cat, "猫源设置：添加自定义站源 \(name)")
+        return site
+    }
+
+    func removeCustomSite(id: String, forKey key: String) {
+        update(forKey: key) { cfg in
+            cfg.customSites.removeAll { $0.id == id }
+            cfg.sites.removeValue(forKey: id)
+            cfg.siteOrder.removeAll { $0 == id }
+        }
+        RexLog.info(.cat, "猫源设置：移除自定义站源 \(id)")
     }
 
     func reset(forKey key: String) {

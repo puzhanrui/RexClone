@@ -11,6 +11,8 @@ final class RexSubscriptionStore: ObservableObject {
     @Published private(set) var paramOverrides: [String: [String: String]] = [:]
     @Published private(set) var globalParamOverrides: [String: [String: String]] = [:]
     @Published private(set) var metadataCache: [String: RexWidgetMetadata] = [:]
+    /// 用户在「模块排序」里保存的模块顺序（存 widget.url）
+    @Published private(set) var widgetOrder: [String] = []
 
     private var sourceCache: [String: String] = [:]
 
@@ -19,6 +21,7 @@ final class RexSubscriptionStore: ObservableObject {
     private let keyParams = "rex.module.params.v1"
     private let keyGlobalParams = "rex.module.globalparams.v1"
     private let keyMetadata = "rex.module.metadata.v1"
+    private let keyWidgetOrder = "rex.module.order.v1"
 
     private static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
@@ -58,6 +61,24 @@ final class RexSubscriptionStore: ObservableObject {
 
     func isEnabled(_ widget: RexSubscriptionWidget) -> Bool {
         !disabledWidgetIDs.contains(widget.url)
+    }
+
+    /// 按用户保存的顺序排列模块，未记录的新模块保持原有顺序追加在后面。
+    func orderedWidgets(_ widgets: [RexSubscriptionWidget]) -> [RexSubscriptionWidget] {
+        guard !widgetOrder.isEmpty else { return widgets }
+        let rank = Dictionary(uniqueKeysWithValues: widgetOrder.enumerated().map { ($1, $0) })
+        let index = Dictionary(uniqueKeysWithValues: widgets.enumerated().map { ($1.url, $0) })
+        return widgets.sorted { a, b in
+            let ra = rank[a.url] ?? (widgetOrder.count + (index[a.url] ?? 0))
+            let rb = rank[b.url] ?? (widgetOrder.count + (index[b.url] ?? 0))
+            return ra < rb
+        }
+    }
+
+    func saveWidgetOrder(_ urls: [String]) {
+        widgetOrder = urls
+        UserDefaults.standard.set(urls, forKey: keyWidgetOrder)
+        RexLog.info(.module, "保存模块排序：\(urls.count) 个模块")
     }
 
     func toggle(_ widget: RexSubscriptionWidget) {
@@ -395,6 +416,7 @@ final class RexSubscriptionStore: ObservableObject {
         if let saved = defaults.stringArray(forKey: keyDisabled) {
             disabledWidgetIDs = Set(saved)
         }
+        widgetOrder = defaults.stringArray(forKey: keyWidgetOrder) ?? []
         if let data = defaults.data(forKey: keyParams),
            let saved = try? JSONDecoder().decode([String: [String: String]].self, from: data) {
             paramOverrides = saved

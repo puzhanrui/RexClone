@@ -1,13 +1,16 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct LibraryView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var resourceStore = RexResourceStore.shared
     @ObservedObject private var subscriptionStore = RexSubscriptionStore.shared
     @State private var isEditing = false
+    @State private var showSortSheet = false
 
     private var enabledWidgets: [RexSubscriptionWidget] {
-        subscriptionStore.allWidgets.map { $0.widget }.filter { subscriptionStore.isEnabled($0) }
+        let enabled = subscriptionStore.allWidgets.map { $0.widget }.filter { subscriptionStore.isEnabled($0) }
+        return subscriptionStore.orderedWidgets(enabled)
     }
 
     var body: some View {
@@ -45,6 +48,9 @@ struct LibraryView: View {
                 .padding(.top, 12)
             }
         }
+        .sheet(isPresented: $showSortSheet) {
+            ModuleSortSheet(widgets: enabledWidgets)
+        }
     }
 
     @ViewBuilder
@@ -56,6 +62,14 @@ struct LibraryView: View {
                     .foregroundColor(RexTheme.textPrimary)
                 Spacer()
                 Button {
+                    showSortSheet = true
+                } label: {
+                    Text("排序")
+                        .font(.rex(13, .semibold))
+                        .foregroundColor(RexTheme.accent)
+                }
+                .buttonStyle(.plain)
+                Button {
                     router.push(.subscriptions)
                 } label: {
                     Text("管理")
@@ -63,6 +77,7 @@ struct LibraryView: View {
                         .foregroundColor(RexTheme.accent)
                 }
                 .buttonStyle(.plain)
+                .padding(.leading, 16)
             }
             .padding(.top, 4)
 
@@ -248,5 +263,153 @@ struct RexWidgetIcon: View {
             if !url.isEmpty { return url }
         }
         return widget.icon
+    }
+}
+
+
+// MARK: - 模块排序面板
+
+struct ModuleSortSheet: View {
+    let widgets: [RexSubscriptionWidget]
+    @Environment(\.presentationMode) private var presentationMode
+    @ObservedObject private var store = RexSubscriptionStore.shared
+    @State private var items: [RexSubscriptionWidget] = []
+    @State private var dragging: RexSubscriptionWidget?
+    @State private var didReorder = false
+    @State private var loaded = false
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+
+            VStack(spacing: 0) {
+                CatSourceSheetHeader(title: "模块排序", trailing: "完成") {
+                    store.saveWidgetOrder(items.map { $0.url })
+                    presentationMode.wrappedValue.dismiss()
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 4)
+
+                Text("长按拖动调整模块顺序，保存后资源库会按新顺序显示")
+                    .font(.rex(11.5, .regular))
+                    .foregroundColor(RexTheme.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+
+                if items.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "square.grid.2x2")
+                            .font(.system(size: 28, weight: .medium))
+                            .foregroundColor(RexTheme.textTertiary)
+                        Text("还没有已启用的模块")
+                            .font(.rex(14, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 60)
+                    Spacer()
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 8) {
+                            ForEach(items) { widget in
+                                sortRow(widget)
+                                    .onDrag {
+                                        dragging = widget
+                                        return NSItemProvider(object: widget.url as NSString)
+                                    }
+                                    .onDrop(of: [UTType.text], delegate: ModuleSortDropDelegate(
+                                        item: widget,
+                                        items: $items,
+                                        dragging: $dragging,
+                                        didReorder: $didReorder
+                                    ))
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.top, 4)
+                        .padding(.bottom, 60)
+                    }
+                }
+            }
+        }
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            items = widgets
+        }
+        .onChange(of: didReorder) { changed in
+            guard changed else { return }
+            didReorder = false
+            store.saveWidgetOrder(items.map { $0.url })
+        }
+    }
+
+    private func sortRow(_ widget: RexSubscriptionWidget) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(RexTheme.textTertiary)
+                .frame(width: 22)
+
+            RexWidgetIcon(widget: widget)
+                .frame(width: 38, height: 38)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(widget.title.isEmpty ? widget.id : widget.title)
+                    .font(.rex(14, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(widgetSubtitle(widget))
+                    .font(.rex(10.5, .regular))
+                    .foregroundColor(RexTheme.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(Color.white.opacity(dragging?.url == widget.url ? 0.95 : 0.72))
+        )
+        .scaleEffect(dragging?.url == widget.url ? 1.02 : 1)
+        .shadow(color: Color.black.opacity(dragging?.url == widget.url ? 0.10 : 0), radius: 10, y: 4)
+    }
+
+    private func widgetSubtitle(_ widget: RexSubscriptionWidget) -> String {
+        if CatSourceResolver.looksLikeCatSourceURL(widget.url) { return "猫源 · 点击进入设置" }
+        if !widget.summary.isEmpty { return widget.summary }
+        if !widget.version.isEmpty { return "v\(widget.version)" }
+        return widget.author
+    }
+}
+
+private struct ModuleSortDropDelegate: DropDelegate {
+    let item: RexSubscriptionWidget
+    @Binding var items: [RexSubscriptionWidget]
+    @Binding var dragging: RexSubscriptionWidget?
+    @Binding var didReorder: Bool
+
+    func dropEntered(info: DropInfo) {
+        guard let dragging = dragging, dragging.url != item.url,
+              let from = items.firstIndex(where: { $0.url == dragging.url }),
+              let to = items.firstIndex(where: { $0.url == item.url }) else { return }
+        withAnimation(.easeInOut(duration: 0.18)) {
+            items.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        }
+        didReorder = true
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
     }
 }
