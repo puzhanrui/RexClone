@@ -21,15 +21,19 @@ targets:
         buildPhase: resources
       - path: Resources/Localization
         buildPhase: resources
+    dependencies:
+      - framework: Frameworks/NodeMobile.xcframework
+        embed: true
     info:
       path: RexClone/Info.plist
       properties:
         CFBundleDisplayName: RexClone
         CFBundleName: RexClone
-        CFBundleShortVersionString: "2.6"
-        CFBundleVersion: "24"
+        CFBundleShortVersionString: "2.7"
+        CFBundleVersion: "25"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: 用于在本机运行猫源配置服务（仅 127.0.0.1 本地通信）
         UILaunchScreen: {}
         UIRequiresFullScreen: false
         UIViewControllerBasedStatusBarAppearance: true
@@ -43,9 +47,10 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.rexclone
-        MARKETING_VERSION: "2.6"
-        CURRENT_PROJECT_VERSION: 24
+        MARKETING_VERSION: "2.7"
+        CURRENT_PROJECT_VERSION: 25
         SWIFT_VERSION: "5.0"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
         TARGETED_DEVICE_FAMILY: "1,2"
         IPHONEOS_DEPLOYMENT_TARGET: "15.0"
         CODE_SIGNING_ALLOWED: NO

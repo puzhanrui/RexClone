@@ -5,11 +5,13 @@ import UIKit
 
 private enum CatSourceSheet: Identifiable {
     case configCenter(CatSourceSite)
+    case sourcePage(CatSourceSite)
     case site(CatSourceSite)
 
     var id: String {
         switch self {
         case .configCenter(let site): return "center-\(site.id)"
+        case .sourcePage(let site): return "source-\(site.id)"
         case .site(let site): return "site-\(site.id)"
         }
     }
@@ -85,6 +87,12 @@ struct CatSourceDetailView: View {
         case .configCenter(let site):
             if let bundle = bundle {
                 CatSourceConfigCenterView(resource: resource, bundle: bundle, site: site, sourceKey: sourceKey)
+            } else {
+                EmptyView()
+            }
+        case .sourcePage(let site):
+            if let bundle = bundle {
+                CatSourceNodePageView(resource: resource, bundle: bundle, site: site, sourceKey: sourceKey)
             } else {
                 EmptyView()
             }
@@ -373,7 +381,12 @@ struct CatSourceDetailView: View {
 
     private func openSite(_ site: CatSourceSite) {
         if let bundle = bundle, site.id == bundle.configCenterSiteID {
-            sheet = .configCenter(site)
+            // 直接展示猫源自己的配置页（/homepage 或 /website），不改写源里的任何内容
+            if !bundle.sourceScript.isEmpty {
+                sheet = .sourcePage(site)
+            } else {
+                sheet = .configCenter(site)
+            }
         } else {
             sheet = .site(site)
         }

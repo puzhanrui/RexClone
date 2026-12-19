@@ -127,6 +127,8 @@ struct CatSourceBundle {
     let hasDanmuService: Bool
     /// 豆儿等 web-pages 配置中心自带的网页入口（如 Apple Music）
     let defaultWebPages: [CatSourceWebPage]
+    /// 猫源原始脚本（供内嵌 Node 运行源自带配置页面）
+    let sourceScript: String
 
     var liveSites: [CatSourceSite] {
         sites.filter { $0.category == .live || $0.category == .sports }
@@ -359,7 +361,8 @@ extension CatSourceBundle {
             configCards: configCards,
             configCardTabs: configCardTabs,
             hasDanmuService: text.contains("danmuBundle"),
-            defaultWebPages: defaultWebPages
+            defaultWebPages: defaultWebPages,
+            sourceScript: js
         )
     }
 
