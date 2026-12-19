@@ -380,16 +380,26 @@ struct CatSourceDetailView: View {
     }
 
     private func openSite(_ site: CatSourceSite) {
-        if let bundle = bundle, site.id == bundle.configCenterSiteID {
-            // 直接展示猫源自己的配置页（/homepage 或 /website），不改写源里的任何内容
+        guard let bundle = bundle else {
+            sheet = .site(site)
+            return
+        }
+        if site.id == bundle.configCenterSiteID {
+            // 配置中心入口站点：直接展示源自己的入口页（豆儿 /homepage 选项页、唐三 /website 配置中心）
             if !bundle.sourceScript.isEmpty {
                 sheet = .sourcePage(site)
             } else {
                 sheet = .configCenter(site)
             }
-        } else {
-            sheet = .site(site)
+            return
         }
+        // 豆儿这类源在 /website 里自带每个站点的设置弹窗：同样直接打开源页面并定位到该站点，
+        // 不再用 App 自绘的表单去改写源里的设置项。
+        if bundle.configMode == .webPages, !bundle.sourceScript.isEmpty {
+            sheet = .sourcePage(site)
+            return
+        }
+        sheet = .site(site)
     }
 
     private func groupedSites(_ sites: [CatSourceSite]) -> [CatSourceSiteGroup] {

@@ -23,6 +23,24 @@ struct CatSourceNodePageView: View {
         case failed(String)
     }
 
+    /// 是否点在配置中心入口站点（豆儿「设置」/ 唐三「配置中心」）：
+    /// 这类站点直接打开源默认入口页（豆儿 /homepage 选项页、唐三 /website 配置中心）。
+    private var isConfigEntry: Bool {
+        site.id == bundle.configCenterSiteID
+    }
+
+    /// 其他站点：在源自己的 /website 站点管理页里用 key 定位到该站点并点开源自带的设置弹窗。
+    /// 源的站点 key 统一带 `nodejs_` 前缀，而解析出的站点 id 可能带/不带，这里都作为候选。
+    private var autoOpenKeys: [String] {
+        guard !isConfigEntry else { return [] }
+        let raw = site.id.hasPrefix("nodejs_") ? String(site.id.dropFirst("nodejs_".count)) : site.id
+        var keys: [String] = []
+        for candidate in [site.id, "nodejs_\(raw)", raw] where !candidate.isEmpty && !keys.contains(candidate) {
+            keys.append(candidate)
+        }
+        return keys
+    }
+
     var body: some View {
         ZStack {
             RexPageBackground()
@@ -40,7 +58,7 @@ struct CatSourceNodePageView: View {
                     loadingView
                 case .ready:
                     if let url = pageURL {
-                        CatSourceNodeWebView(url: url)
+                        CatSourceNodeWebView(url: url, autoOpenKeys: autoOpenKeys)
                             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                             .padding(.horizontal, 12)
                             .padding(.bottom, 12)
@@ -127,7 +145,12 @@ struct CatSourceNodePageView: View {
             return
         }
         do {
-            let url = try await CatSourceNodeRuntime.shared.pageURL(sourceKey: sourceKey, script: bundle.sourceScript)
+            let targetPath: String? = isConfigEntry ? nil : "/website"
+            let url = try await CatSourceNodeRuntime.shared.pageURL(
+                sourceKey: sourceKey,
+                script: bundle.sourceScript,
+                page: targetPath
+            )
             await MainActor.run {
                 pageURL = url
                 phase = .ready
@@ -144,6 +167,7 @@ struct CatSourceNodePageView: View {
 
 private struct CatSourceNodeWebView: UIViewRepresentable {
     let url: URL
+    let autoOpenKeys: [String]
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -154,6 +178,7 @@ private struct CatSourceNodeWebView: UIViewRepresentable {
         let userScript = WKUserScript(source: Self.bridgeScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         config.userContentController.addUserScript(userScript)
 
+        context.coordinator.autoOpenKeys = autoOpenKeys
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
@@ -167,8 +192,10 @@ private struct CatSourceNodeWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
+        context.coordinator.autoOpenKeys = autoOpenKeys
         if context.coordinator.currentURL != url {
             context.coordinator.currentURL = url
+            context.coordinator.didAutoOpen = false
             uiView.load(URLRequest(url: url))
         }
     }
@@ -209,6 +236,67 @@ private struct CatSourceNodeWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var currentURL: URL?
+        var autoOpenKeys: [String] = []
+        var didAutoOpen = false
+
+        /// 站点设置页加载完成后，自动切到源自己的「设置」标签并点开对应站点的编辑弹窗，
+        /// 弹窗里的字段、保存逻辑、扫码登录全部仍是源自己的实现。
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard !didAutoOpen, !autoOpenKeys.isEmpty else { return }
+            guard let path = webView.url?.path, path == "/website" || path.hasPrefix("/website/") else { return }
+            didAutoOpen = true
+            let data = (try? JSONSerialization.data(withJSONObject: autoOpenKeys)) ?? Data("[]".utf8)
+            let keysJSON = String(data: data, encoding: .utf8) ?? "[]"
+            webView.evaluateJavaScript(Self.autoOpenScript(keysJSON: keysJSON), completionHandler: nil)
+        }
+
+        private static func autoOpenScript(keysJSON: String) -> String {
+            #"""
+            (function () {
+              if (window.__rexAutoSiteDone) { return; }
+              var keys = __REX_KEYS__;
+              var started = Date.now();
+              function findRow() {
+                for (var i = 0; i < keys.length; i++) {
+                  var row = document.querySelector('tr[data-row-key="' + keys[i] + '"]');
+                  if (row) { return row; }
+                }
+                return null;
+              }
+              function tick() {
+                if (window.__rexAutoSiteDone) { return; }
+                if (Date.now() - started > 30000) { return; }
+                var wraps = document.querySelectorAll('.ant-modal-wrap');
+                for (var w = 0; w < wraps.length; w++) {
+                  if (wraps[w].offsetParent !== null) { return; }
+                }
+                var row = findRow();
+                if (!row) {
+                  var tabs = document.querySelectorAll('button');
+                  for (var i = 0; i < tabs.length; i++) {
+                    var label = (tabs[i].innerText || '').trim();
+                    var cls = String(tabs[i].className || '');
+                    if (label === '设置' && cls.indexOf('active') === -1) { tabs[i].click(); break; }
+                  }
+                  setTimeout(tick, 350);
+                  return;
+                }
+                var edit = row.querySelector('button[aria-label^="编辑"]');
+                if (!edit) {
+                  var buttons = row.querySelectorAll('button');
+                  for (var j = 0; j < buttons.length; j++) {
+                    var aria = buttons[j].getAttribute('aria-label') || '';
+                    if (aria.indexOf('编辑') !== -1 || aria.indexOf('设置') !== -1) { edit = buttons[j]; break; }
+                  }
+                }
+                if (!edit) { edit = row; }
+                window.__rexAutoSiteDone = true;
+                try { edit.click(); } catch (e) {}
+              }
+              setTimeout(tick, 400);
+            })();
+            """#.replacingOccurrences(of: "__REX_KEYS__", with: keysJSON)
+        }
 
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             if navigationAction.targetFrame == nil, let url = navigationAction.request.url,
