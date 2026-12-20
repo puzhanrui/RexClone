@@ -527,28 +527,42 @@ enum RexTMDBService {
         lookupLock.unlock()
         if let cached = cached { return cached }
 
-        var queries = [title]
-        if let o = originalTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !o.isEmpty, RexTitleMatcher.normalize(o) != norm {
-            queries.append(o)
-        }
-        for q in queries {
+        let hasBackdrop: (RexTMDBItem) -> Bool = { !($0.backdropPath ?? "").isEmpty }
+        for q in searchQueries(title: title, originalTitle: originalTitle) {
             guard let results = try? await search(q), !results.isEmpty else { continue }
-            let exact = results.first { item in
+            let exact = results.filter { item in
                 let t = RexTitleMatcher.normalize(item.title)
                 let o = RexTitleMatcher.normalize(item.originalTitle)
                 return t == norm || (origNorm.count >= 2 && (o == origNorm || t == origNorm))
             }
-            let anchor = exact ?? results.first
-            let hasBackdrop: (RexTMDBItem) -> Bool = { !($0.backdropPath ?? "").isEmpty }
-            let chosen = (anchor.flatMap { hasBackdrop($0) ? $0 : nil }) ?? results.first(where: hasBackdrop) ?? anchor
-            guard let item = chosen else { continue }
+            // 非精确同名时只接受标题互相包含的候选（例如「斗破苍穹年番」→「斗破苍穹」），
+            // 不再随手拿一个带背景图但完全无关的条目
+            let loose = results.filter { item in
+                let t = RexTitleMatcher.normalize(item.title)
+                let o = RexTitleMatcher.normalize(item.originalTitle)
+                guard !t.isEmpty else { return false }
+                if t.contains(norm) || norm.contains(t) { return true }
+                return origNorm.count >= 2 && (o.contains(origNorm) || origNorm.contains(o))
+            }
+            let pool = !exact.isEmpty ? exact : loose
+            guard !pool.isEmpty else { continue }
+            let chosen: RexTMDBItem
+            if !exact.isEmpty {
+                chosen = exact.first(where: hasBackdrop) ?? exact[0]
+            } else {
+                // 动画 / 年番在 TMDB 上常只有剧集条目，非精确匹配时优先选 tv
+                chosen = pool.first(where: { $0.mediaType == "tv" && hasBackdrop($0) })
+                    ?? pool.first(where: hasBackdrop)
+                    ?? pool.first(where: { $0.mediaType == "tv" })
+                    ?? pool[0]
+            }
             let result = ArtworkLookup(
-                tmdbID: item.tmdbID,
-                mediaType: item.mediaType,
-                title: item.title,
-                posterURL: item.posterURL,
-                posterLargeURL: item.posterLargeURL,
-                backdropURL: item.backdropLargeURL ?? item.backdropURL
+                tmdbID: chosen.tmdbID,
+                mediaType: chosen.mediaType,
+                title: chosen.title,
+                posterURL: chosen.posterURL,
+                posterLargeURL: chosen.posterLargeURL,
+                backdropURL: chosen.backdropLargeURL ?? chosen.backdropURL
             )
             lookupLock.lock()
             if lookupCache.count > 120 { lookupCache.removeAll() }
@@ -557,6 +571,40 @@ enum RexTMDBService {
             return result
         }
         return nil
+    }
+
+    /// 片名查询列表：原始标题、原名，以及去掉画质 / 集数 / 年份后缀后的标题
+    private static func searchQueries(title: String, originalTitle: String?) -> [String] {
+        var out: [String] = []
+        func add(_ raw: String) {
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return }
+            if !out.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) { out.append(t) }
+        }
+        add(title)
+        if let o = originalTitle, !o.isEmpty, RexTitleMatcher.normalize(o) != RexTitleMatcher.normalize(title) {
+            add(o)
+        }
+        let cleaned = cleanTitleForSearch(title)
+        if cleaned != title, RexTitleMatcher.normalize(cleaned) != RexTitleMatcher.normalize(title) {
+            add(cleaned)
+        }
+        return out
+    }
+
+    private static func cleanTitleForSearch(_ raw: String) -> String {
+        var s = raw
+        let patterns = [
+            "\\s*[（(]\\s*(?:19|20)\\d{2}\\s*[)）]",
+            "\\s*[\\[【]\\s*(?:19|20)\\d{2}\\s*[\\]】]",
+            "\\s*(?:4K|2160P|1080P|720P|HD|BD|TC|TS|国语|粤语|国粤|中字|中文字幕|双语|完结|全集|TV版|动画版)",
+            "\\s*(?:更新至|更新到|连载至|全)\\s*第?\\s*\\d+\\s*集.*$",
+            "\\s*第\\s*[0-9一二三四五六七八九十]+\\s*季\\s*$"
+        ]
+        for p in patterns {
+            s = s.replacingOccurrences(of: p, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: 预告片

@@ -228,16 +228,36 @@ final class CatSourceService {
         return Self.parseList(json)
     }
 
-    /// 详情页补充：JS 猫源搜索结果里没有剧集时，调用爬虫 detail(vodID) 补全。
+    /// 详情页补充：搜索结果里没有剧集时，调用爬虫 detail(vodID) 或 MacCMS ac=detail 补全。
     func loadDetail(hit: CatSourceHit) async -> CatSourceHit? {
-        guard hit.endpoint.hasPrefix("catvod:") else { return nil }
-        let raw = String(hit.endpoint.dropFirst("catvod:".count))
-        guard let src = await jsSource(forRaw: raw) else { return nil }
-        guard let list = await catvodList(src: src, action: "detail", args: [hit.vodID]),
+        guard !hit.vodID.isEmpty else { return nil }
+        if hit.endpoint.hasPrefix("catvod:") {
+            let raw = String(hit.endpoint.dropFirst("catvod:".count))
+            guard let src = await jsSource(forRaw: raw) else { return nil }
+            guard let list = await catvodList(src: src, action: "detail", args: [hit.vodID]),
+                  let dict = list.first(where: { (($0["vod_id"] as? String) ?? ($0["id"] as? String) ?? "") == hit.vodID }) ?? list.first else {
+                return nil
+            }
+            return makeHit(dict, sourceName: hit.sourceName, endpoint: hit.endpoint, fallback: hit)
+        }
+        guard hit.endpoint.lowercased().hasPrefix("http") else { return nil }
+        guard let list = await fetchDetail(endpoint: hit.endpoint, vodID: hit.vodID),
               let dict = list.first(where: { (($0["vod_id"] as? String) ?? ($0["id"] as? String) ?? "") == hit.vodID }) ?? list.first else {
             return nil
         }
         return makeHit(dict, sourceName: hit.sourceName, endpoint: hit.endpoint, fallback: hit)
+    }
+
+    /// MacCMS 详情接口：ac=detail&ids=<vod_id>，用于列表结果没带 vod_play_url 的情况
+    private func fetchDetail(endpoint: String, vodID: String) async -> [[String: Any]]? {
+        var comps = URLComponents(string: endpoint)
+        var items = (comps?.queryItems ?? []).filter { !["ac", "wd", "ids"].contains($0.name.lowercased()) }
+        items.append(URLQueryItem(name: "ac", value: "detail"))
+        items.append(URLQueryItem(name: "ids", value: vodID))
+        comps?.queryItems = items
+        guard let url = comps?.url, let data = try? await Self.fetch(url, auth: nil, timeout: 12) else { return nil }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return json["list"] as? [[String: Any]]
     }
 
     /// 播放：JS 猫源返回的剧集 url 形如 `catvod|<flag>|<id>`，需调爬虫 play(flag, id) 解析成可播地址。
@@ -335,9 +355,35 @@ final class CatSourceService {
         guard !q.isEmpty else { return [] }
         let all = await search(q)
         let lower = q.lowercased()
+        let norm = RexTitleMatcher.normalize(q)
         let exact = all.filter { $0.title.lowercased() == lower }
         if !exact.isEmpty { return exact }
-        return all.filter { $0.title.lowercased().contains(lower) || lower.contains($0.title.lowercased()) }
+        let contains = all.filter { $0.title.lowercased().contains(lower) || lower.contains($0.title.lowercased()) }
+        if !contains.isEmpty { return contains }
+        // 归一化后互相包含：处理空格 / 标点差异，以及「斗破苍穹年番」↔「斗破苍穹」这类带后缀的标题
+        let loose = all.filter { hit in
+            let n = RexTitleMatcher.normalize(hit.title)
+            guard !n.isEmpty, !norm.isEmpty else { return false }
+            return n.contains(norm) || norm.contains(n)
+        }
+        if !loose.isEmpty { return loose }
+        // 最后按公共前缀长度兜底，避免标题尾部带「年番 / 4K / 国语」等修饰时完全匹配不到
+        let scored: [(CatSourceHit, Int)] = all.compactMap { hit in
+            let n = RexTitleMatcher.normalize(hit.title)
+            let common = Self.commonPrefixLength(n, norm)
+            guard common >= 2 else { return nil }
+            return (hit, common)
+        }
+        return scored.sorted { $0.1 > $1.1 }.prefix(3).map { $0.0 }
+    }
+
+    private static func commonPrefixLength(_ a: String, _ b: String) -> Int {
+        var count = 0
+        for (x, y) in zip(a, b) {
+            if x != y { break }
+            count += 1
+        }
+        return count
     }
 
     private func fetchList(endpoint: String, query: String) async -> [[String: Any]]? {

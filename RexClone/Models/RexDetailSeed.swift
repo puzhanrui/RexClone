@@ -55,7 +55,7 @@ struct RexDetailSeed: Hashable {
     init(cat hit: CatSourceHit) {
         let title = hit.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let pic = hit.pic.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsed = RexDetailSeed.parseEpisodeCount(from: [hit.remarks, hit.content].joined(separator: " "))
+        let parsed = RexDetailSeed.parseEpisodeCount(from: [hit.title, hit.remarks, hit.content].joined(separator: " "))
         let count = max(hit.episodes.count, parsed)
         self.init(
             id: RexDetailSeed.stableID(for: title),
@@ -160,7 +160,7 @@ struct RexDetailSeed: Hashable {
             .filter { !$0.isEmpty }
     }
 
-    private static func parseEpisodeCount(from text: String) -> Int {
+    static func parseEpisodeCount(from text: String) -> Int {
         let patterns = [
             "全\\s*(\\d+)\\s*集",
             "(?:更新至|更新到|连载至|共)\\s*第?\\s*(\\d+)\\s*集",

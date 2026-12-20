@@ -102,6 +102,7 @@ struct DetailView: View {
     @State private var tmdbEpisodesKey = ""
     @State private var tmdbSeasonNumbers: [Int] = []
     @State private var catFallbackEpisodes: [MediaEpisode] = []
+    @State private var moduleFallbackEpisodes: [MediaEpisode] = []
     @ObservedObject private var personalStore = RexPersonalStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @ObservedObject private var coverStore = RexCoverOverrideStore.shared
@@ -139,8 +140,8 @@ struct DetailView: View {
     private var relatedItems: [RelatedTitle] { RexCatalog.related(for: item) }
     private var credits: [CastCredit] { RexCatalog.credits(for: item) }
 
-    /// 全部剧集：优先 TMDB 的分集顺序展平成 1…N 集；TMDB 未配置 / 加载中 / 失败时，
-    /// 依次回退采集线路里真实的剧集列表、本地总集数（不带占位集名）。
+    /// 全部剧集：优先 TMDB 的分集顺序展平成 1…N 集；TMDB 未配置 / 加载中 / 失败 / 匹配不到时，
+    /// 依次回退猫源真实剧集列表、模块搜索结果里的集数、本地总集数（不带占位集名）。
     /// 是否为剧集不再看进入页面时解析的 episodeCount，而是看这里是否真的拿到了多集。
     private var episodes: [MediaEpisode] {
         if !tmdbEpisodes.isEmpty {
@@ -157,9 +158,9 @@ struct DetailView: View {
                 )
             }
         }
-        if tmdbMediaType != "movie", !catFallbackEpisodes.isEmpty && catFallbackEpisodes.count > item.episodeCount {
-            return catFallbackEpisodes
-        }
+        // TMDB 明确是电影，但猫源 / 模块拿到了多集时，仍按剧集展示（例如 TMDB 把动画电影与剧集混在一起）
+        if !catFallbackEpisodes.isEmpty { return catFallbackEpisodes }
+        if !moduleFallbackEpisodes.isEmpty { return moduleFallbackEpisodes }
         if item.isSeries {
             let total = max(item.episodeCount, 0)
             if total > 0 {
@@ -177,7 +178,16 @@ struct DetailView: View {
                 }
             }
         }
-        return tmdbMediaType == "movie" ? [] : catFallbackEpisodes
+        return []
+    }
+
+    /// 剧集数据来源，便于日志排查
+    private var episodeSourceLabel: String {
+        if !tmdbEpisodes.isEmpty { return "TMDB" }
+        if !catFallbackEpisodes.isEmpty { return "猫源" }
+        if !moduleFallbackEpisodes.isEmpty { return "模块" }
+        if item.isSeries { return "本地目录" }
+        return "无"
     }
 
     /// 是否按剧集布局展示（有实际分集才显示「剧集」区块）
@@ -301,6 +311,7 @@ struct DetailView: View {
                 tmdbBackdropURL = nil
                 tmdbPosterURL = nil
             }
+            RexLog.info(.app, "详情页 TMDB 未配置 \"\(item.title)\"，剧集改用猫源 / 模块 / 本地兜底")
             return
         }
         // TMDB 搜索结果自带 ID 与类型：直接按 ID 拉详情和分集，避免片名带后缀 / 别名时重新搜索匹配不到
@@ -338,6 +349,7 @@ struct DetailView: View {
         }
         // 演职人员头像：用 TMDB credits 的 profile_path，失败时保留首字母占位
         if let lookup = lookup {
+            RexLog.info(.app, "详情页 TMDB 匹配 \"\(item.title)\" → \(lookup.mediaType) \(lookup.tmdbID) \"\(lookup.title)\"")
             await MainActor.run { tmdbMediaType = lookup.mediaType }
             if lookup.mediaType == "tv" {
                 await MainActor.run { tmdbTVId = lookup.tmdbID }
@@ -346,6 +358,8 @@ struct DetailView: View {
             if lookup.mediaType == "tv" {
                 await loadEpisodesIfNeeded()
             }
+        } else {
+            RexLog.info(.app, "详情页 TMDB 未匹配 \"\(item.title)\"，剧集改用猫源 / 模块 / 本地兜底")
         }
     }
 
@@ -397,6 +411,7 @@ struct DetailView: View {
         tmdbEpisodesKey = key
         tmdbEpisodes = list
         focusedEpisodeNumber = nil
+        RexLog.info(.app, "详情页 TMDB 分集 \"\(item.title)\": \(list.count) 集（tv \(tvID)）")
     }
 
     /// 某一集对应的 TMDB 信息
@@ -426,6 +441,7 @@ struct DetailView: View {
         playResLoading = true
         catHits = []
         catFallbackEpisodes = []
+        moduleFallbackEpisodes = []
         widgetHits = []
         playResources = []
         rebuildPanItems()
@@ -439,6 +455,7 @@ struct DetailView: View {
             Task { @MainActor in
                 if !Task.isCancelled {
                     widgetHits = partial
+                    applyModuleFallback(partial)
                     rebuildPanItems()
                 }
             }
@@ -449,13 +466,84 @@ struct DetailView: View {
         catHits = hits
         catLoading = false
         absorbCover(from: hits)
-        // 采集线路的真实剧集列表：用于 TMDB 未匹配 / 未配置时的剧集兜底
-        if let best = hits.max(by: { $0.episodes.count < $1.episodes.count }), best.episodes.count > 1 {
-            catFallbackEpisodes = best.episodes.enumerated().map { idx, ep in
+        refreshCatFallback()
+        loadCatDetailIfNeeded(hits)
+        let mods = await modTask
+        if Task.isCancelled { return }
+        widgetHits = mods
+        applyModuleFallback(mods)
+        rebuildPanItems()
+        widgetLoading = false
+        RexLog.info(.module, "详情页模块搜索 \"\(title)\": \(mods.count) 条")
+        RexLog.info(.app, "详情页剧集来源 \"\(title)\": \(episodeSourceLabel) · \(episodes.count) 集（TMDB \(tmdbEpisodes.count) / 猫源 \(catFallbackEpisodes.count) / 模块 \(moduleFallbackEpisodes.count)）")
+        await playTask
+        if Task.isCancelled { return }
+        await loadLiveResources(title: title, resources: catResources)
+    }
+
+    /// 用猫源搜索结果刷新剧集兜底列表（取集数最多的那条真实播放列表）
+    private func refreshCatFallback() {
+        guard let best = catHits.max(by: { $0.episodes.count < $1.episodes.count }), best.episodes.count > 1 else {
+            catFallbackEpisodes = []
+            return
+        }
+        catFallbackEpisodes = best.episodes.enumerated().map { idx, ep in
+            MediaEpisode(
+                id: "\(item.id)-e\(idx + 1)",
+                number: idx + 1,
+                title: cleanedEpisodeTitle(ep.name),
+                overview: "",
+                dateLine: item.dateLine,
+                durationMinutes: item.runtimeMinutes,
+                art: item.art,
+                hasResource: false
+            )
+        }
+    }
+
+    /// 搜索结果通常不带播放列表（JS 猫源 / 部分 MacCMS 源），进入详情页后再调 detail 补全真实分集
+    private func loadCatDetailIfNeeded(_ hits: [CatSourceHit]) {
+        let targets = hits.filter { $0.episodes.isEmpty }.prefix(2)
+        guard !targets.isEmpty else { return }
+        for target in targets {
+            Task {
+                guard let loaded = await CatSourceService.shared.loadDetail(hit: target) else { return }
+                if let idx = catHits.firstIndex(where: { $0.id == target.id }) {
+                    catHits[idx] = loaded
+                } else {
+                    catHits.append(loaded)
+                }
+                refreshCatFallback()
+                RexLog.info(.cat, "详情页补全猫源 \(loaded.sourceName) \"\(item.title)\": \(loaded.episodes.count) 集")
+            }
+        }
+    }
+
+    /// 模块搜索结果兜底：优先用详情里的 episodeItems，其次从 episode / 标题文本解析「更新至 N 集」
+    private func applyModuleFallback(_ hits: [RexWidgetSearchHit]) {
+        guard !hits.isEmpty else {
+            moduleFallbackEpisodes = []
+            return
+        }
+        let norm = RexTitleMatcher.normalize(item.title)
+        let matched = hits.filter { hit in
+            let n = RexTitleMatcher.normalize(hit.item.displayTitle)
+            guard !n.isEmpty, !norm.isEmpty else { return false }
+            return n.contains(norm) || norm.contains(n)
+        }
+        // 只接受标题能对上的模块结果，避免把不相关条目的集数套到当前影片上
+        let pool = matched
+        guard !pool.isEmpty else {
+            moduleFallbackEpisodes = []
+            return
+        }
+        if let best = pool.max(by: { $0.item.episodeItems.count < $1.item.episodeItems.count }),
+           best.item.episodeItems.count > 1 {
+            moduleFallbackEpisodes = best.item.episodeItems.enumerated().map { idx, ep in
                 MediaEpisode(
                     id: "\(item.id)-e\(idx + 1)",
                     number: idx + 1,
-                    title: "",
+                    title: cleanedEpisodeTitle(ep.displayTitle),
                     overview: "",
                     dateLine: item.dateLine,
                     durationMinutes: item.runtimeMinutes,
@@ -463,16 +551,46 @@ struct DetailView: View {
                     hasResource: false
                 )
             }
+            return
         }
-        let mods = await modTask
-        if Task.isCancelled { return }
-        widgetHits = mods
-        rebuildPanItems()
-        widgetLoading = false
-        RexLog.info(.module, "详情页模块搜索 \"\(title)\": \(mods.count) 条")
-        await playTask
-        if Task.isCancelled { return }
-        await loadLiveResources(title: title, resources: catResources)
+        let counts = pool.map { hit -> Int in
+            let text = [hit.item.episode, hit.item.displayTitle].joined(separator: " ")
+            return RexDetailSeed.parseEpisodeCount(from: text)
+        }
+        guard let total = counts.max(), total > 1 else {
+            moduleFallbackEpisodes = []
+            return
+        }
+        moduleFallbackEpisodes = (1...total).map { n in
+            MediaEpisode(
+                id: "\(item.id)-e\(n)",
+                number: n,
+                title: "",
+                overview: "",
+                dateLine: item.dateLine,
+                durationMinutes: item.runtimeMinutes,
+                art: item.art,
+                hasResource: false
+            )
+        }
+    }
+
+    /// 猫源 / 模块的集名常带「第 80 集 / 80.」前缀，卡片本身已显示「第 N 集」，避免重复
+    private func cleanedEpisodeTitle(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let patterns = [
+            "^第\\s*[0-9零一二三四五六七八九十百千]+\\s*[集话回期]\\s*",
+            "^(?:EP?|E)\\s*[0-9]+\\s*",
+            "^[0-9]+\\s*[.、:：\\-]\\s*"
+        ]
+        for p in patterns {
+            guard let regex = try? NSRegularExpression(pattern: p, options: [.caseInsensitive]) else { continue }
+            let ns = s as NSString
+            if let m = regex.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) {
+                s = ns.replacingCharacters(in: m.range, with: "")
+            }
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// 从猫源搜索结果里挑出真实海报：缓存起来并补齐历史记录里缺失的封面
