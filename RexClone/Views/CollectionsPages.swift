@@ -1493,6 +1493,53 @@ struct CalendarView: View {
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.55)))
     }
 
+    private func reminderSavedRow(_ saved: RexCalendarSavedItem) -> some View {
+        let subtitle = saved.subtitle.isEmpty ? "已加入追剧日历" : saved.subtitle
+        return HStack(spacing: 10) {
+            savedPoster(saved)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(saved.title)
+                    .font(.rex(13.5, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.rex(11, .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button {
+                withAnimation { reminderStore.remove(saved.id) }
+                showToast("已移出追剧日历")
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(RexTheme.textTertiary)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(Color.white.opacity(0.8)))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.55)))
+    }
+
+    @ViewBuilder
+    private func savedPoster(_ saved: RexCalendarSavedItem) -> some View {
+        if !saved.poster.isEmpty {
+            RexRemoteImage(urlString: saved.poster)
+                .frame(width: 38, height: 52)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        } else {
+            Image(systemName: "calendar.badge.clock")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundColor(RexTheme.accent)
+                .frame(width: 38, height: 52)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.7)))
+        }
+    }
+
     private var reminderCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
@@ -1505,44 +1552,7 @@ struct CalendarView: View {
                 Spacer()
             }
             ForEach(reminderStore.savedItems) { saved in
-                HStack(spacing: 10) {
-                    if !saved.poster.isEmpty {
-                        RexRemoteImage(urlString: saved.poster)
-                            .frame(width: 38, height: 52)
-                            .clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    } else {
-                        Image(systemName: "calendar.badge.clock")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundColor(RexTheme.accent)
-                            .frame(width: 38, height: 52)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.7)))
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(saved.title)
-                            .font(.rex(13.5, .semibold))
-                            .foregroundColor(RexTheme.textPrimary)
-                            .lineLimit(1)
-                        Text(saved.subtitle.isEmpty ? "已加入追剧日历" : saved.subtitle)
-                            .font(.rex(11, .medium))
-                            .foregroundColor(RexTheme.textSecondary)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Button {
-                        withAnimation { reminderStore.remove(saved.id) }
-                        showToast("已移出追剧日历")
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, .bold))
-                            .foregroundColor(RexTheme.textTertiary)
-                            .frame(width: 28, height: 28)
-                            .background(Circle().fill(Color.white.opacity(0.8)))
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.55)))
+                reminderSavedRow(saved)
             }
             ForEach(reminderStore.items) { item in
                 HStack(spacing: 10) {
