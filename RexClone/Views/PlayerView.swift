@@ -1451,20 +1451,25 @@ struct PlayerView: View {
         let start = settings.playFromStart ? 0 : spec.startPosition
         surface.updateAutoStart(settings.autoPiP)
         // 猫源资源的 127.0.0.1 临时地址：起播前先重新解析，避免拿着失效端口一直转圈
-        if let replay = activeReplay, RexStreamProbe.isLocalHost(urlString) {
-            isResolvingStream = true
-            Task {
-                let fresh = await RexPlaybackResolver.resolve(replay)
-                await MainActor.run {
-                    isResolvingStream = false
-                    if let fresh = fresh {
-                        activeHeaders = fresh.headers
-                        load(urlString: fresh.url, title: title, startAt: start)
-                    } else {
-                        failWith("播放地址已失效，无法重新解析")
+        if RexStreamProbe.isLocalHost(urlString) {
+            if let replay = activeReplay {
+                isResolvingStream = true
+                Task {
+                    let fresh = await RexPlaybackResolver.resolve(replay)
+                    await MainActor.run {
+                        isResolvingStream = false
+                        if let fresh = fresh {
+                            activeHeaders = fresh.headers
+                            load(urlString: fresh.url, title: title, startAt: start)
+                        } else {
+                            failWith("播放地址已失效，无法重新解析\n请返回详情页重新选择片源")
+                        }
                     }
                 }
+                return
             }
+            // 旧版本保存的历史记录没有可重解析信息，直接给出明确提示而不是一直转圈
+            failWith("临时播放地址已失效\n请返回详情页重新选择片源")
             return
         }
         load(urlString: urlString, title: title, startAt: start)
@@ -1801,8 +1806,12 @@ struct PlayerView: View {
 
     private func retryLoad() {
         guard !isResolvingStream else { return }
-        if RexStreamProbe.isLocalHost(currentStreamURL), canReplayFromSource {
-            retryFromReplay()
+        if RexStreamProbe.isLocalHost(currentStreamURL) {
+            if canReplayFromSource {
+                retryFromReplay()
+            } else {
+                failWith("临时播放地址已失效\n请返回详情页重新选择片源")
+            }
             return
         }
         let start = currentTime > 1 ? currentTime : spec.startPosition
