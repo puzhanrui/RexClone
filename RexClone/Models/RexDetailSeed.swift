@@ -15,6 +15,10 @@ struct RexDetailSeed: Hashable {
     let episodeCount: Int
     let director: String
     let cast: [String]
+    /// TMDB 搜索结果的类型（"tv" / "movie"），其他入口为空
+    let mediaType: String
+    /// TMDB 搜索结果的条目 ID，其他入口为 0
+    let tmdbID: Int
 
     init(
         id: String,
@@ -28,7 +32,9 @@ struct RexDetailSeed: Hashable {
         region: String = "",
         episodeCount: Int = 0,
         director: String = "",
-        cast: [String] = []
+        cast: [String] = [],
+        mediaType: String = "",
+        tmdbID: Int = 0
     ) {
         self.id = id
         self.title = title
@@ -42,6 +48,8 @@ struct RexDetailSeed: Hashable {
         self.episodeCount = episodeCount
         self.director = director
         self.cast = cast
+        self.mediaType = mediaType
+        self.tmdbID = tmdbID
     }
 
     init(cat hit: CatSourceHit) {
@@ -101,7 +109,9 @@ struct RexDetailSeed: Hashable {
             region: "",
             episodeCount: 0,
             director: "",
-            cast: []
+            cast: [],
+            mediaType: item.mediaType,
+            tmdbID: item.tmdbID
         )
     }
 
@@ -126,7 +136,9 @@ struct RexDetailSeed: Hashable {
             progressText: nil,
             cast: cast,
             director: director,
-            region: region
+            region: region,
+            mediaType: mediaType,
+            tmdbID: tmdbID
         )
     }
 

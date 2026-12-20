@@ -66,6 +66,10 @@ struct MediaItem: Identifiable {
     var credits: [CastCredit] = []
     var related: [RelatedTitle] = []
     var providerName: String = "腾讯视频"
+    /// 来源类型提示：TMDB 搜索带入 "tv" / "movie"，其他入口为空
+    var mediaType: String = ""
+    /// TMDB 搜索带入的条目 ID，> 0 时详情页直接按 ID 拉取分集，不再靠片名重新搜索
+    var tmdbID: Int = 0
 
     var isSeries: Bool { episodeCount > 1 }
 

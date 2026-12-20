@@ -97,9 +97,11 @@ struct DetailView: View {
     @State private var pendingScrollEpisode: Int?
     @State private var tmdbCast: [RexTMDBCast] = []
     @State private var tmdbTVId: Int?
+    @State private var tmdbMediaType = ""
     @State private var tmdbEpisodes: [RexTMDBEpisodeInfo] = []
     @State private var tmdbEpisodesKey = ""
     @State private var tmdbSeasonNumbers: [Int] = []
+    @State private var catFallbackEpisodes: [MediaEpisode] = []
     @ObservedObject private var personalStore = RexPersonalStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @ObservedObject private var coverStore = RexCoverOverrideStore.shared
@@ -137,9 +139,10 @@ struct DetailView: View {
     private var relatedItems: [RelatedTitle] { RexCatalog.related(for: item) }
     private var credits: [CastCredit] { RexCatalog.credits(for: item) }
 
-    /// 全部剧集：完全按 TMDB 的分集顺序展平成 1…N 集；未配置 / 加载中 / 失败时回退本地总集数（不带占位集名）
+    /// 全部剧集：优先 TMDB 的分集顺序展平成 1…N 集；TMDB 未配置 / 加载中 / 失败时，
+    /// 依次回退采集线路里真实的剧集列表、本地总集数（不带占位集名）。
+    /// 是否为剧集不再看进入页面时解析的 episodeCount，而是看这里是否真的拿到了多集。
     private var episodes: [MediaEpisode] {
-        guard item.isSeries else { return [] }
         if !tmdbEpisodes.isEmpty {
             return tmdbEpisodes.map { info in
                 MediaEpisode(
@@ -154,26 +157,37 @@ struct DetailView: View {
                 )
             }
         }
-        let total = max(item.episodeCount, 0)
-        guard total > 0 else { return [] }
-        return (1...total).map { n in
-            MediaEpisode(
-                id: "\(item.id)-e\(n)",
-                number: n,
-                title: "",
-                overview: "",
-                dateLine: item.dateLine,
-                durationMinutes: item.runtimeMinutes,
-                art: item.art,
-                hasResource: false
-            )
+        if tmdbMediaType != "movie", !catFallbackEpisodes.isEmpty && catFallbackEpisodes.count > item.episodeCount {
+            return catFallbackEpisodes
         }
+        if item.isSeries {
+            let total = max(item.episodeCount, 0)
+            if total > 0 {
+                return (1...total).map { n in
+                    MediaEpisode(
+                        id: "\(item.id)-e\(n)",
+                        number: n,
+                        title: "",
+                        overview: "",
+                        dateLine: item.dateLine,
+                        durationMinutes: item.runtimeMinutes,
+                        art: item.art,
+                        hasResource: false
+                    )
+                }
+            }
+        }
+        return tmdbMediaType == "movie" ? [] : catFallbackEpisodes
     }
 
-    /// 片名下方信息行：剧集数优先用 TMDB 的最新集数（例如 211），未加载时用本地数据
+    /// 是否按剧集布局展示（有实际分集才显示「剧集」区块）
+    private var isSeriesContent: Bool { !episodes.isEmpty }
+
+    /// 片名下方信息行：剧集数优先用实际拿到的分集数（TMDB 最新集数 / 采集线路集数）
     private var detailMetaLine: String {
-        guard item.isSeries, !tmdbEpisodes.isEmpty else { return item.detailMetaLine }
-        let tail = "\(tmdbEpisodes.count)集"
+        let count = episodes.count
+        guard item.isSeries || count > 0 else { return item.detailMetaLine }
+        let tail = count > 0 ? "\(count)集" : "\(item.episodeCount)集"
         return [item.chineseDateText, item.region, tail].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -277,6 +291,7 @@ struct DetailView: View {
         await MainActor.run {
             tmdbCast = []
             tmdbTVId = nil
+            tmdbMediaType = ""
             tmdbSeasonNumbers = []
             tmdbEpisodes = []
             tmdbEpisodesKey = ""
@@ -288,6 +303,21 @@ struct DetailView: View {
             }
             return
         }
+        // TMDB 搜索结果自带 ID 与类型：直接按 ID 拉详情和分集，避免片名带后缀 / 别名时重新搜索匹配不到
+        if item.tmdbID > 0, !item.mediaType.isEmpty {
+            let mediaType = item.mediaType
+            let tmdbID = item.tmdbID
+            await MainActor.run {
+                tmdbMediaType = mediaType
+                if mediaType == "tv" { tmdbTVId = tmdbID }
+            }
+            if mediaType == "tv" {
+                await loadTMDBDetail(mediaType: mediaType, id: tmdbID)
+                await loadEpisodesIfNeeded()
+            }
+            return
+        }
+
         let lookup = await RexTMDBService.lookupArtwork(title: item.title, originalTitle: item.originalTitle)
         guard !Task.isCancelled else { return }
         await MainActor.run {
@@ -308,27 +338,32 @@ struct DetailView: View {
         }
         // 演职人员头像：用 TMDB credits 的 profile_path，失败时保留首字母占位
         if let lookup = lookup {
+            await MainActor.run { tmdbMediaType = lookup.mediaType }
             if lookup.mediaType == "tv" {
                 await MainActor.run { tmdbTVId = lookup.tmdbID }
             }
-            if let detail = try? await RexTMDBService.detail(mediaType: lookup.mediaType, id: lookup.tmdbID) {
-                guard !Task.isCancelled else { return }
-                let cast = Array((detail.credits?.cast ?? []).prefix(16)).filter {
-                    !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                }
-                let seasonNumbers = (detail.seasons ?? [])
-                    .compactMap { $0.seasonNumber }
-                    .filter { $0 > 0 }
-                    .sorted()
-                await MainActor.run {
-                    tmdbCast = cast
-                    if lookup.mediaType == "tv" {
-                        tmdbSeasonNumbers = seasonNumbers
-                    }
-                }
-            }
+            await loadTMDBDetail(mediaType: lookup.mediaType, id: lookup.tmdbID)
             if lookup.mediaType == "tv" {
                 await loadEpisodesIfNeeded()
+            }
+        }
+    }
+
+    /// 拉 TMDB 详情里的演职人员与季列表（用于分集请求）
+    private func loadTMDBDetail(mediaType: String, id: Int) async {
+        guard let detail = try? await RexTMDBService.detail(mediaType: mediaType, id: id) else { return }
+        guard !Task.isCancelled else { return }
+        let cast = Array((detail.credits?.cast ?? []).prefix(16)).filter {
+            !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let seasonNumbers = (detail.seasons ?? [])
+            .compactMap { $0.seasonNumber }
+            .filter { $0 > 0 }
+            .sorted()
+        await MainActor.run {
+            tmdbCast = cast
+            if mediaType == "tv" {
+                tmdbSeasonNumbers = seasonNumbers
             }
         }
     }
@@ -338,7 +373,7 @@ struct DetailView: View {
     /// 分多季的剧集则按季顺序首尾相接。失败时不写入，保持本地回退列表。
     @MainActor
     private func loadEpisodesIfNeeded() async {
-        guard item.isSeries, let tvID = tmdbTVId, tvID > 0 else { return }
+        guard let tvID = tmdbTVId, tvID > 0 else { return }
         let seasonNumbers = tmdbSeasonNumbers.isEmpty ? [1] : tmdbSeasonNumbers
         let key = "\(tvID)-\(seasonNumbers.map(String.init).joined(separator: ","))"
         if tmdbEpisodesKey == key { return }
@@ -390,6 +425,7 @@ struct DetailView: View {
         widgetLoading = true
         playResLoading = true
         catHits = []
+        catFallbackEpisodes = []
         widgetHits = []
         playResources = []
         rebuildPanItems()
@@ -413,6 +449,21 @@ struct DetailView: View {
         catHits = hits
         catLoading = false
         absorbCover(from: hits)
+        // 采集线路的真实剧集列表：用于 TMDB 未匹配 / 未配置时的剧集兜底
+        if let best = hits.max(by: { $0.episodes.count < $1.episodes.count }), best.episodes.count > 1 {
+            catFallbackEpisodes = best.episodes.enumerated().map { idx, ep in
+                MediaEpisode(
+                    id: "\(item.id)-e\(idx + 1)",
+                    number: idx + 1,
+                    title: "",
+                    overview: "",
+                    dateLine: item.dateLine,
+                    durationMinutes: item.runtimeMinutes,
+                    art: item.art,
+                    hasResource: false
+                )
+            }
+        }
         let mods = await modTask
         if Task.isCancelled { return }
         widgetHits = mods
@@ -791,12 +842,12 @@ struct DetailView: View {
             }
 
             if isSeedPage {
-                if item.isSeries { episodeSection }
+                if isSeriesContent { episodeSection }
                 playResourcesSection
                 if !hasPlaySectionContent && !isAnyResourceLoading {
                     emptyState
                 }
-            } else if item.isSeries {
+            } else if isSeriesContent {
                 episodeSection
                 playResourcesSection
                 if !hasPlaySectionContent && !isAnyResourceLoading {
