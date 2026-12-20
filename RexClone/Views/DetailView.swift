@@ -84,7 +84,6 @@ struct DetailView: View {
         self.isSeedPage = false
         _tmdbBackdropURL = State(initialValue: nil)
         _tmdbPosterURL = State(initialValue: nil)
-        _selectedSeasonIndex = State(initialValue: Self.initialSeasonIndex(for: item))
     }
 
     init(seed: RexDetailSeed) {
@@ -92,32 +91,14 @@ struct DetailView: View {
         self.isSeedPage = true
         _tmdbBackdropURL = State(initialValue: seed.backdropURL.isEmpty ? nil : seed.backdropURL)
         _tmdbPosterURL = State(initialValue: seed.posterURL.isEmpty ? nil : seed.posterURL)
-        _selectedSeasonIndex = State(initialValue: Self.initialSeasonIndex(for: seed.mediaItem))
     }
 
-    /// 进入详情页时定位到观看记录所在的那一季：继续播放显示第 80 集，选集就默认停在包含第 80 集的那一季
-    private static func initialSeasonIndex(for item: MediaItem) -> Int {
-        guard let rec = RexWatchHistoryStore.shared.latest(mediaID: item.id, title: item.title),
-              !rec.streamURL.isEmpty, !rec.isLive else { return 0 }
-        var number = rec.episodeNumber ?? 0
-        if rec.isFinished { number += 1 }
-        guard number > 0 else { return 0 }
-        let list = RexCatalog.seasons(for: item)
-        var acc = 0
-        for (idx, season) in list.enumerated() {
-            acc += season.episodes.count
-            if number <= acc { return idx }
-        }
-        return max(0, list.count - 1)
-    }
-
-    @State private var selectedSeasonIndex = 0
     @State private var focusedEpisodeNumber: Int?
     @State private var pendingScrollEpisode: Int?
     @State private var tmdbCast: [RexTMDBCast] = []
     @State private var tmdbTVId: Int?
-    @State private var episodeInfoKey = ""
-    @State private var episodeInfo: [Int: RexTMDBEpisodeInfo] = [:]
+    @State private var tmdbEpisodes: [RexTMDBEpisodeInfo] = []
+    @State private var tmdbEpisodesKey = ""
     @State private var tmdbSeasonNumbers: [Int] = []
     @ObservedObject private var personalStore = RexPersonalStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
@@ -153,17 +134,47 @@ struct DetailView: View {
         return rec
     }
 
-    private var seasons: [MediaSeason] { RexCatalog.seasons(for: item) }
     private var relatedItems: [RelatedTitle] { RexCatalog.related(for: item) }
     private var credits: [CastCredit] { RexCatalog.credits(for: item) }
 
-    private var currentSeason: MediaSeason? {
-        if seasons.indices.contains(selectedSeasonIndex) { return seasons[selectedSeasonIndex] }
-        return seasons.first
+    /// 全部剧集：完全按 TMDB 的分集顺序展平成 1…N 集；未配置 / 加载中 / 失败时回退本地总集数（不带占位集名）
+    private var episodes: [MediaEpisode] {
+        guard item.isSeries else { return [] }
+        if !tmdbEpisodes.isEmpty {
+            return tmdbEpisodes.map { info in
+                MediaEpisode(
+                    id: "\(item.id)-e\(info.number)",
+                    number: info.number,
+                    title: info.name,
+                    overview: "",
+                    dateLine: info.airDate ?? "",
+                    durationMinutes: info.runtime ?? item.runtimeMinutes,
+                    art: item.art,
+                    hasResource: false
+                )
+            }
+        }
+        let total = max(item.episodeCount, 0)
+        guard total > 0 else { return [] }
+        return (1...total).map { n in
+            MediaEpisode(
+                id: "\(item.id)-e\(n)",
+                number: n,
+                title: "",
+                overview: "",
+                dateLine: item.dateLine,
+                durationMinutes: item.runtimeMinutes,
+                art: item.art,
+                hasResource: false
+            )
+        }
     }
 
-    private var episodes: [MediaEpisode] {
-        currentSeason?.episodes ?? []
+    /// 片名下方信息行：剧集数优先用 TMDB 的最新集数（例如 211），未加载时用本地数据
+    private var detailMetaLine: String {
+        guard item.isSeries, !tmdbEpisodes.isEmpty else { return item.detailMetaLine }
+        let tail = "\(tmdbEpisodes.count)集"
+        return [item.chineseDateText, item.region, tail].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -247,12 +258,9 @@ struct DetailView: View {
                 PanOrderSheet()
             case .episodeFinder:
                 EpisodeFinderSheet(
-                    seasonTitle: currentSeason?.name ?? "第1季",
                     episodes: episodes,
                     currentNumber: highlightedEpisodeNumber,
-                    episodeOffset: currentSeasonOffset,
-                    hasSource: resumeRecord != nil,
-                    episodeInfo: episodeInfo
+                    hasSource: resumeRecord != nil
                 ) { number in
                     detailSheet = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
@@ -270,8 +278,8 @@ struct DetailView: View {
             tmdbCast = []
             tmdbTVId = nil
             tmdbSeasonNumbers = []
-            episodeInfoKey = ""
-            episodeInfo = [:]
+            tmdbEpisodes = []
+            tmdbEpisodesKey = ""
         }
         guard RexTMDBConfig.isConfigured else {
             if !isSeedPage {
@@ -320,66 +328,58 @@ struct DetailView: View {
                 }
             }
             if lookup.mediaType == "tv" {
-                await loadEpisodeInfoIfNeeded()
+                await loadEpisodesIfNeeded()
             }
         }
     }
 
-    /// 当前季每一集的 TMDB 信息（剧照 / 集名 / 日期 / 时长）。
-    /// TMDB 上不少动画只有一季（例如《凡人修仙传》211 集全在第 1 季），
-    /// 而本地目录把总集数拆成「第 1/2/3…季」展示，所以按 TMDB 各季顺序展平后，
-    /// 用全剧连续集号对齐，再折算成本季内的集号。
+    /// 拉取 TMDB 的全部剧集（剧照 / 集名 / 日期 / 时长），按各季顺序展平并重编为全剧连续集号 1…N。
+    /// 《凡人修仙传》在 TMDB 只有 1 季 211 集，所以卡片「第 N 集」直接等于 TMDB episode_number；
+    /// 分多季的剧集则按季顺序首尾相接。失败时不写入，保持本地回退列表。
     @MainActor
-    private func loadEpisodeInfoIfNeeded() async {
+    private func loadEpisodesIfNeeded() async {
         guard item.isSeries, let tvID = tmdbTVId, tvID > 0 else { return }
-        let index = selectedSeasonIndex
         let seasonNumbers = tmdbSeasonNumbers.isEmpty ? [1] : tmdbSeasonNumbers
-        let offset = seasonOffset(index)
-        let localCount = max(1, seasons.indices.contains(index) ? seasons[index].episodes.count : 0)
-        let needTo = offset + localCount
-        let key = "\(tvID)-\(index)-\(seasonNumbers.count)"
-        if episodeInfoKey == key { return }
+        let key = "\(tvID)-\(seasonNumbers.map(String.init).joined(separator: ","))"
+        if tmdbEpisodesKey == key { return }
 
-        var flat: [Int: RexTMDBEpisodeInfo] = [:]
-        var global = 0
+        var fetched: [RexTMDBEpisodeInfo] = []
         for seasonNumber in seasonNumbers {
             let eps = await RexTMDBService.seasonEpisodes(tvID: tvID, seasonNumber: seasonNumber)
             if Task.isCancelled { return }
-            guard !eps.isEmpty else { continue }
-            for ep in eps {
-                global += 1
-                if global > offset && global <= needTo {
-                    flat[global - offset] = ep
-                }
-            }
-            if global >= needTo { break }
+            fetched.append(contentsOf: eps)
         }
-        guard !Task.isCancelled, selectedSeasonIndex == index else { return }
-        episodeInfoKey = key
-        episodeInfo = flat
+        guard !Task.isCancelled, !fetched.isEmpty else { return }
+        let list = fetched.enumerated().map { idx, ep in
+            RexTMDBEpisodeInfo(
+                number: idx + 1,
+                name: ep.name,
+                stillURL: ep.stillURL,
+                airDate: ep.airDate,
+                runtime: ep.runtime
+            )
+        }
+        tmdbEpisodesKey = key
+        tmdbEpisodes = list
+        focusedEpisodeNumber = nil
     }
 
-    /// 本季某一集对应的 TMDB 信息
+    /// 某一集对应的 TMDB 信息
     private func tmdbInfo(for ep: MediaEpisode) -> RexTMDBEpisodeInfo? {
-        episodeInfo[ep.number]
+        guard !tmdbEpisodes.isEmpty, ep.number >= 1, tmdbEpisodes.indices.contains(ep.number - 1) else { return nil }
+        return tmdbEpisodes[ep.number - 1]
     }
 
-    /// 界面显示的集名：优先 TMDB 官方分集名，缺失时回退本地标题
     private func episodeTitle(_ ep: MediaEpisode) -> String {
-        if let name = tmdbInfo(for: ep)?.name.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-            return name
-        }
-        return ep.title
+        ep.title.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func episodeDateLine(_ ep: MediaEpisode) -> String {
-        if let date = tmdbInfo(for: ep)?.airDate, !date.isEmpty { return date }
-        return ep.dateLine
+        ep.dateLine.isEmpty ? item.dateLine : ep.dateLine
     }
 
     private func episodeRuntime(_ ep: MediaEpisode) -> Int {
-        if let r = tmdbInfo(for: ep)?.runtime, r > 0 { return r }
-        return ep.durationMinutes
+        ep.durationMinutes > 0 ? ep.durationMinutes : item.runtimeMinutes
     }
 
     @MainActor
@@ -665,7 +665,7 @@ struct DetailView: View {
                             .lineLimit(2)
                             .minimumScaleFactor(0.75)
                             .shadow(color: Color.black.opacity(0.65), radius: 10, x: 0, y: 3)
-                        Text(item.detailMetaLine)
+                        Text(detailMetaLine)
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundColor(.white.opacity(0.86))
                             .lineLimit(2)
@@ -791,13 +791,13 @@ struct DetailView: View {
             }
 
             if isSeedPage {
-                if item.isSeries { seasonSection }
+                if item.isSeries { episodeSection }
                 playResourcesSection
                 if !hasPlaySectionContent && !isAnyResourceLoading {
                     emptyState
                 }
             } else if item.isSeries {
-                seasonSection
+                episodeSection
                 playResourcesSection
                 if !hasPlaySectionContent && !isAnyResourceLoading {
                     emptyState
@@ -1556,11 +1556,10 @@ struct DetailView: View {
 
     // MARK: - Series
 
-    private var seasonSection: some View {
-        let title = currentSeason?.name ?? "第1季"
-        return ScrollViewReader { proxy in
+    private var episodeSection: some View {
+        ScrollViewReader { proxy in
             VStack(alignment: .leading, spacing: 10) {
-                seasonHeaderRow(title: title, proxy: proxy)
+                episodeHeaderRow(proxy: proxy)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 12) {
@@ -1581,8 +1580,9 @@ struct DetailView: View {
             .onAppear {
                 scrollToInitialEpisode(proxy: proxy)
             }
-            .onChange(of: selectedSeasonIndex) { _ in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            .onChange(of: tmdbEpisodes.count) { _ in
+                // TMDB 剧集加载完成后（例如 136 → 211）重新定位到当前集
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                     scrollToInitialEpisode(proxy: proxy)
                 }
             }
@@ -1594,7 +1594,7 @@ struct DetailView: View {
         }
     }
 
-    /// 首次进入 / 切换季时把当前集滚到可见位置（继续播放的集可能在第 26 张卡）
+    /// 进入页面 / TMDB 列表刷新后把当前集滚到可见位置（继续播放的集可能在很后面）
     private func scrollToInitialEpisode(proxy: ScrollViewProxy) {
         guard let ep = episodes.first(where: { $0.number == highlightedEpisodeNumber }) else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
@@ -1602,19 +1602,7 @@ struct DetailView: View {
         }
     }
 
-    /// 集数偏移：目录里每季的集号都从 1 开始，界面上显示成全剧连续集号（第 3 季第 26 集 → 第 80 集）
-    private func seasonOffset(_ index: Int) -> Int {
-        guard index > 0 else { return 0 }
-        return seasons.prefix(index).reduce(0) { $0 + $1.episodes.count }
-    }
-
-    private var currentSeasonOffset: Int { seasonOffset(selectedSeasonIndex) }
-
-    private func globalEpisodeNumber(_ ep: MediaEpisode) -> Int {
-        currentSeasonOffset + ep.number
-    }
-
-    /// 观看记录对应的全剧集号；已看完时继续播放会自动切下一集，这里同步 +1
+    /// 观看记录对应的集号；已看完时继续播放会自动切下一集，这里同步 +1
     private var resumeTargetEpisodeNumber: Int? {
         guard let rec = resumeRecord, var n = rec.episodeNumber else { return nil }
         if rec.isFinished { n += 1 }
@@ -1633,19 +1621,19 @@ struct DetailView: View {
 
     private func handleEpisodeTap(_ ep: MediaEpisode) {
         focusedEpisodeNumber = ep.number
-        let global = globalEpisodeNumber(ep)
+        let number = ep.number
         guard let rec = resumeRecord else {
-            if ep.hasResource {
-                showToast("第\(global)集 · 请从下方「播放资源」选择片源播放")
+            if episodePlayable(ep) {
+                showToast("第\(number)集 · 请从下方「播放资源」选择片源播放")
             } else {
-                showToast("第\(global)集缺少资源")
+                showToast("第\(number)集缺少资源")
             }
             return
         }
-        if resumeTargetEpisodeNumber == global {
+        if resumeTargetEpisodeNumber == number {
             resumeFromHistory(rec)
         } else {
-            playEpisodeFromHistory(rec, episodeNumber: global)
+            playEpisodeFromHistory(rec, episodeNumber: number)
         }
     }
 
@@ -1666,40 +1654,19 @@ struct DetailView: View {
         }
     }
 
-    /// 「第 1 季 ⌄」+ 预告片胶囊 + 搜索 / 上一集 / 下一集 / 更多
-    private func seasonHeaderRow(title: String, proxy: ScrollViewProxy) -> some View {
+    /// 「剧集」+「更新至 N 集」+ 预告片胶囊 + 搜索 / 上一集 / 下一集 / 更多
+    private func episodeHeaderRow(proxy: ScrollViewProxy) -> some View {
         HStack(spacing: 1) {
-            Menu {
-                Button("特别季（暂无资源）") {
-                    showToast("特别季暂无可用资源")
-                }
-                ForEach(Array(seasons.enumerated()), id: \.element.id) { idx, season in
-                    Button {
-                        selectedSeasonIndex = idx
-                        focusedEpisodeNumber = nil
-                        pendingScrollEpisode = nil
-                        episodeInfo = [:]
-                        episodeInfoKey = ""
-                        Task { await loadEpisodeInfoIfNeeded() }
-                    } label: {
-                        HStack {
-                            if idx == selectedSeasonIndex {
-                                Image(systemName: "checkmark")
-                            }
-                            Text(season.hasResource ? season.name : "\(season.name)（暂无资源）")
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(title)
-                        .font(.system(size: 19, weight: .bold))
-                        .foregroundColor(RexTheme.textPrimary)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(RexTheme.textPrimary)
-                }
-            }
+            Text("剧集")
+                .font(.system(size: 19, weight: .bold))
+                .foregroundColor(RexTheme.textPrimary)
+            Text("更新至 \(episodes.count) 集")
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundColor(RexTheme.accentText)
+                .padding(.horizontal, 8)
+                .frame(height: 20)
+                .background(Capsule().fill(RexTheme.accentText.opacity(0.14)))
+                .padding(.leading, 6)
             Spacer(minLength: 6)
             Button {
                 showToast("预告片暂无可用资源")
@@ -1756,13 +1723,10 @@ struct DetailView: View {
         .buttonStyle(RexPressStyle())
     }
 
-    /// 默认高亮：观看记录里正在看的那一集（换算到当前季的本地集号）；没有记录时取第一集有资源的，再退化到第一集
+    /// 默认高亮：观看记录里正在看的那一集；没有记录时取第一集有资源的，再退化到第一集
     private var defaultCurrentEpisodeNumber: Int {
-        if let n = resumeTargetEpisodeNumber {
-            let local = n - currentSeasonOffset
-            if local >= 1 && episodes.contains(where: { $0.number == local }) {
-                return local
-            }
+        if let n = resumeTargetEpisodeNumber, episodes.contains(where: { $0.number == n }) {
+            return n
         }
         if let first = episodes.first(where: { $0.hasResource }) {
             return first.number
@@ -1797,7 +1761,8 @@ struct DetailView: View {
     private func episodeCard(_ ep: MediaEpisode) -> some View {
         let isCurrent = ep.number == highlightedEpisodeNumber
         let playable = episodePlayable(ep)
-        let global = globalEpisodeNumber(ep)
+        let global = ep.number
+        let title = episodeTitle(ep)
         let width: CGFloat = 152
         let height: CGFloat = 86
         return VStack(alignment: .leading, spacing: 0) {
@@ -1858,7 +1823,7 @@ struct DetailView: View {
             }
             .shadow(color: Color.black.opacity(isCurrent ? 0.32 : 0.16), radius: isCurrent ? 12 : 8, x: 0, y: 6)
 
-            Text("第\(global)集 \(episodeTitle(ep))")
+            Text(title.isEmpty ? "第\(global)集" : "第\(global)集 \(title)")
                 .font(.system(size: 11.5, weight: isCurrent ? .heavy : .bold))
                 .foregroundColor(isCurrent ? RexTheme.accentText : RexTheme.textPrimary)
                 .lineLimit(1)
@@ -2166,18 +2131,15 @@ private struct DetailCastAvatar: View {
 
 /// 选集搜索：按集数或标题过滤当前季的剧集，点选后跳转定位
 private struct EpisodeFinderSheet: View {
-    let seasonTitle: String
     let episodes: [MediaEpisode]
     let currentNumber: Int
-    var episodeOffset: Int = 0
     var hasSource: Bool = false
-    var episodeInfo: [Int: RexTMDBEpisodeInfo] = [:]
     let onPick: (Int) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
     private func displayNumber(_ ep: MediaEpisode) -> Int {
-        episodeOffset + ep.number
+        ep.number
     }
 
     private func isPlayable(_ ep: MediaEpisode) -> Bool {
@@ -2185,19 +2147,16 @@ private struct EpisodeFinderSheet: View {
     }
 
     private func title(_ ep: MediaEpisode) -> String {
-        if let name = episodeInfo[ep.number]?.name.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-            return name
-        }
-        return ep.title
+        let name = ep.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "第\(ep.number)集" : name
     }
 
     private func dateLine(_ ep: MediaEpisode) -> String {
-        episodeInfo[ep.number]?.airDate ?? ep.dateLine
+        ep.dateLine
     }
 
     private func runtime(_ ep: MediaEpisode) -> Int {
-        if let r = episodeInfo[ep.number]?.runtime, r > 0 { return r }
-        return ep.durationMinutes
+        ep.durationMinutes
     }
 
     private var filtered: [MediaEpisode] {
@@ -2217,7 +2176,7 @@ private struct EpisodeFinderSheet: View {
             RexPageBackground()
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("选集 · \(seasonTitle)")
+                    Text("剧集 · 共 \(episodes.count) 集")
                         .font(.system(size: 18, weight: .bold))
                         .foregroundColor(RexTheme.textPrimary)
                     Spacer()

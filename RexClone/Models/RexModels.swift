@@ -683,44 +683,6 @@ enum RexCatalog {
         return result
     }
 
-    static func seasons(for item: MediaItem) -> [MediaSeason] {
-        if !item.seasons.isEmpty { return item.seasons }
-        guard item.episodeCount > 1 else { return [] }
-        let total = item.episodeCount
-        let seasonCount = min(5, max(1, (total + 29) / 30))
-        let titles = ["悔婚", "药老", "对杀", "神秘的魂殿", "黑印拍卖会", "决意"]
-        var result: [MediaSeason] = []
-        var remaining = total
-        for s in 1...seasonCount {
-            let count = s == seasonCount ? remaining : max(1, total / seasonCount)
-            remaining -= count
-            var episodes: [MediaEpisode] = []
-            if count > 0 {
-                for i in 1...count {
-                    let title = titles[(i - 1) % titles.count]
-                    let shortOverview = String(item.overview.prefix(46))
-                    episodes.append(MediaEpisode(
-                        id: "\(item.id)-s\(s)-e\(i)",
-                        number: i,
-                        title: title,
-                        overview: "\(item.title) · 第\(s)季第\(i)集：\(shortOverview)",
-                        dateLine: item.dateLine,
-                        durationMinutes: item.runtimeMinutes,
-                        art: item.art,
-                        hasResource: false
-                    ))
-                }
-            }
-            result.append(MediaSeason(
-                id: "\(item.id)-s\(s)",
-                name: "第\(s)季",
-                episodes: episodes,
-                hasResource: false
-            ))
-        }
-        return result
-    }
-
     static func related(for item: MediaItem) -> [RelatedTitle] {
         if !item.related.isEmpty { return item.related }
         guard item.episodeCount == 1 else { return [] }
