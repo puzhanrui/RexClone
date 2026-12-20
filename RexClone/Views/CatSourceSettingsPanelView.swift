@@ -236,7 +236,7 @@ struct CatSourceSettingsPanelView: View {
                         Group {
                             if topTab == item {
                                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                    .fill(RexTheme.surface(0.9))
+                                    .fill(RexTheme.surfaceStyle(0.9))
                                     .shadow(color: Color.black.opacity(0.07), radius: 5, y: 2)
                             } else {
                                 Color.clear
@@ -250,7 +250,7 @@ struct CatSourceSettingsPanelView: View {
         .padding(4)
         .background(
             RoundedRectangle(cornerRadius: 17, style: .continuous)
-                .fill(RexTheme.surface(0.62))
+                .fill(RexTheme.surfaceStyle(0.62))
         )
     }
 
@@ -300,7 +300,7 @@ struct CatSourceSettingsPanelView: View {
                         .frame(height: 46)
                         .background(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(RexTheme.surface(0.9))
+                                .fill(RexTheme.surfaceStyle(0.9))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                                         .stroke(RexTheme.separator, lineWidth: 1)
@@ -311,7 +311,7 @@ struct CatSourceSettingsPanelView: View {
                 }
             }
             .padding(14)
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.82)))
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surfaceStyle(0.82)))
 
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -329,7 +329,7 @@ struct CatSourceSettingsPanelView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.78)))
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.78)))
         }
     }
 
@@ -350,7 +350,7 @@ struct CatSourceSettingsPanelView: View {
                                 Group {
                                     if selected {
                                         RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            .fill(RexTheme.surface(0.9))
+                                            .fill(RexTheme.surfaceStyle(0.9))
                                             .shadow(color: Color.black.opacity(0.06), radius: 3, y: 1)
                                     } else {
                                         Color.clear
@@ -401,7 +401,7 @@ struct CatSourceSettingsPanelView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(Capsule().fill(RexTheme.surface(0.9)))
+            .background(Capsule().fill(RexTheme.surfaceStyle(0.9)))
             .shadow(color: Color.black.opacity(0.06), radius: 4, y: 1)
             .offset(y: -12)
 
@@ -510,7 +510,7 @@ struct CatSourceSettingsPanelView: View {
                                 Group {
                                     if selected {
                                         RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            .fill(RexTheme.surface(0.9))
+                                            .fill(RexTheme.surfaceStyle(0.9))
                                             .shadow(color: Color.black.opacity(0.06), radius: 3, y: 1)
                                     } else {
                                         Color.clear
@@ -574,7 +574,7 @@ struct CatSourceSettingsPanelView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.82)))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.82)))
 
             Text("长按拖动调整站源顺序，点击铅笔填写域名 / Cookie")
                 .font(.rex(10.5, .regular))
@@ -717,7 +717,7 @@ struct CatSourceSettingsPanelView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.82)))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.82)))
         }
     }
 
@@ -730,7 +730,7 @@ struct CatSourceSettingsPanelView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.82)))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.82)))
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("弹幕 API 地址")
@@ -744,7 +744,7 @@ struct CatSourceSettingsPanelView: View {
                     .keyboardType(.URL)
                     .padding(.horizontal, 12)
                     .frame(height: 44)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.88)))
             }
             .padding(.horizontal, 4)
 
@@ -771,7 +771,7 @@ struct CatSourceSettingsPanelView: View {
                         .disableAutocorrection(true)
                         .padding(.horizontal, 12)
                         .frame(height: 44)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.9)))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.9)))
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text("订阅密码")
@@ -782,11 +782,11 @@ struct CatSourceSettingsPanelView: View {
                         .foregroundColor(RexTheme.textPrimary)
                         .padding(.horizontal, 12)
                         .frame(height: 44)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.9)))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.9)))
                 }
             }
             .padding(14)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.72)))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.72)))
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("猫源地址")
@@ -811,7 +811,7 @@ struct CatSourceSettingsPanelView: View {
                 }
             }
             .padding(14)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.72)))
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.72)))
 
             saveButton("保存订阅设置")
         }
@@ -837,7 +837,7 @@ struct CatSourceSettingsPanelView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.82)))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.82)))
 
             Text("密码仅保存在本机，不会上传到任何服务器。")
                 .font(.rex(11, .regular))
@@ -869,12 +869,12 @@ struct CatSourceSettingsPanelView: View {
                         .foregroundColor(RexTheme.textPrimary)
                         .padding(.horizontal, 12)
                         .frame(height: 44)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.9)))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.9)))
                 }
                 syncField("备份目录", placeholder: "/wexfnw", text: localOption(\.webdavDir))
             }
             .padding(14)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.72)))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.72)))
 
             HStack(spacing: 12) {
                 Button {
@@ -903,7 +903,7 @@ struct CatSourceSettingsPanelView: View {
                     .foregroundColor(RexTheme.accent)
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.9)))
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.9)))
                 }
                 .buttonStyle(RexPressStyle())
                 .disabled(testingWebDAV)
@@ -924,7 +924,7 @@ struct CatSourceSettingsPanelView: View {
                 .keyboardType(keyboard)
                 .padding(.horizontal, 12)
                 .frame(height: 44)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.9)))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.9)))
         }
     }
 
@@ -942,7 +942,7 @@ struct CatSourceSettingsPanelView: View {
                 .foregroundColor(RexTheme.textPrimary)
                 .frame(minHeight: 260)
                 .padding(8)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.88)))
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.88)))
 
             HStack(spacing: 12) {
                 Button {
@@ -954,7 +954,7 @@ struct CatSourceSettingsPanelView: View {
                         .foregroundColor(RexTheme.accent)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.88)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.88)))
                 }
                 .buttonStyle(RexPressStyle())
 
@@ -974,7 +974,7 @@ struct CatSourceSettingsPanelView: View {
                         .foregroundColor(RexTheme.accent)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.88)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.88)))
                 }
                 .buttonStyle(RexPressStyle())
             }
@@ -987,7 +987,7 @@ struct CatSourceSettingsPanelView: View {
                     .foregroundColor(Color(hex: 0xE8687A))
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.88)))
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.88)))
             }
             .buttonStyle(RexPressStyle())
         }
@@ -1245,7 +1245,7 @@ private struct AddCustomSiteSheet: View {
                             .foregroundColor(RexTheme.textPrimary)
                             .padding(.horizontal, 12)
                             .frame(height: 44)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.88)))
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -1260,7 +1260,7 @@ private struct AddCustomSiteSheet: View {
                             .keyboardType(.URL)
                             .padding(.horizontal, 12)
                             .frame(height: 44)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.88)))
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -1273,7 +1273,7 @@ private struct AddCustomSiteSheet: View {
                                 .foregroundColor(RexTheme.textPrimary)
                                 .frame(minHeight: 120)
                                 .padding(6)
-                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.88)))
                             if cookie.isEmpty {
                                 Text("粘贴该站点的 Cookie（可选）")
                                     .font(.rex(13.5, .regular))

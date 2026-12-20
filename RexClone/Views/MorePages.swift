@@ -41,7 +41,7 @@ struct LibraryGroupsView: View {
                             .buttonStyle(.plain)
                         }
                         .padding(14)
-                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.7)))
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
                     }
 
                     Text("拖动排序；隐藏的分组不会出现在资源库。自定义分组删除后，内容会回到默认分组。")
@@ -63,7 +63,7 @@ struct LibraryGroupsView: View {
                         .foregroundColor(RexTheme.accent)
                         .frame(maxWidth: .infinity)
                         .frame(height: 46)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.7)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
                     }
                     .buttonStyle(RexPressStyle())
 
@@ -106,7 +106,7 @@ struct LibraryGroupsView: View {
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.7)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
     }
 
     private func showToast(_ text: String) {
@@ -145,7 +145,7 @@ struct SelfHostedSubscriptionView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(16)
-                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.7)))
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
                     } else {
                         VStack(spacing: 0) {
                             ForEach(Array(subscriptions.enumerated()), id: \.offset) { idx, sub in
@@ -172,7 +172,7 @@ struct SelfHostedSubscriptionView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 4)
-                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.7)))
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
                     }
 
                     Button {
@@ -212,7 +212,7 @@ struct SelfHostedSubscriptionView: View {
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
                         .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.85)))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.85)))
                     HStack(spacing: 12) {
                         Button {
                             showAdd = false
@@ -223,7 +223,7 @@ struct SelfHostedSubscriptionView: View {
                                 .foregroundColor(RexTheme.textSecondary)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 46)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.8)))
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.8)))
                         }
                         .buttonStyle(RexPressStyle())
                         Button {
@@ -276,7 +276,7 @@ struct TextPageView: View {
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(16)
-                        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.7)))
+                        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
                     Spacer(minLength: 60)
                 }
                 .padding(.horizontal, 18)

@@ -409,7 +409,7 @@ struct SearchView: View {
             .foregroundColor(RexTheme.textPrimary.opacity(0.8))
             .padding(.horizontal, 14)
             .frame(height: 32)
-            .background(Capsule().fill(RexTheme.surface(0.55)))
+            .background(Capsule().fill(RexTheme.surfaceStyle(0.55)))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 18)
@@ -439,7 +439,7 @@ struct SearchView: View {
                         .foregroundColor(RexTheme.textPrimary)
                         .padding(.horizontal, 18)
                         .frame(height: 34)
-                        .background(Capsule().fill(RexTheme.surface(0.7)))
+                        .background(Capsule().fill(RexTheme.surfaceStyle(0.7)))
                 }
                 .buttonStyle(.plain)
             }
@@ -466,7 +466,7 @@ struct SearchView: View {
                                     .foregroundColor(RexTheme.textPrimary)
                                     .padding(.horizontal, 14)
                                     .frame(height: 34)
-                                    .background(Capsule().fill(RexTheme.surface(0.6)))
+                                    .background(Capsule().fill(RexTheme.surfaceStyle(0.6)))
                             }
                             .buttonStyle(.plain)
                         }
@@ -797,7 +797,7 @@ struct SearchView: View {
             }
             .padding(.horizontal, 16)
             .frame(height: 38)
-            .background(Capsule().fill(RexTheme.surface(0.55)))
+            .background(Capsule().fill(RexTheme.surfaceStyle(0.55)))
         }
     }
 
@@ -825,7 +825,7 @@ struct SearchView: View {
     private func personCell(_ person: CastCredit) -> some View {
         VStack(spacing: 6) {
             ZStack {
-                Circle().fill(RexTheme.surface(0.72))
+                Circle().fill(RexTheme.surfaceStyle(0.72))
                 Text(String(person.name.prefix(1)))
                     .font(.system(size: 24, weight: .bold))
                     .foregroundColor(RexTheme.textSecondary)
@@ -940,7 +940,7 @@ struct SearchView: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundColor(RexTheme.textPrimary)
                     .frame(width: 52, height: 52)
-                    .background(Circle().fill(RexTheme.surface(0.82)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.82)))
             }
             .buttonStyle(RexPressStyle())
 
@@ -967,7 +967,7 @@ struct SearchView: View {
             .padding(.horizontal, 16)
             .frame(height: 52)
             .frame(maxWidth: .infinity)
-            .background(Capsule().fill(RexTheme.surface(0.86)))
+            .background(Capsule().fill(RexTheme.surfaceStyle(0.86)))
             .overlay(Capsule().stroke(RexTheme.hairline(0.8), lineWidth: 1))
 
             if !store.query.isEmpty {
@@ -979,7 +979,7 @@ struct SearchView: View {
                         .font(.system(size: 16, weight: .bold))
                         .foregroundColor(RexTheme.textPrimary)
                         .frame(width: 52, height: 52)
-                        .background(Circle().fill(RexTheme.surface(0.86)))
+                        .background(Circle().fill(RexTheme.surfaceStyle(0.86)))
                 }
                 .buttonStyle(RexPressStyle())
             }
@@ -1024,7 +1024,7 @@ struct DoubanResultCard: View {
         }
         .padding(11)
         .frame(width: 292, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.66)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.66)))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(RexTheme.stroke, lineWidth: 1))
     }
 }
@@ -1072,7 +1072,7 @@ struct RemoteDetailView: View {
                         Spacer(minLength: 0)
                     }
                     .padding(16)
-                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.7)))
+                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
 
                     if let first = catHits.first {
                         Button {
@@ -1178,7 +1178,7 @@ struct SearchResultCard: View {
         }
         .padding(11)
         .frame(width: 292, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.66)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.66)))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(RexTheme.stroke, lineWidth: 1))
     }
 

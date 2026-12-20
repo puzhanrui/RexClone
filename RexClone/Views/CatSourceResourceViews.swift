@@ -136,7 +136,7 @@ struct CatSourceResourceSheet: View {
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(RexTheme.textSecondary)
                     .frame(width: 32, height: 32)
-                    .background(Circle().fill(RexTheme.surface(0.42)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.42)))
             }
             .buttonStyle(.plain)
         }
@@ -155,7 +155,7 @@ struct CatSourceResourceSheet: View {
                         .foregroundColor(RexTheme.textPrimary.opacity(0.75))
                         .padding(.horizontal, 7)
                         .frame(height: 20)
-                        .background(Capsule().fill(RexTheme.surface(0.34)))
+                        .background(Capsule().fill(RexTheme.surfaceStyle(0.34)))
                 }
                 Spacer(minLength: 0)
                 if let rid = resolvingID, rid == res.id || rid.hasPrefix(res.id + "|") {
@@ -195,7 +195,7 @@ struct CatSourceResourceSheet: View {
                                 .foregroundColor(RexTheme.textPrimary.opacity(0.78))
                                 .padding(.horizontal, 8)
                                 .frame(height: 22)
-                                .background(Capsule().fill(RexTheme.surface(0.3)))
+                                .background(Capsule().fill(RexTheme.surfaceStyle(0.3)))
                         }
                     }
                 }
@@ -205,7 +205,7 @@ struct CatSourceResourceSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(RexTheme.surface(0.34))
+                .fill(RexTheme.surfaceStyle(0.34))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -248,7 +248,7 @@ struct CatSourceResourceSheet: View {
                     .background(
                         Group {
                             if mediaKind == kind {
-                                Capsule().fill(RexTheme.surface(0.55))
+                                Capsule().fill(RexTheme.surfaceStyle(0.55))
                             }
                         }
                     )
@@ -452,7 +452,7 @@ struct CatSourceEpisodeSheet: View {
                 .foregroundColor(RexTheme.textSecondary)
                 .padding(.horizontal, 11)
                 .frame(height: 32)
-                .background(Capsule().fill(RexTheme.surface(0.5)))
+                .background(Capsule().fill(RexTheme.surfaceStyle(0.5)))
         }
         .buttonStyle(.plain)
     }
@@ -465,7 +465,7 @@ struct CatSourceEpisodeSheet: View {
                 .font(.system(size: 13, weight: .bold))
                 .foregroundColor(RexTheme.textSecondary)
                 .frame(width: 32, height: 32)
-                .background(Circle().fill(RexTheme.surface(0.42)))
+                .background(Circle().fill(RexTheme.surfaceStyle(0.42)))
         }
         .buttonStyle(.plain)
     }
@@ -527,7 +527,7 @@ struct CatSourceEpisodeSheet: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 34)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.36)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.36)))
     }
 
     private func handleTap(_ ep: CatSourceResourceEpisode) {
@@ -736,7 +736,7 @@ struct CatSourceEpisodeSheet: View {
                     .background(
                         Group {
                             if mediaKind == kind {
-                                Capsule().fill(RexTheme.surface(0.55))
+                                Capsule().fill(RexTheme.surfaceStyle(0.55))
                             }
                         }
                     )
@@ -779,7 +779,7 @@ struct PanOrderSheet: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(RexTheme.textSecondary)
                             .frame(width: 32, height: 32)
-                            .background(Circle().fill(RexTheme.surface(0.42)))
+                            .background(Circle().fill(RexTheme.surfaceStyle(0.42)))
                     }
                     .buttonStyle(.plain)
                 }
@@ -830,7 +830,7 @@ struct PanOrderSheet: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundColor(index == 0 ? RexTheme.textTertiary.opacity(0.4) : RexTheme.textPrimary.opacity(0.8))
                     .frame(width: 32, height: 32)
-                    .background(Circle().fill(RexTheme.surface(0.34)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.34)))
             }
             .buttonStyle(.plain)
             .disabled(index == 0)
@@ -841,7 +841,7 @@ struct PanOrderSheet: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundColor(index == store.order.count - 1 ? RexTheme.textTertiary.opacity(0.4) : RexTheme.textPrimary.opacity(0.8))
                     .frame(width: 32, height: 32)
-                    .background(Circle().fill(RexTheme.surface(0.34)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.34)))
             }
             .buttonStyle(.plain)
             .disabled(index == store.order.count - 1)
@@ -850,7 +850,7 @@ struct PanOrderSheet: View {
         .frame(height: 48)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(RexTheme.surface(0.34))
+                .fill(RexTheme.surfaceStyle(0.34))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -890,7 +890,7 @@ struct ModuleResourceSheet: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(RexTheme.textSecondary)
                             .frame(width: 32, height: 32)
-                            .background(Circle().fill(RexTheme.surface(0.42)))
+                            .background(Circle().fill(RexTheme.surfaceStyle(0.42)))
                     }
                     .buttonStyle(.plain)
                 }
@@ -935,7 +935,7 @@ struct ModuleResourceSheet: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(
                                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .fill(RexTheme.surface(0.34))
+                                        .fill(RexTheme.surfaceStyle(0.34))
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -1186,7 +1186,7 @@ struct PlayResourceListSheet: View {
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(RexTheme.textSecondary)
                     .frame(width: 32, height: 32)
-                    .background(Circle().fill(RexTheme.surface(0.42)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.42)))
             }
             .buttonStyle(.plain)
         }
@@ -1215,7 +1215,7 @@ struct PlayResourceListSheet: View {
                             .background(
                                 Group {
                                     if mediaKind == kind {
-                                        Capsule().fill(RexTheme.surface(0.62))
+                                        Capsule().fill(RexTheme.surfaceStyle(0.62))
                                     }
                                 }
                             )
@@ -1294,7 +1294,7 @@ struct PlayResourceListSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(RexTheme.surface(0.34))
+                .fill(RexTheme.surfaceStyle(0.34))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -1390,7 +1390,7 @@ struct CatSourceCollectSheet: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(RexTheme.textSecondary)
                             .frame(width: 32, height: 32)
-                            .background(Circle().fill(RexTheme.surface(0.42)))
+                            .background(Circle().fill(RexTheme.surfaceStyle(0.42)))
                     }
                     .buttonStyle(.plain)
                 }
@@ -1408,7 +1408,7 @@ struct CatSourceCollectSheet: View {
                                     .padding(.horizontal, 12)
                                     .background(
                                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .fill(RexTheme.surface(0.34))
+                                            .fill(RexTheme.surfaceStyle(0.34))
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -1514,7 +1514,7 @@ struct CatSourceLiveChannelsSheet: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(RexTheme.textSecondary)
                             .frame(width: 32, height: 32)
-                            .background(Circle().fill(RexTheme.surface(0.42)))
+                            .background(Circle().fill(RexTheme.surfaceStyle(0.42)))
                     }
                     .buttonStyle(.plain)
                 }
@@ -1532,7 +1532,7 @@ struct CatSourceLiveChannelsSheet: View {
                                     .padding(.horizontal, 12)
                                     .background(
                                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .fill(RexTheme.surface(0.34))
+                                            .fill(RexTheme.surfaceStyle(0.34))
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -1584,7 +1584,7 @@ struct CatSourceLiveSiteSheet: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundColor(RexTheme.textSecondary)
                             .frame(width: 32, height: 32)
-                            .background(Circle().fill(RexTheme.surface(0.42)))
+                            .background(Circle().fill(RexTheme.surfaceStyle(0.42)))
                     }
                     .buttonStyle(.plain)
                 }
@@ -1625,7 +1625,7 @@ struct CatSourceLiveSiteSheet: View {
                                         .padding(.horizontal, 12)
                                         .background(
                                             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                                .fill(RexTheme.surface(0.34))
+                                                .fill(RexTheme.surfaceStyle(0.34))
                                         )
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 16, style: .continuous)

@@ -80,7 +80,7 @@ struct MeView: View {
                     .foregroundColor(RexTheme.textPrimary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(Capsule().fill(RexTheme.surface(0.7)))
+                    .background(Capsule().fill(RexTheme.surfaceStyle(0.7)))
             }
             .buttonStyle(.plain)
         }
@@ -140,7 +140,7 @@ struct MeView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(RexTheme.textSecondary)
                         .frame(width: 30, height: 30)
-                        .background(Circle().fill(RexTheme.surface(0.6)))
+                        .background(Circle().fill(RexTheme.surfaceStyle(0.6)))
                 }
                 .buttonStyle(.plain)
             }
@@ -152,7 +152,7 @@ struct MeView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(RexTheme.surface(0.5))
+                .fill(RexTheme.surfaceStyle(0.5))
         )
     }
 
@@ -178,7 +178,7 @@ struct MeView: View {
                         .foregroundColor(RexTheme.textSecondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(RexTheme.surface(0.7)))
+                        .background(Capsule().fill(RexTheme.surfaceStyle(0.7)))
                 }
                 Spacer()
                 Button {
@@ -188,7 +188,7 @@ struct MeView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(RexTheme.textSecondary)
                         .frame(width: 30, height: 30)
-                        .background(Circle().fill(RexTheme.surface(0.6)))
+                        .background(Circle().fill(RexTheme.surfaceStyle(0.6)))
                 }
                 .buttonStyle(.plain)
             }
@@ -207,7 +207,7 @@ struct MeView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(RexTheme.surface(0.62))
+                .fill(RexTheme.surfaceStyle(0.62))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -261,7 +261,7 @@ struct MeView: View {
                         .foregroundColor(RexTheme.textSecondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(RexTheme.surface(0.7)))
+                        .background(Capsule().fill(RexTheme.surfaceStyle(0.7)))
                 }
                 Spacer()
                 Button {
@@ -321,7 +321,7 @@ struct MeView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(RexTheme.surface(0.58))
+                .fill(RexTheme.surfaceStyle(0.58))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -404,7 +404,7 @@ struct MeView: View {
                         .foregroundColor(RexTheme.textSecondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(RexTheme.surface(0.7)))
+                        .background(Capsule().fill(RexTheme.surfaceStyle(0.7)))
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(RexTheme.textTertiary)
@@ -419,7 +419,7 @@ struct MeView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(RexTheme.textSecondary)
                     .frame(width: 34, height: 34)
-                    .background(Circle().fill(RexTheme.surface(0.7)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.7)))
             }
             .buttonStyle(.plain)
         }

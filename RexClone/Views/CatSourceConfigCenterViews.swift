@@ -128,7 +128,7 @@ struct CatSourceConfigCenterView: View {
                 .foregroundColor(RexTheme.accent)
                 .padding(.horizontal, 14)
                 .frame(height: 46)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.72)))
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.72)))
             }
             .buttonStyle(.plain)
 
@@ -193,7 +193,7 @@ struct CatSourceConfigCenterView: View {
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity)
             .frame(height: 158)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.82)))
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.82)))
         }
         .buttonStyle(RexPressStyle())
     }
@@ -335,7 +335,7 @@ struct CatSourceTangSanCenterView: View {
                                 Group {
                                     if activeTab == tab.id {
                                         RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                            .fill(RexTheme.surface(0.88))
+                                            .fill(RexTheme.surfaceStyle(0.88))
                                             .shadow(color: Color.black.opacity(0.07), radius: 5, y: 2)
                                     } else {
                                         Color.clear
@@ -347,7 +347,7 @@ struct CatSourceTangSanCenterView: View {
                 }
             }
             .padding(4)
-            .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(RexTheme.surface(0.45)))
+            .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(RexTheme.surfaceStyle(0.45)))
         }
     }
 
@@ -405,7 +405,7 @@ struct CatSourceTangSanCenterView: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.78)))
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surfaceStyle(0.78)))
         }
         .buttonStyle(RexPressStyle())
     }
@@ -572,7 +572,7 @@ struct CatSourceDanmuServiceView: View {
                                     .keyboardType(.URL)
                                     .padding(.horizontal, 10)
                                     .frame(height: 40)
-                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surface(0.9)))
+                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surfaceStyle(0.9)))
 
                                     if apis.count > 1 {
                                         Button {
@@ -582,7 +582,7 @@ struct CatSourceDanmuServiceView: View {
                                                 .font(.system(size: 12.5, weight: .semibold))
                                                 .foregroundColor(Color(hex: 0xE8687A))
                                                 .frame(width: 30, height: 30)
-                                                .background(Circle().fill(RexTheme.surface(0.85)))
+                                                .background(Circle().fill(RexTheme.surfaceStyle(0.85)))
                                         }
                                         .buttonStyle(.plain)
                                     }
@@ -595,10 +595,10 @@ struct CatSourceDanmuServiceView: View {
                                 .foregroundColor(RexTheme.textPrimary)
                                 .padding(.horizontal, 10)
                                 .frame(height: 38)
-                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surface(0.9)))
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surfaceStyle(0.9)))
                             }
                             .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.55)))
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
                         }
 
                         Button {
@@ -621,7 +621,7 @@ struct CatSourceDanmuServiceView: View {
                         .buttonStyle(.plain)
                     }
                     .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.72)))
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.72)))
 
                     VStack(spacing: 0) {
                         RexToggleRow(title: "自动推送", subtitle: "进入播放时自动推送匹配的弹幕", isOn: $autoPush, tint: Color(hex: 0x3BA66B))
@@ -630,7 +630,7 @@ struct CatSourceDanmuServiceView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.72)))
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.72)))
 
                     HStack(spacing: 12) {
                         Button {
@@ -643,7 +643,7 @@ struct CatSourceDanmuServiceView: View {
                                 .foregroundColor(Color(hex: 0xE8687A))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 46)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.85)))
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.85)))
                         }
                         .buttonStyle(RexPressStyle())
 

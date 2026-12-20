@@ -68,15 +68,55 @@ enum RexTheme {
         })
     }
 
-    /// 卡片/胶囊等浅色半透明表面：浅色下是半透明白，深色下自动转成深色半透明表面
-    static func surface(_ lightAlpha: Double) -> Color {
-        let darkAlpha = min(0.24, 0.035 + lightAlpha * 0.13)
-        return whiteAlpha(light: lightAlpha, dark: darkAlpha)
+    // MARK: 深色卡片材质
+
+    private static func mixHex(_ a: UInt32, _ b: UInt32, _ t: Double) -> UIColor {
+        let tt = max(0, min(1, t))
+        let ar = Double((a >> 16) & 0xFF), ag = Double((a >> 8) & 0xFF), ab = Double(a & 0xFF)
+        let br = Double((b >> 16) & 0xFF), bg = Double((b >> 8) & 0xFF), bb = Double(b & 0xFF)
+        return UIColor(
+            red: CGFloat((ar + (br - ar) * tt) / 255.0),
+            green: CGFloat((ag + (bg - ag) * tt) / 255.0),
+            blue: CGFloat((ab + (bb - ab) * tt) / 255.0),
+            alpha: 1
+        )
     }
 
-    /// 白色描边：浅色下为白边，深色下压暗成低对比细边
+    /// 深色模式下的固定深紫底色档位：alpha 越大整体越亮；lifted 是卡片顶部微亮的颜色，另一档是底部沉下去的颜色。
+    /// 不再用半透明白叠加：白 13% 叠在近黑背景上会变成发灰发脏的中灰色（≈ #2A2933），和紫黑背景拉不开层次。
+    private static func darkTone(_ lightAlpha: Double, lifted: Bool) -> UIColor {
+        let t = max(0, min(1, (lightAlpha - 0.03) / 0.9))
+        if lifted { return mixHex(0x1C1828, 0x28233A, t) }
+        return mixHex(0x13111B, 0x181521, t)
+    }
+
+    /// 卡片/胶囊等表面（返回纯色，用于需要和普通 Color 混用、做三元分支的场景）
+    static func surface(_ lightAlpha: Double) -> Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? darkTone(lightAlpha, lifted: false)
+                : UIColor(white: 1, alpha: CGFloat(lightAlpha))
+        })
+    }
+
+    /// 卡片/胶囊等表面（主用）：浅色下是半透明白；深色下是「顶部微亮 → 底部沉下去」的深紫黑渐变
+    static func surfaceStyle(_ lightAlpha: Double) -> AnyShapeStyle {
+        let top = Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? darkTone(lightAlpha, lifted: true)
+                : UIColor(white: 1, alpha: CGFloat(lightAlpha))
+        })
+        let bottom = Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? darkTone(lightAlpha, lifted: false)
+                : UIColor(white: 1, alpha: CGFloat(lightAlpha))
+        })
+        return AnyShapeStyle(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+    }
+
+    /// 白色描边：浅色下为白边，深色下压暗成低对比细边（深色卡片约 7%～10% 白）
     static func hairline(_ lightAlpha: Double) -> Color {
-        whiteAlpha(light: lightAlpha, dark: min(0.3, lightAlpha * 0.22))
+        whiteAlpha(light: lightAlpha, dark: min(0.16, 0.045 + lightAlpha * 0.06))
     }
 
     // Surfaces
@@ -88,7 +128,7 @@ enum RexTheme {
     static let glowViolet = adaptive(light: 0xD9D6FF, dark: 0x28234E)
     static let card = whiteAlpha(light: 0.72, dark: 0.09)
     static let cardSolid = whiteAlpha(light: 0.92, dark: 0.13)
-    static let stroke = whiteAlpha(light: 0.55, dark: 0.14)
+    static let stroke = whiteAlpha(light: 0.55, dark: 0.09)
     /// 输入框 / 分段控件底色
     static let field = adaptive(light: 0xF1F0F5, dark: 0x23212E)
     /// 分割线
@@ -109,6 +149,11 @@ enum RexTheme {
     static let accent = Color(hex: 0x7A5CF0)
     static let accentDeep = Color(hex: 0x5B3FE0)
     static let accentSoft = Color(hex: 0xC9BEFF)
+    /// 强调文字（浅色深紫 / 深色浅紫），用于当前选中的集标题等
+    static let accentText = adaptive(light: 0x6449E0, dark: 0xC7B6FF)
+    /// 警示文字（琥珀），用于缺少资源说明
+    static let warning = adaptive(light: 0xC97A20, dark: 0xF3B15E)
+    static let warningFill = Color(hex: 0xF0A046)
     static let orange = Color(hex: 0xFF9A5A)
     static let pink = Color(hex: 0xFF5CA8)
     static let mint = Color(hex: 0x49D3B4)
@@ -187,11 +232,11 @@ struct RexCard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(RexTheme.card)
+                    .fill(RexTheme.surfaceStyle(0.6))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .stroke(RexTheme.stroke, lineWidth: 1)
+                    .stroke(RexTheme.hairline(0.6), lineWidth: 1)
             )
     }
 }

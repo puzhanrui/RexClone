@@ -127,7 +127,7 @@ private struct RexActionEmptyCard: View {
         .padding(.horizontal, 18)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(RexTheme.surface(0.58))
+                .fill(RexTheme.surfaceStyle(0.58))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -240,7 +240,7 @@ struct HistoryView: View {
                                 .foregroundColor(Color(hex: 0xE8687A))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 44)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.6)))
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.6)))
                         }
                         .buttonStyle(.plain)
                         .padding(.top, 4)
@@ -368,7 +368,7 @@ struct HistoryView: View {
             }
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.62)))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surfaceStyle(0.62)))
     }
 
     private func resume(_ rec: RexWatchRecord) {
@@ -806,7 +806,7 @@ struct DownloadsView: View {
                         .foregroundColor(RexTheme.textPrimary)
                         .padding(.horizontal, 14)
                         .frame(height: 34)
-                        .background(Capsule().fill(RexTheme.surface(0.85)))
+                        .background(Capsule().fill(RexTheme.surfaceStyle(0.85)))
                     }
                     .buttonStyle(.plain)
                 } else if !pausedTasks.isEmpty {
@@ -840,7 +840,7 @@ struct DownloadsView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(RexTheme.surface(0.6))
+                .fill(RexTheme.surfaceStyle(0.6))
         )
     }
 
@@ -986,12 +986,12 @@ struct DownloadsView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(RexTheme.textTertiary)
                     .frame(width: 32, height: 32)
-                    .background(Circle().fill(RexTheme.surface(0.7)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.7)))
             }
             .buttonStyle(.plain)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.62)))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surfaceStyle(0.62)))
     }
 
     @ViewBuilder
@@ -1022,7 +1022,7 @@ struct DownloadsView: View {
                 .foregroundColor(RexTheme.textPrimary)
                 .padding(.horizontal, 12)
                 .frame(height: 28)
-                .background(Capsule().fill(RexTheme.surface(0.85)))
+                .background(Capsule().fill(RexTheme.surfaceStyle(0.85)))
             }
             .buttonStyle(.plain)
         case .paused, .failed:
@@ -1189,7 +1189,7 @@ struct CalendarView: View {
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(RexTheme.textPrimary)
                     .frame(width: 34, height: 34)
-                    .background(Circle().fill(RexTheme.surface(0.7)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.7)))
             }
             .buttonStyle(.plain)
 
@@ -1219,7 +1219,7 @@ struct CalendarView: View {
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(RexTheme.textPrimary)
                     .frame(width: 34, height: 34)
-                    .background(Circle().fill(RexTheme.surface(0.7)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.7)))
             }
             .buttonStyle(.plain)
         }
@@ -1278,7 +1278,7 @@ struct CalendarView: View {
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.6)))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surfaceStyle(0.6)))
     }
 
     private func followedRow(_ item: MediaItem) -> some View {
@@ -1337,12 +1337,12 @@ struct CalendarView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(reminded ? RexTheme.accent : RexTheme.textTertiary)
                     .frame(width: 32, height: 32)
-                    .background(Circle().fill(RexTheme.surface(0.8)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.8)))
             }
             .buttonStyle(.plain)
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.55)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
     }
 
     private var airingCard: some View {
@@ -1374,7 +1374,7 @@ struct CalendarView: View {
                     Spacer(minLength: 0)
                 }
                 .padding(12)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.55)))
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
             } else {
                 ForEach(selectedDayItems) { item in
                     airingRow(item)
@@ -1382,7 +1382,7 @@ struct CalendarView: View {
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.6)))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surfaceStyle(0.6)))
     }
 
     private func airingRow(_ item: MediaItem) -> some View {
@@ -1413,7 +1413,7 @@ struct CalendarView: View {
                     .foregroundColor(RexTheme.textTertiary)
             }
             .padding(8)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.55)))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
         }
         .buttonStyle(.plain)
     }
@@ -1439,7 +1439,7 @@ struct CalendarView: View {
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.6)))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surfaceStyle(0.6)))
     }
 
     private func upcomingRow(_ item: MediaItem) -> some View {
@@ -1485,12 +1485,12 @@ struct CalendarView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(reminded ? RexTheme.accent : RexTheme.textTertiary)
                     .frame(width: 32, height: 32)
-                    .background(Circle().fill(RexTheme.surface(0.8)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.8)))
             }
             .buttonStyle(.plain)
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.55)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
     }
 
     private func reminderSavedRow(_ saved: RexCalendarSavedItem) -> some View {
@@ -1516,12 +1516,12 @@ struct CalendarView: View {
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(RexTheme.textTertiary)
                     .frame(width: 28, height: 28)
-                    .background(Circle().fill(RexTheme.surface(0.8)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.8)))
             }
             .buttonStyle(.plain)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.55)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
     }
 
     @ViewBuilder
@@ -1536,7 +1536,7 @@ struct CalendarView: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundColor(RexTheme.accent)
                 .frame(width: 38, height: 52)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(RexTheme.surface(0.7)))
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
         }
     }
 
@@ -1577,16 +1577,16 @@ struct CalendarView: View {
                             .font(.system(size: 11, weight: .bold))
                             .foregroundColor(RexTheme.textTertiary)
                             .frame(width: 28, height: 28)
-                            .background(Circle().fill(RexTheme.surface(0.8)))
+                            .background(Circle().fill(RexTheme.surfaceStyle(0.8)))
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.55)))
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.6)))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surfaceStyle(0.6)))
     }
 
     private func countdownText(_ dateLine: String) -> String {

@@ -260,7 +260,7 @@ struct RexTopBar: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(RexTheme.textPrimary)
                         .frame(width: 34, height: 34)
-                        .background(Circle().fill(RexTheme.surface(0.7)))
+                        .background(Circle().fill(RexTheme.surfaceStyle(0.7)))
                 }
                 .buttonStyle(.plain)
             }

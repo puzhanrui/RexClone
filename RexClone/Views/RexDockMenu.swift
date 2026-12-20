@@ -298,7 +298,7 @@ struct RexDockMenuManageSheet: View {
                                 .frame(height: 46)
                                 .background(
                                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .fill(RexTheme.surface(0.7))
+                                        .fill(RexTheme.surfaceStyle(0.7))
                                 )
                         }
                         .buttonStyle(.plain)
@@ -423,7 +423,7 @@ struct RexDockMenuManageSheet: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(RexTheme.surface(isOn ? 0.78 : 0.5))
+                .fill(RexTheme.surfaceStyle(isOn ? 0.78 : 0.5))
         )
     }
 }

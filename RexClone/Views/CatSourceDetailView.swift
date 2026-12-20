@@ -165,7 +165,7 @@ struct CatSourceDetailView: View {
             }
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.7)))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
     }
 
     private func statPill(_ value: String, _ label: String) -> some View {
@@ -179,7 +179,7 @@ struct CatSourceDetailView: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(Capsule().fill(RexTheme.surface(0.8)))
+        .background(Capsule().fill(RexTheme.surfaceStyle(0.8)))
     }
 
     private var loadingCard: some View {
@@ -191,7 +191,7 @@ struct CatSourceDetailView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 30)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.66)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.66)))
     }
 
     private var errorCard: some View {
@@ -220,7 +220,7 @@ struct CatSourceDetailView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 26)
         .padding(.horizontal, 16)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.66)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.66)))
     }
 
     private func sectionHeader(_ title: String, subtitle: String? = nil) -> some View {
@@ -280,7 +280,7 @@ struct CatSourceDetailView: View {
                         }
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.7)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
                     }
                     .buttonStyle(RexPressStyle())
                 }
@@ -331,7 +331,7 @@ struct CatSourceDetailView: View {
                                     .frame(height: 32)
                                     .background(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(RexTheme.surface(siteEnabled(site) ? 0.62 : 0.32))
+                                            .fill(RexTheme.surfaceStyle(siteEnabled(site) ? 0.62 : 0.32))
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -341,7 +341,7 @@ struct CatSourceDetailView: View {
                 }
             }
             .padding(14)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.55)))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
         }
     }
 

@@ -305,7 +305,7 @@ struct RexNavHeader: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundColor(RexTheme.textPrimary)
                         .frame(width: 36, height: 36)
-                        .background(Circle().fill(RexTheme.surface(0.8)))
+                        .background(Circle().fill(RexTheme.surfaceStyle(0.8)))
                 }
                 .buttonStyle(.plain)
             }

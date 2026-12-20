@@ -140,7 +140,7 @@ struct RexDownloadPickerSheet: View {
                     .font(.system(size: 13, weight: .bold))
                     .foregroundColor(RexTheme.textSecondary)
                     .frame(width: 32, height: 32)
-                    .background(Circle().fill(RexTheme.surface(0.42)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.42)))
             }
             .buttonStyle(.plain)
         }
@@ -202,7 +202,7 @@ struct RexDownloadPickerSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(RexTheme.surface(checked ? 0.62 : 0.34))
+                .fill(RexTheme.surfaceStyle(checked ? 0.62 : 0.34))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)

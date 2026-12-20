@@ -41,6 +41,7 @@ private enum DetailSheetItem: Identifiable {
     case liveSite(CatSourceLiveSite)
     case web(title: String, url: URL)
     case panOrder
+    case episodeFinder
 
     var id: String {
         switch self {
@@ -58,6 +59,8 @@ private enum DetailSheetItem: Identifiable {
             return "web-\(title)-\(url.absoluteString)"
         case .panOrder:
             return "pan-order"
+        case .episodeFinder:
+            return "episode-finder"
         }
     }
 }
@@ -91,7 +94,9 @@ struct DetailView: View {
     }
 
     @State private var selectedSeasonIndex = 0
-    @State private var episodePage = 0
+    @State private var focusedEpisodeNumber: Int?
+    @State private var pendingScrollEpisode: Int?
+    @State private var tmdbCast: [RexTMDBCast] = []
     @ObservedObject private var personalStore = RexPersonalStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @ObservedObject private var coverStore = RexCoverOverrideStore.shared
@@ -136,16 +141,7 @@ struct DetailView: View {
     }
 
     private var episodes: [MediaEpisode] {
-        guard let season = currentSeason else { return [] }
-        let start = episodePage * 30
-        guard start < season.episodes.count else { return [] }
-        let end = min(start + 30, season.episodes.count)
-        return Array(season.episodes[start..<end])
-    }
-
-    private var pageCount: Int {
-        guard let season = currentSeason else { return 1 }
-        return max(1, (season.episodes.count + 29) / 30)
+        currentSeason?.episodes ?? []
     }
 
     var body: some View {
@@ -227,12 +223,25 @@ struct DetailView: View {
                 ResourceLinkWebSheet(title: title, url: url)
             case .panOrder:
                 PanOrderSheet()
+            case .episodeFinder:
+                EpisodeFinderSheet(
+                    seasonTitle: currentSeason?.name ?? "第1季",
+                    episodes: episodes,
+                    currentNumber: highlightedEpisodeNumber
+                ) { number in
+                    detailSheet = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        focusedEpisodeNumber = number
+                        pendingScrollEpisode = number
+                    }
+                }
             }
         }
     }
 
     /// 用 TMDB 的 backdrop_path（w1280）做背景、poster_path（w500）做封面；未配置时走本地图
     private func loadTMDBArtwork() async {
+        await MainActor.run { tmdbCast = [] }
         guard RexTMDBConfig.isConfigured else {
             if !isSeedPage {
                 tmdbBackdropURL = nil
@@ -256,6 +265,16 @@ struct DetailView: View {
             }
             if let poster = lookup?.posterURL, !poster.isEmpty {
                 RexMediaPosterStore.shared.set(poster, for: item.id)
+            }
+        }
+        // 演职人员头像：用 TMDB credits 的 profile_path，失败时保留首字母占位
+        if let lookup = lookup {
+            if let detail = try? await RexTMDBService.detail(mediaType: lookup.mediaType, id: lookup.tmdbID) {
+                guard !Task.isCancelled else { return }
+                let cast = Array((detail.credits?.cast ?? []).prefix(16)).filter {
+                    !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }
+                await MainActor.run { tmdbCast = cast }
             }
         }
     }
@@ -590,7 +609,7 @@ struct DetailView: View {
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(RexTheme.textPrimary)
                     .frame(width: 42, height: 42)
-                    .background(Circle().fill(RexTheme.surface(0.75)))
+                    .background(Circle().fill(RexTheme.surfaceStyle(0.75)))
             }
             .buttonStyle(RexPressStyle())
             Spacer()
@@ -676,7 +695,6 @@ struct DetailView: View {
                 }
             } else if item.isSeries {
                 seasonSection
-                episodeSection
                 if !hasPlaySectionContent && !isAnyResourceLoading {
                     emptyState
                 }
@@ -774,7 +792,7 @@ struct DetailView: View {
                 .padding(.horizontal, 14)
                 .frame(height: 52)
                 .frame(maxWidth: .infinity)
-                .background(Capsule().fill(RexTheme.surface(0.55)))
+                .background(Capsule().fill(RexTheme.surfaceStyle(0.55)))
             }
             .buttonStyle(RexPressStyle())
 
@@ -801,7 +819,7 @@ struct DetailView: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundColor(RexTheme.textPrimary)
                 .frame(width: 52, height: 52)
-                .background(Circle().fill(RexTheme.surface(0.55)))
+                .background(Circle().fill(RexTheme.surfaceStyle(0.55)))
         }
         .buttonStyle(RexPressStyle())
     }
@@ -932,7 +950,7 @@ struct DetailView: View {
                     .background(
                         Group {
                             if active {
-                                Capsule().fill(RexTheme.surface(0.6))
+                                Capsule().fill(RexTheme.surfaceStyle(0.6))
                             }
                         }
                     )
@@ -1001,7 +1019,7 @@ struct DetailView: View {
                         .font(.system(size: 12, weight: .bold))
                         .foregroundColor(RexTheme.textSecondary)
                         .frame(width: 34, height: 34)
-                        .background(Circle().fill(RexTheme.surface(0.26)))
+                        .background(Circle().fill(RexTheme.surfaceStyle(0.26)))
                 }
                 .buttonStyle(.plain)
                 Spacer(minLength: 0)
@@ -1089,7 +1107,7 @@ struct DetailView: View {
                             .foregroundColor(RexTheme.textPrimary.opacity(0.75))
                             .padding(.horizontal, 7)
                             .frame(height: 20)
-                            .background(Capsule().fill(RexTheme.surface(0.34)))
+                            .background(Capsule().fill(RexTheme.surfaceStyle(0.34)))
                     }
                     Text(first.title)
                         .font(.system(size: 12, weight: .regular))
@@ -1130,13 +1148,13 @@ struct DetailView: View {
                                 .foregroundColor(RexTheme.textPrimary.opacity(0.78))
                                 .padding(.horizontal, 8)
                                 .frame(height: 22)
-                                .background(Capsule().fill(RexTheme.surface(0.3)))
+                                .background(Capsule().fill(RexTheme.surfaceStyle(0.3)))
                         }
                     }
                 }
             }
             Rectangle()
-                .fill(RexTheme.surface(0.3))
+                .fill(RexTheme.surfaceStyle(0.3))
                 .frame(height: 1)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -1155,7 +1173,7 @@ struct DetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(RexTheme.surface(0.34))
+                .fill(RexTheme.surfaceStyle(0.34))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -1198,7 +1216,7 @@ struct DetailView: View {
                 }
                 if catHits.count > 3 {
                     Rectangle()
-                        .fill(RexTheme.surface(0.3))
+                        .fill(RexTheme.surfaceStyle(0.3))
                         .frame(height: 1)
                     Button {
                         detailSheet = .collectLines(catHits)
@@ -1219,7 +1237,7 @@ struct DetailView: View {
             .padding(14)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(RexTheme.surface(0.34))
+                    .fill(RexTheme.surfaceStyle(0.34))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -1269,7 +1287,7 @@ struct DetailView: View {
                 }
                 if liveChannels.count > 3 {
                     Rectangle()
-                        .fill(RexTheme.surface(0.3))
+                        .fill(RexTheme.surfaceStyle(0.3))
                         .frame(height: 1)
                     Button {
                         detailSheet = .liveChannels(liveChannels)
@@ -1290,7 +1308,7 @@ struct DetailView: View {
             .padding(14)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(RexTheme.surface(0.34))
+                    .fill(RexTheme.surfaceStyle(0.34))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -1324,7 +1342,7 @@ struct DetailView: View {
                 }
                 if liveSites.count > 3 {
                     Rectangle()
-                        .fill(RexTheme.surface(0.3))
+                        .fill(RexTheme.surfaceStyle(0.3))
                         .frame(height: 1)
                     Button {
                         withAnimation(.easeInOut(duration: 0.15)) { liveSitesExpanded.toggle() }
@@ -1345,7 +1363,7 @@ struct DetailView: View {
             .padding(14)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(RexTheme.surface(0.34))
+                    .fill(RexTheme.surfaceStyle(0.34))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -1435,7 +1453,42 @@ struct DetailView: View {
 
     private var seasonSection: some View {
         let title = currentSeason?.name ?? "第1季"
-        return HStack(alignment: .center) {
+        return ScrollViewReader { proxy in
+            VStack(alignment: .leading, spacing: 10) {
+                seasonHeaderRow(title: title, proxy: proxy)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(episodes) { ep in
+                            episodeCard(ep)
+                                .id(ep.id)
+                                .onTapGesture {
+                                    focusedEpisodeNumber = ep.number
+                                    if ep.hasResource {
+                                        showToast("第\(ep.number)集 · 请从上方「播放资源」选择片源播放")
+                                    } else {
+                                        showToast("第\(ep.number)集缺少资源")
+                                    }
+                                }
+                        }
+                    }
+                    .padding(.horizontal, 1)
+                    .padding(.vertical, 4)
+                }
+                .frame(height: 134)
+            }
+            .padding(.top, 6)
+            .onChange(of: pendingScrollEpisode) { value in
+                guard let number = value else { return }
+                scrollToEpisode(number: number, proxy: proxy)
+                pendingScrollEpisode = nil
+            }
+        }
+    }
+
+    /// 「第 1 季 ⌄」+ 预告片胶囊 + 搜索 / 上一集 / 下一集 / 更多
+    private func seasonHeaderRow(title: String, proxy: ScrollViewProxy) -> some View {
+        HStack(spacing: 1) {
             Menu {
                 Button("特别季（暂无资源）") {
                     showToast("特别季暂无可用资源")
@@ -1443,7 +1496,8 @@ struct DetailView: View {
                 ForEach(Array(seasons.enumerated()), id: \.element.id) { idx, season in
                     Button {
                         selectedSeasonIndex = idx
-                        episodePage = 0
+                        focusedEpisodeNumber = nil
+                        pendingScrollEpisode = nil
                     } label: {
                         HStack {
                             if idx == selectedSeasonIndex {
@@ -1454,51 +1508,114 @@ struct DetailView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     Text(title)
-                        .font(.system(size: 20, weight: .bold))
+                        .font(.system(size: 19, weight: .bold))
                         .foregroundColor(RexTheme.textPrimary)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.system(size: 12, weight: .bold))
                         .foregroundColor(RexTheme.textPrimary)
                 }
             }
-            Spacer()
+            Spacer(minLength: 6)
             Button {
                 showToast("预告片暂无可用资源")
             } label: {
-                Text("预告片")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(RexTheme.textSecondary)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.top, 6)
-    }
-
-    private var episodeSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            GeometryReader { geo in
-                let cardWidth = max(150, (geo.size.width - 14) / 2)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 14) {
-                        ForEach(episodes) { ep in
-                            episodeCard(ep, width: cardWidth)
-                        }
-                    }
-                    .padding(.bottom, 4)
+                HStack(spacing: 3) {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 9, weight: .bold))
+                    Text("预告片")
+                        .font(.system(size: 11.5, weight: .bold))
                 }
+                .foregroundColor(RexTheme.textPrimary.opacity(0.8))
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(Capsule().fill(RexTheme.surfaceStyle(0.78)))
+                .overlay(Capsule().stroke(RexTheme.hairline(0.85), lineWidth: 1))
             }
-            .frame(height: 252)
+            .buttonStyle(RexPressStyle())
+            .padding(.trailing, 2)
 
-            if pageCount > 1 {
-                paginationRow
+            seasonToolButton("magnifyingglass") {
+                detailSheet = .episodeFinder
+            }
+            seasonToolButton("backward.end.fill") {
+                stepEpisode(-1, proxy: proxy)
+            }
+            seasonToolButton("forward.end.fill") {
+                stepEpisode(1, proxy: proxy)
+            }
+            Menu {
+                Button("跳到第一集") {
+                    scrollToEpisode(number: episodes.first?.number, proxy: proxy)
+                }
+                Button("跳到最后一集") {
+                    scrollToEpisode(number: episodes.last?.number, proxy: proxy)
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
             }
         }
     }
 
-    private func episodeCard(_ ep: MediaEpisode, width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private func seasonToolButton(_ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(RexTheme.textSecondary)
+                .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(RexPressStyle())
+    }
+
+    /// 默认高亮：观看记录里正在看的那一集；没有记录时取第一集有资源的，再退化到第一集
+    private var defaultCurrentEpisodeNumber: Int {
+        if let rec = resumeRecord {
+            let digits = rec.episodeBadge.filter { $0.isNumber }
+            if let n = Int(digits), episodes.contains(where: { $0.number == n }) {
+                return n
+            }
+        }
+        if let first = episodes.first(where: { $0.hasResource }) {
+            return first.number
+        }
+        return episodes.first?.number ?? 1
+    }
+
+    private var highlightedEpisodeNumber: Int {
+        focusedEpisodeNumber ?? defaultCurrentEpisodeNumber
+    }
+
+    private func scrollToEpisode(number: Int?, proxy: ScrollViewProxy) {
+        guard let number = number, let ep = episodes.first(where: { $0.number == number }) else { return }
+        focusedEpisodeNumber = ep.number
+        withAnimation(.easeInOut(duration: 0.25)) {
+            proxy.scrollTo(ep.id, anchor: .center)
+        }
+    }
+
+    private func stepEpisode(_ delta: Int, proxy: ScrollViewProxy) {
+        guard !episodes.isEmpty else { return }
+        let current = highlightedEpisodeNumber
+        let idx = episodes.firstIndex(where: { $0.number == current }) ?? 0
+        let next = max(0, min(episodes.count - 1, idx + delta))
+        if next == idx {
+            showToast(delta < 0 ? "已经是第一集" : "已经是最后一集")
+            return
+        }
+        scrollToEpisode(number: episodes[next].number, proxy: proxy)
+    }
+
+    private func episodeCard(_ ep: MediaEpisode) -> some View {
+        let isCurrent = ep.number == highlightedEpisodeNumber
+        let width: CGFloat = 152
+        let height: CGFloat = 86
+        return VStack(alignment: .leading, spacing: 0) {
             ZStack {
                 LinearGradient(
                     colors: [Color(hex: 0x2E2A45), Color(hex: 0x14121F)],
@@ -1506,68 +1623,68 @@ struct DetailView: View {
                     endPoint: .bottomTrailing
                 )
                 RexArt(name: ep.art, contentMode: .fill)
+                    .frame(width: width, height: height)
+                    .clipped()
+                    .opacity(ep.hasResource ? 1 : 0.72)
+                LinearGradient(
+                    colors: [Color.black.opacity(0.0), Color.black.opacity(ep.hasResource ? 0.5 : 0.3)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
             }
-            .frame(width: width, height: width * 0.5625)
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.white.opacity(ep.number == 1 ? 0.9 : 0), lineWidth: 2)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isCurrent ? Color.white : Color.clear, lineWidth: 2.6)
             )
-
-            Text("\(ep.dateLine) · \(ep.hasResource ? "在线资源" : "缺少资源")")
-                .font(.system(size: 11, weight: .regular))
-                .foregroundColor(RexTheme.textSecondary)
-                .lineLimit(1)
-            Text("第\(ep.number)集 · \(ep.durationMinutes)分钟")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundColor(RexTheme.textSecondary)
-                .lineLimit(1)
-            Text(ep.title)
-                .font(.system(size: 16, weight: .bold))
-                .foregroundColor(RexTheme.textPrimary)
-                .lineLimit(1)
-            Text(ep.overview)
-                .font(.system(size: 11.5, weight: .regular))
-                .foregroundColor(RexTheme.textSecondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(width: width, alignment: .leading)
-    }
-
-    private var paginationRow: some View {
-        let chunks: [(Int, Int)] = stride(from: 0, to: max(1, (currentSeason?.episodes.count ?? 0)), by: 30).map { start in
-            let end = min(start + 30, currentSeason?.episodes.count ?? 0)
-            return (start + 1, end)
-        }
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(0..<chunks.count, id: \.self) { idx in
-                    let chunk = chunks[idx]
-                    Button {
-                        episodePage = idx
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("\(chunk.0) · \(chunk.1)")
-                                .font(.system(size: 13, weight: idx == episodePage ? .bold : .medium))
-                                .foregroundColor(RexTheme.textPrimary)
-                            if idx == chunks.count - 1 {
-                                Image(systemName: "arrow.right")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(RexTheme.textPrimary)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(height: 38)
-                        .background(
-                            Capsule().fill(idx == episodePage ? RexTheme.surface(0.9) : RexTheme.surface(0.55))
-                        )
-                    }
-                    .buttonStyle(.plain)
+            .overlay(alignment: .topLeading) {
+                if ep.hasResource {
+                    Text("第 \(ep.number) 集")
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 7)
+                        .frame(height: 18)
+                        .background(Capsule().fill(Color.black.opacity(0.46)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 1))
+                        .padding(7)
+                } else {
+                    Text("缺少资源")
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundColor(Color(hex: 0x2B1A05))
+                        .padding(.horizontal, 7)
+                        .frame(height: 18)
+                        .background(Capsule().fill(RexTheme.warningFill))
+                        .padding(7)
                 }
             }
+            .overlay(alignment: .bottomLeading) {
+                if ep.hasResource {
+                    ZStack {
+                        Circle().fill(Color.white.opacity(0.95))
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundColor(Color(hex: 0x191524))
+                            .offset(x: 0.5)
+                    }
+                    .frame(width: 20, height: 20)
+                    .padding(7)
+                }
+            }
+            .shadow(color: Color.black.opacity(isCurrent ? 0.32 : 0.16), radius: isCurrent ? 12 : 8, x: 0, y: 6)
+
+            Text("第\(ep.number)集 \(ep.title)")
+                .font(.system(size: 11.5, weight: isCurrent ? .heavy : .bold))
+                .foregroundColor(isCurrent ? RexTheme.accentText : RexTheme.textPrimary)
+                .lineLimit(1)
+                .padding(.top, 8)
+            Text(ep.hasResource ? "\(ep.dateLine) · \(ep.durationMinutes) 分钟 · 在线" : "\(ep.dateLine) · \(ep.durationMinutes) 分钟")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(RexTheme.textSecondary)
+                .lineLimit(1)
+                .padding(.top, 3)
         }
+        .frame(width: width, alignment: .leading)
     }
 
     // MARK: - Related titles (movie)
@@ -1704,32 +1821,70 @@ struct DetailView: View {
     }
 
     private var castSection: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 18) {
-                ForEach(credits) { credit in
-                    VStack(spacing: 6) {
-                        ZStack {
-                            Circle().fill(RexTheme.surface(0.72))
-                            Text(String(credit.name.prefix(1)))
-                                .font(.system(size: 22, weight: .bold))
-                                .foregroundColor(RexTheme.textSecondary)
-                        }
-                        .frame(width: 66, height: 66)
-                        .overlay(Circle().stroke(RexTheme.hairline(0.85), lineWidth: 2))
+        VStack(alignment: .leading, spacing: 10) {
+            Text("演职人员")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(RexTheme.textPrimary)
 
-                        Text(credit.name)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(RexTheme.textPrimary)
-                            .lineLimit(1)
-                            .frame(width: 78)
-                        Text(credit.role)
-                            .font(.system(size: 11, weight: .regular))
-                            .foregroundColor(RexTheme.textSecondary)
-                            .lineLimit(1)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 11) {
+                    ForEach(castDisplay) { person in
+                        castCard(person)
                     }
                 }
+                .padding(.vertical, 2)
             }
         }
+        .padding(.top, 4)
+    }
+
+    private struct CastDisplay: Identifiable {
+        let id: String
+        let name: String
+        let role: String
+        let photoURL: String?
+    }
+
+    private var castDisplay: [CastDisplay] {
+        if !tmdbCast.isEmpty {
+            return tmdbCast.enumerated().map { idx, c in
+                let role = (c.character ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return CastDisplay(
+                    id: "tmdb-\(c.id ?? idx)-\(idx)",
+                    name: c.name,
+                    role: role.isEmpty ? "演员" : role,
+                    photoURL: c.profileURL
+                )
+            }
+        }
+        return credits.map { credit in
+            CastDisplay(id: credit.id, name: credit.name, role: credit.role, photoURL: nil)
+        }
+    }
+
+    private func castCard(_ person: CastDisplay) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            DetailCastAvatar(name: person.name, url: person.photoURL)
+                .frame(width: 92, height: 92)
+                .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 21, style: .continuous)
+                        .stroke(RexTheme.hairline(0.5), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.16), radius: 10, x: 0, y: 6)
+
+            Text(person.name)
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundColor(RexTheme.textPrimary)
+                .lineLimit(1)
+                .padding(.top, 7)
+            Text(person.role)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(RexTheme.textSecondary)
+                .lineLimit(1)
+                .padding(.top, 2)
+        }
+        .frame(width: 92, alignment: .leading)
     }
 
     private var categorySection: some View {
@@ -1745,7 +1900,7 @@ struct DetailView: View {
                         .foregroundColor(RexTheme.textPrimary)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(RexTheme.surface(0.55)))
+                        .background(Capsule().fill(RexTheme.surfaceStyle(0.55)))
                 }
             }
         }
@@ -1762,6 +1917,164 @@ struct DetailView: View {
             withAnimation(.easeIn(duration: 0.2)) {
                 if toast == text {
                     toast = nil
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Cast avatar & episode finder
+
+/// 演职人员头像：有 TMDB 照片就显示照片，未加载 / 加载失败时显示带首字母的渐变占位
+private struct DetailCastAvatar: View {
+    let name: String
+    let url: String?
+    @State private var image: UIImage?
+
+    private static let palettes: [(UInt32, UInt32)] = [
+        (0x7FA7FF, 0x2D3E8C),
+        (0xFFB3C7, 0x7A2B47),
+        (0xA9E6C8, 0x215A46),
+        (0xFFD59A, 0x8A4B1F),
+        (0xC9B8FF, 0x4A2E8C),
+        (0x9AD8F5, 0x1F5673)
+    ]
+
+    private var palette: (UInt32, UInt32) {
+        var hash = 0
+        for scalar in name.unicodeScalars {
+            hash = (hash &* 31 &+ Int(scalar.value)) & 0x7FFFFFFF
+        }
+        return Self.palettes[hash % Self.palettes.count]
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(hex: palette.0), Color(hex: palette.1)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            if let img = image {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Text(String(name.prefix(1)).uppercased())
+                    .font(.system(size: 32, weight: .heavy))
+                    .foregroundColor(Color.white.opacity(0.82))
+            }
+        }
+        .task(id: url) {
+            image = nil
+            guard let raw = url?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return }
+            if let cached = RexRemoteImageCache.shared.image(for: raw, maxPixel: 360) {
+                image = cached
+                return
+            }
+            if let loaded = await RexRemoteImageCache.shared.load(raw, maxPixel: 360), !Task.isCancelled {
+                image = loaded
+            }
+        }
+    }
+}
+
+/// 选集搜索：按集数或标题过滤当前季的剧集，点选后跳转定位
+private struct EpisodeFinderSheet: View {
+    let seasonTitle: String
+    let episodes: [MediaEpisode]
+    let currentNumber: Int
+    let onPick: (Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var filtered: [MediaEpisode] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return episodes }
+        let digits = q.filter { $0.isNumber }
+        return episodes.filter { ep in
+            if String(ep.number).contains(q) || ep.title.localizedCaseInsensitiveContains(q) { return true }
+            if !digits.isEmpty && String(ep.number).contains(digits) { return true }
+            return false
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("选集 · \(seasonTitle)")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(RexTheme.textPrimary)
+                    Spacer()
+                    Button("完成") { dismiss() }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(RexTheme.accentText)
+                        .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 18)
+
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(RexTheme.textSecondary)
+                    TextField("输入集数或标题，如 12", text: $query)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 40)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(RexTheme.hairline(0.8), lineWidth: 1))
+                .padding(.horizontal, 18)
+
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(spacing: 8) {
+                        ForEach(filtered) { ep in
+                            Button {
+                                onPick(ep.number)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Text("\(ep.number)")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundColor(ep.number == currentNumber ? RexTheme.accentText : RexTheme.textSecondary)
+                                        .frame(width: 34, alignment: .leading)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(ep.title)
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundColor(RexTheme.textPrimary)
+                                            .lineLimit(1)
+                                        Text("\(ep.dateLine) · \(ep.durationMinutes) 分钟 · \(ep.hasResource ? "在线" : "缺少资源")")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundColor(ep.hasResource ? RexTheme.textSecondary : RexTheme.warning)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    if ep.number == currentNumber {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundColor(RexTheme.accentText)
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(RexTheme.surfaceStyle(ep.number == currentNumber ? 0.72 : 0.4)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if filtered.isEmpty {
+                            Text("没有找到匹配的集数")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(RexTheme.textSecondary)
+                                .padding(.top, 30)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 24)
                 }
             }
         }

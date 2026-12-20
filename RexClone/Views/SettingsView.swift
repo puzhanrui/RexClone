@@ -121,7 +121,7 @@ struct SettingsView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(RexTheme.surface(0.7))
+                .fill(RexTheme.surfaceStyle(0.7))
         )
     }
 
@@ -162,7 +162,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(RexTheme.surface(0.7))
+                    .fill(RexTheme.surfaceStyle(0.7))
             )
         }
         .buttonStyle(RexPressStyle())
@@ -186,7 +186,7 @@ struct SettingsView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(RexTheme.surface(0.7))
+                .fill(RexTheme.surfaceStyle(0.7))
         )
     }
 
@@ -238,7 +238,7 @@ struct SettingsView: View {
             .padding(.vertical, 6)
             .background(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(RexTheme.surface(0.7))
+                    .fill(RexTheme.surfaceStyle(0.7))
             )
         }
     }

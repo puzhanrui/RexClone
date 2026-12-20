@@ -85,7 +85,7 @@ struct RexTMDBSettingsView: View {
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
                             .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.85)))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.85)))
 
                         Text("API Key")
                             .font(.rex(13, .semibold))
@@ -97,7 +97,7 @@ struct RexTMDBSettingsView: View {
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
                             .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.85)))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.85)))
 
                         Text("支持 v3 API Key，或 eyJ 开头的 v4 Read Access Token。保存后，搜索页的 TMDB 分区、发现页的 TMDB 数据源以及模块里的 TMDB 请求都会使用这里的配置。")
                             .font(.rex(11.5, .regular))
@@ -105,7 +105,7 @@ struct RexTMDBSettingsView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(16)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.7)))
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
 
                     RexSettingsGroup {
                         RexToggleRow(
@@ -130,7 +130,7 @@ struct RexTMDBSettingsView: View {
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.66)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.66)))
                     }
 
                     Button {
@@ -160,7 +160,7 @@ struct RexTMDBSettingsView: View {
                                 .foregroundColor(Color(hex: 0xE8687A))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 46)
-                                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.7)))
+                                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
                         }
                         .buttonStyle(RexPressStyle())
                     }
@@ -249,12 +249,12 @@ struct RexTMDBSettingsView: View {
                 .foregroundColor(RexTheme.textPrimary)
                 .padding(.horizontal, 12)
                 .frame(height: 32)
-                .background(Capsule().fill(RexTheme.surface(0.62)))
+                .background(Capsule().fill(RexTheme.surfaceStyle(0.62)))
             }
             .buttonStyle(.plain)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.7)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
     }
 
     private func testAndSave() {
@@ -564,7 +564,7 @@ struct RexTMDBDetailView: View {
                         }
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.66)))
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surfaceStyle(0.66)))
                     }
 
                     if detail != nil, !overviewText.isEmpty {
@@ -698,7 +698,7 @@ struct RexTMDBDetailView: View {
             }
             .padding(14)
         }
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.7)))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
@@ -798,7 +798,7 @@ struct RexTMDBDetailView: View {
                     .foregroundColor(RexTheme.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.55)))
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
             } else {
                 ForEach(catHits.prefix(6)) { hit in
                     Button {
