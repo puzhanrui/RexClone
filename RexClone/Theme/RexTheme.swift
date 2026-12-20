@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Color helpers
 
@@ -14,20 +15,95 @@ extension Color {
     }
 }
 
+// MARK: - Appearance
+
+/// 全局外观模式：浅色 / 深色 / 跟随系统，存于 UserDefaults，RootView 统一应用。
+enum RexAppearance: Int, CaseIterable, Identifiable {
+    case light = 0
+    case dark = 1
+    case system = 2
+
+    static let storageKey = "rex.appearance.theme.v1"
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .light: return "浅色"
+        case .dark: return "深色"
+        case .system: return "跟随系统"
+        }
+    }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .light: return .light
+        case .dark: return .dark
+        case .system: return nil
+        }
+    }
+}
+
 // MARK: - Theme tokens
 
 enum RexTheme {
+    // MARK: Adaptive helpers
+
+    /// 随界面深浅色自动切换的颜色
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let hex = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(
+                red: CGFloat((hex >> 16) & 0xFF) / 255.0,
+                green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+                blue: CGFloat(hex & 0xFF) / 255.0,
+                alpha: 1
+            )
+        })
+    }
+
+    private static func whiteAlpha(light: Double, dark: Double) -> Color {
+        Color(uiColor: UIColor { traits in
+            UIColor(white: 1, alpha: CGFloat(traits.userInterfaceStyle == .dark ? dark : light))
+        })
+    }
+
+    /// 卡片/胶囊等浅色半透明表面：浅色下是半透明白，深色下自动转成深色半透明表面
+    static func surface(_ lightAlpha: Double) -> Color {
+        let darkAlpha = min(0.24, 0.035 + lightAlpha * 0.13)
+        return whiteAlpha(light: lightAlpha, dark: darkAlpha)
+    }
+
+    /// 白色描边：浅色下为白边，深色下压暗成低对比细边
+    static func hairline(_ lightAlpha: Double) -> Color {
+        whiteAlpha(light: lightAlpha, dark: min(0.3, lightAlpha * 0.22))
+    }
+
     // Surfaces
-    static let bgTop = Color(hex: 0xF7F5FC)
-    static let bgBottom = Color(hex: 0xEAE6F5)
-    static let card = Color.white.opacity(0.72)
-    static let cardSolid = Color.white.opacity(0.92)
-    static let stroke = Color.white.opacity(0.55)
+    static let bgTop = adaptive(light: 0xF7F5FC, dark: 0x15141D)
+    static let bgMid = adaptive(light: 0xEFE7F5, dark: 0x100F17)
+    static let bgBottom = adaptive(light: 0xEAE6F5, dark: 0x0B0A10)
+    static let pageBg = adaptive(light: 0xF6EEF6, dark: 0x0E0D14)
+    static let glowPink = adaptive(light: 0xFFD9E8, dark: 0x3E2040)
+    static let glowViolet = adaptive(light: 0xD9D6FF, dark: 0x28234E)
+    static let card = whiteAlpha(light: 0.72, dark: 0.09)
+    static let cardSolid = whiteAlpha(light: 0.92, dark: 0.13)
+    static let stroke = whiteAlpha(light: 0.55, dark: 0.14)
+    /// 输入框 / 分段控件底色
+    static let field = adaptive(light: 0xF1F0F5, dark: 0x23212E)
+    /// 分割线
+    static let separator = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 0, alpha: 0.06)
+    })
+    /// 进度条 / 分段轨道
+    static let track = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.08)
+    })
 
     // Text
-    static let textPrimary = Color(hex: 0x15141B)
-    static let textSecondary = Color(hex: 0x8B8798)
-    static let textTertiary = Color(hex: 0xB4B0C2)
+    static let textPrimary = adaptive(light: 0x15141B, dark: 0xF5F3FA)
+    static let textSecondary = adaptive(light: 0x8B8798, dark: 0xA6A1B6)
+    static let textTertiary = adaptive(light: 0xB4B0C2, dark: 0x716C82)
 
     // Accents
     static let accent = Color(hex: 0x7A5CF0)
@@ -171,10 +247,10 @@ struct RexChip: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(
-                Capsule().fill(filled ? AnyShapeStyle(RexTheme.accentGradient) : AnyShapeStyle(Color.white.opacity(0.6)))
+                Capsule().fill(filled ? AnyShapeStyle(RexTheme.accentGradient) : AnyShapeStyle(RexTheme.surface(0.6)))
             )
             .overlay(
-                Capsule().stroke(Color.white.opacity(filled ? 0 : 0.5), lineWidth: 1)
+                Capsule().stroke(RexTheme.hairline(filled ? 0 : 0.5), lineWidth: 1)
             )
     }
 }

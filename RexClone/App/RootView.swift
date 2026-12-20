@@ -78,6 +78,31 @@ struct RootView: View {
     @State private var highlightedTab: RexTab = .discover
     @State private var dockMenuVisible = false
     @ObservedObject private var discoverStore = RexDiscoverStore.shared
+    @AppStorage(RexAppearance.storageKey) private var appearanceRaw = RexAppearance.light.rawValue
+    @Environment(\.colorScheme) private var systemColorScheme
+
+    private var appearance: RexAppearance {
+        RexAppearance(rawValue: appearanceRaw) ?? .light
+    }
+
+    /// 发现首页与发现 Feed 是深色影院风格，始终保持深色；其余页面跟随「外观」设置
+    private var isDarkHeroPage: Bool {
+        router.route == nil && router.tab == .discover
+    }
+
+    private var isDarkAppearance: Bool {
+        if isDarkHeroPage { return true }
+        switch appearance {
+        case .light: return false
+        case .dark: return true
+        case .system: return systemColorScheme == .dark
+        }
+    }
+
+    private var preferredScheme: ColorScheme? {
+        if isDarkHeroPage { return .dark }
+        return appearance.colorScheme
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -95,7 +120,7 @@ struct RootView: View {
             if router.route == nil {
                 RexDockBar(
                     tab: $router.tab,
-                    dark: router.tab == .discover,
+                    dark: isDarkAppearance,
                     accessorySymbol: accessorySymbol,
                     onAccessory: accessoryAction,
                     onLongPressDiscover: {
@@ -122,7 +147,7 @@ struct RootView: View {
             }
         }
         .environmentObject(router)
-        .preferredColorScheme(router.route == nil && router.tab == .discover ? .dark : .light)
+        .preferredColorScheme(preferredScheme)
         .onChange(of: router.tab) { _ in
             if dockMenuVisible { dockMenuVisible = false }
         }
@@ -280,7 +305,7 @@ struct RexNavHeader: View {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundColor(RexTheme.textPrimary)
                         .frame(width: 36, height: 36)
-                        .background(Circle().fill(Color.white.opacity(0.8)))
+                        .background(Circle().fill(RexTheme.surface(0.8)))
                 }
                 .buttonStyle(.plain)
             }

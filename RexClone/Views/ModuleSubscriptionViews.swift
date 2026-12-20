@@ -96,7 +96,7 @@ struct ModuleSubscriptionsView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 30)
         .padding(.horizontal, 16)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.7)))
     }
 
     private func subscriptionCard(_ sub: RexSubscription) -> some View {
@@ -127,7 +127,7 @@ struct ModuleSubscriptionsView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.7)))
     }
 
     private var addSheet: some View {
@@ -150,7 +150,7 @@ struct ModuleSubscriptionsView: View {
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
                     .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.85)))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.85)))
 
                 Button {
                     urlText = RexSubscriptionStore.defaultSubscriptionURL
@@ -174,7 +174,7 @@ struct ModuleSubscriptionsView: View {
                             .foregroundColor(RexTheme.textSecondary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 46)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.8)))
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.8)))
                     }
                     .buttonStyle(RexPressStyle())
 
@@ -312,7 +312,7 @@ struct ModuleSubscriptionDetailView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.7)))
     }
 
     private func widgetRow(_ widget: RexSubscriptionWidget) -> some View {
@@ -359,7 +359,7 @@ struct ModuleSubscriptionDetailView: View {
             .tint(RexTheme.accent)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.75)))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.75)))
     }
 
     private func versionLine(_ widget: RexSubscriptionWidget) -> String {
@@ -458,7 +458,7 @@ struct ModuleWidgetDetailView: View {
                                 .foregroundColor(Color(hex: 0xE8687A))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 44)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.7)))
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.7)))
                         }
                         .buttonStyle(RexPressStyle())
                         .padding(.top, 6)
@@ -510,7 +510,7 @@ struct ModuleWidgetDetailView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.7)))
     }
 
     private func metaVersionLine(_ meta: RexWidgetMetadata) -> String {
@@ -552,7 +552,7 @@ struct ModuleWidgetDetailView: View {
                     .foregroundColor(RexTheme.textTertiary)
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.75)))
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.75)))
         }
         .buttonStyle(RexPressStyle())
     }
@@ -571,7 +571,7 @@ struct ModuleWidgetDetailView: View {
                     .foregroundColor(RexTheme.textPrimary)
                     .padding(.horizontal, 18)
                     .frame(height: 34)
-                    .background(Capsule().fill(Color.white.opacity(0.7)))
+                    .background(Capsule().fill(RexTheme.surface(0.7)))
             }
             .buttonStyle(.plain)
 
@@ -674,7 +674,7 @@ struct RexWidgetParamRow: View {
                     }
                     .padding(.horizontal, 12)
                     .frame(height: 38)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surface(0.9)))
                 }
             } else {
                 TextField(param.displayTitle, text: Binding(
@@ -687,11 +687,11 @@ struct RexWidgetParamRow: View {
                 .disableAutocorrection(true)
                 .padding(.horizontal, 12)
                 .frame(height: 38)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surface(0.9)))
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.75)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.75)))
     }
 
     private var optionTitle: String {
@@ -851,7 +851,7 @@ struct ModuleWidgetRunView: View {
                 Spacer(minLength: 0)
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.75)))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.75)))
         }
         .buttonStyle(RexPressStyle())
     }
@@ -1030,7 +1030,7 @@ struct ModuleWidgetItemView: View {
                                     }
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 36)
-                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.8)))
+                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surface(0.8)))
                                 }
                                 .buttonStyle(RexPressStyle())
                             }
@@ -1083,7 +1083,7 @@ struct ModuleWidgetItemView: View {
                                         Spacer(minLength: 0)
                                     }
                                     .padding(12)
-                                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.75)))
+                                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.75)))
                                 }
                                 .buttonStyle(RexPressStyle())
                             }
@@ -1146,7 +1146,7 @@ struct ModuleWidgetItemView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.7)))
     }
 
     private func episodeTitle(_ ep: RexWidgetItem, index: Int) -> String {

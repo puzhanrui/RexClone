@@ -18,7 +18,7 @@ struct CatSourceSheetHeader: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(RexTheme.textPrimary)
                     .frame(width: 36, height: 36)
-                    .background(Circle().fill(Color.white.opacity(0.85)))
+                    .background(Circle().fill(RexTheme.surface(0.85)))
             }
             .buttonStyle(.plain)
 
@@ -93,7 +93,7 @@ struct CatSourceCredentialEditorView: View {
                                 .foregroundColor(Color(hex: 0xE8687A))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 46)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.85)))
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.85)))
                         }
                         .buttonStyle(RexPressStyle())
 
@@ -148,7 +148,7 @@ struct CatSourceCredentialEditorView: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.75)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.75)))
     }
 
     private var configured: Bool {
@@ -167,7 +167,7 @@ struct CatSourceCredentialEditorView: View {
                         .foregroundColor(RexTheme.textPrimary)
                         .frame(minHeight: field.key == "cookie" ? 150 : 110)
                         .padding(6)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
 
                     if (values[field.key] ?? "").isEmpty {
                         Text(field.placeholder)
@@ -186,7 +186,7 @@ struct CatSourceCredentialEditorView: View {
                     .disableAutocorrection(true)
                     .padding(.horizontal, 12)
                     .frame(height: 44)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
             } else {
                 TextField(field.placeholder, text: binding(for: field.key))
                     .font(.rex(14, .medium))
@@ -195,7 +195,7 @@ struct CatSourceCredentialEditorView: View {
                     .disableAutocorrection(true)
                     .padding(.horizontal, 12)
                     .frame(height: 44)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
             }
         }
     }
@@ -302,7 +302,7 @@ struct CatSourceSitesSettingsView: View {
                     }
                     .padding(.horizontal, 12)
                     .frame(height: 40)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.85)))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.85)))
 
                     if filtered.isEmpty {
                         Text("没有匹配的站源")
@@ -321,7 +321,7 @@ struct CatSourceSitesSettingsView: View {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 4)
-                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.72)))
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.72)))
                     }
 
                     Spacer(minLength: 40)
@@ -372,7 +372,7 @@ struct CatSourceSitesSettingsView: View {
                         .foregroundColor(RexTheme.textSecondary)
                         .padding(.horizontal, 12)
                         .frame(height: 32)
-                        .background(Capsule().fill(Color.white.opacity(0.9)))
+                        .background(Capsule().fill(RexTheme.surface(0.9)))
                 }
                 .buttonStyle(.plain)
 
@@ -384,7 +384,7 @@ struct CatSourceSitesSettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.72)))
     }
 
     private func siteRow(_ site: CatSourceSite) -> some View {
@@ -549,7 +549,7 @@ struct CatSourceSiteEditorView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.72)))
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.72)))
 
                     if isTG || isTGFile {
                         tgFields
@@ -618,7 +618,7 @@ struct CatSourceSiteEditorView: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.75)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.75)))
     }
 
     private var typeTitle: String {
@@ -706,7 +706,7 @@ struct CatSourceSiteEditorView: View {
                     .foregroundColor(RexTheme.textPrimary)
                     .padding(.horizontal, 10)
                     .frame(height: 40)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surface(0.9)))
 
                     TextField("频道ID", text: Binding(
                         get: { index < setting.channels.count ? setting.channels[index].channelID : "" },
@@ -718,7 +718,7 @@ struct CatSourceSiteEditorView: View {
                     .disableAutocorrection(true)
                     .padding(.horizontal, 10)
                     .frame(height: 40)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surface(0.9)))
 
                     if setting.channels.count > 1 || isTGChannel {
                         Button {
@@ -728,7 +728,7 @@ struct CatSourceSiteEditorView: View {
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundColor(Color(hex: 0xE8687A))
                                 .frame(width: 30, height: 30)
-                                .background(Circle().fill(Color.white.opacity(0.85)))
+                                .background(Circle().fill(RexTheme.surface(0.85)))
                         }
                         .buttonStyle(.plain)
                     }
@@ -759,7 +759,7 @@ struct CatSourceSiteEditorView: View {
             .buttonStyle(.plain)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.72)))
     }
 
     // MARK: - 网页入口（豆儿 baseset 的 webPages）
@@ -786,7 +786,7 @@ struct CatSourceSiteEditorView: View {
                         .foregroundColor(RexTheme.textPrimary)
                         .padding(.horizontal, 10)
                         .frame(height: 40)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surface(0.9)))
 
                         Button {
                             if index < options.webPages.count { options.webPages.remove(at: index) }
@@ -795,7 +795,7 @@ struct CatSourceSiteEditorView: View {
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundColor(Color(hex: 0xE8687A))
                                 .frame(width: 30, height: 30)
-                                .background(Circle().fill(Color.white.opacity(0.85)))
+                                .background(Circle().fill(RexTheme.surface(0.85)))
                         }
                         .buttonStyle(.plain)
                     }
@@ -810,10 +810,10 @@ struct CatSourceSiteEditorView: View {
                     .keyboardType(.URL)
                     .padding(.horizontal, 10)
                     .frame(height: 40)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surface(0.9)))
                 }
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.55)))
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.55)))
             }
             Button {
                 options.webPages.append(CatSourceWebPage())
@@ -835,7 +835,7 @@ struct CatSourceSiteEditorView: View {
             .buttonStyle(.plain)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.72)))
     }
 
     // MARK: - 直播点播 / 分享资源
@@ -881,7 +881,7 @@ struct CatSourceSiteEditorView: View {
                         .foregroundColor(RexTheme.textPrimary)
                         .padding(.horizontal, 10)
                         .frame(height: 40)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surface(0.9)))
 
                         Button {
                             if index < setting.sources.count { setting.sources.remove(at: index) }
@@ -890,7 +890,7 @@ struct CatSourceSiteEditorView: View {
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundColor(Color(hex: 0xE8687A))
                                 .frame(width: 30, height: 30)
-                                .background(Circle().fill(Color.white.opacity(0.85)))
+                                .background(Circle().fill(RexTheme.surface(0.85)))
                         }
                         .buttonStyle(.plain)
                     }
@@ -905,10 +905,10 @@ struct CatSourceSiteEditorView: View {
                     .keyboardType(.URL)
                     .padding(.horizontal, 10)
                     .frame(height: 40)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.9)))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surface(0.9)))
                 }
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.55)))
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.55)))
             }
             Button(action: add) {
                 HStack(spacing: 6) {
@@ -928,7 +928,7 @@ struct CatSourceSiteEditorView: View {
             .buttonStyle(.plain)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.72)))
     }
 
     // MARK: - Emby / Alist
@@ -955,7 +955,7 @@ struct CatSourceSiteEditorView: View {
             .buttonStyle(.plain)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.72)))
     }
 
     private var alistFields: some View {
@@ -992,7 +992,7 @@ struct CatSourceSiteEditorView: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.72)))
     }
 
     private var standardFields: some View {
@@ -1029,7 +1029,7 @@ struct CatSourceSiteEditorView: View {
                             .foregroundColor(RexTheme.textPrimary)
                             .frame(minHeight: 120)
                             .padding(6)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
                         if setting.cookie.isEmpty {
                             Text(cookiePlaceholder)
                                 .font(.rex(13.5, .regular))
@@ -1048,7 +1048,7 @@ struct CatSourceSiteEditorView: View {
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.72)))
     }
 
     private var cookieLabel: String {
@@ -1078,7 +1078,7 @@ struct CatSourceSiteEditorView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.72)))
     }
 
     private func textField(_ placeholder: String, text: Binding<String>, keyboard: UIKeyboardType = .default) -> some View {
@@ -1090,7 +1090,7 @@ struct CatSourceSiteEditorView: View {
             .keyboardType(keyboard)
             .padding(.horizontal, 12)
             .frame(height: 44)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
     }
 
     private func secureField(_ placeholder: String, text: Binding<String>) -> some View {
@@ -1099,7 +1099,7 @@ struct CatSourceSiteEditorView: View {
             .foregroundColor(RexTheme.textPrimary)
             .padding(.horizontal, 12)
             .frame(height: 44)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
     }
 
     private var actionButtons: some View {
@@ -1116,7 +1116,7 @@ struct CatSourceSiteEditorView: View {
                     .foregroundColor(Color(hex: 0xE8687A))
                     .frame(maxWidth: .infinity)
                     .frame(height: 46)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.85)))
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.85)))
             }
             .buttonStyle(RexPressStyle())
 
@@ -1216,7 +1216,7 @@ struct CatSourcePlaybackOptionsView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.72)))
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.72)))
 
                     Text("以上选项对应猫源配置中心的「播放选项」，保存后仅保存在本机。")
                         .font(.rex(11.5, .regular))
@@ -1283,7 +1283,7 @@ struct CatSourceLiveToVodView: View {
                         .foregroundColor(RexTheme.textPrimary)
                         .frame(minHeight: 140)
                         .padding(6)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
 
                         if options.liveToVodURL.isEmpty {
                             Text("粘贴直播源地址（支持 .txt 分组,#genre# 与 m3u/m3u8，多源可一行一个）")
@@ -1400,7 +1400,7 @@ struct CatSourcePanOrderView: View {
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundColor(index == 0 ? RexTheme.textTertiary.opacity(0.5) : RexTheme.accent)
                                         .frame(width: 30, height: 30)
-                                        .background(Circle().fill(Color.white.opacity(0.85)))
+                                        .background(Circle().fill(RexTheme.surface(0.85)))
                                 }
                                 .buttonStyle(.plain)
                                 .disabled(index == 0)
@@ -1412,7 +1412,7 @@ struct CatSourcePanOrderView: View {
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundColor(index == orderedProviders.count - 1 ? RexTheme.textTertiary.opacity(0.5) : RexTheme.accent)
                                         .frame(width: 30, height: 30)
-                                        .background(Circle().fill(Color.white.opacity(0.85)))
+                                        .background(Circle().fill(RexTheme.surface(0.85)))
                                 }
                                 .buttonStyle(.plain)
                                 .disabled(index == orderedProviders.count - 1)
@@ -1425,7 +1425,7 @@ struct CatSourcePanOrderView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.72)))
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.72)))
 
                     Button {
                         save()
@@ -1498,7 +1498,7 @@ struct CatSourceEmbyEditorView: View {
                             .foregroundColor(RexTheme.textSecondary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 20)
-                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.7)))
+                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.7)))
                     } else {
                         VStack(spacing: 10) {
                             ForEach(Array(servers.enumerated()), id: \.element.id) { index, server in
@@ -1529,12 +1529,12 @@ struct CatSourceEmbyEditorView: View {
                                             .font(.system(size: 13, weight: .semibold))
                                             .foregroundColor(Color(hex: 0xE8687A))
                                             .frame(width: 32, height: 32)
-                                            .background(Circle().fill(Color.white.opacity(0.85)))
+                                            .background(Circle().fill(RexTheme.surface(0.85)))
                                     }
                                     .buttonStyle(.plain)
                                 }
                                 .padding(12)
-                                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.72)))
+                                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.72)))
                             }
                         }
                     }
@@ -1549,7 +1549,7 @@ struct CatSourceEmbyEditorView: View {
                             .foregroundColor(RexTheme.textPrimary)
                             .padding(.horizontal, 12)
                             .frame(height: 44)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
                         CatSourceFieldLabel(text: "服务器地址")
                         TextField("http://192.168.1.10:8096", text: $host)
                             .font(.rex(14, .medium))
@@ -1559,7 +1559,7 @@ struct CatSourceEmbyEditorView: View {
                             .keyboardType(.URL)
                             .padding(.horizontal, 12)
                             .frame(height: 44)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
                         CatSourceFieldLabel(text: "用户名")
                         TextField("Emby 用户名", text: $username)
                             .font(.rex(14, .medium))
@@ -1568,14 +1568,14 @@ struct CatSourceEmbyEditorView: View {
                             .disableAutocorrection(true)
                             .padding(.horizontal, 12)
                             .frame(height: 44)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
                         CatSourceFieldLabel(text: "密码")
                         SecureField("密码可为空", text: $password)
                             .font(.rex(14, .medium))
                             .foregroundColor(RexTheme.textPrimary)
                             .padding(.horizontal, 12)
                             .frame(height: 44)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.88)))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.88)))
 
                         Button {
                             addServer()
@@ -1590,7 +1590,7 @@ struct CatSourceEmbyEditorView: View {
                         .buttonStyle(.plain)
                     }
                     .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.72)))
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.72)))
 
                     Button {
                         save()
@@ -1673,7 +1673,7 @@ struct CatSourceBackupView: View {
                         .foregroundColor(RexTheme.textPrimary)
                         .frame(minHeight: 260)
                         .padding(8)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.88)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.88)))
 
                     HStack(spacing: 12) {
                         Button {
@@ -1685,7 +1685,7 @@ struct CatSourceBackupView: View {
                                 .foregroundColor(RexTheme.accent)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 44)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.88)))
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.88)))
                         }
                         .buttonStyle(RexPressStyle())
 
@@ -1703,7 +1703,7 @@ struct CatSourceBackupView: View {
                                 .foregroundColor(RexTheme.accent)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 44)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.88)))
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.88)))
                         }
                         .buttonStyle(RexPressStyle())
                     }
@@ -1716,7 +1716,7 @@ struct CatSourceBackupView: View {
                             .foregroundColor(Color(hex: 0xE8687A))
                             .frame(maxWidth: .infinity)
                             .frame(height: 44)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.88)))
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.88)))
                     }
                     .buttonStyle(RexPressStyle())
 

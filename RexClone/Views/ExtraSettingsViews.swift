@@ -235,7 +235,7 @@ struct SearchSourcePickerView: View {
                             }
                         }
                         .padding(.horizontal, 14)
-                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.7)))
 
                         HStack(spacing: 12) {
                             Button {
@@ -258,7 +258,7 @@ struct SearchSourcePickerView: View {
                                     .foregroundColor(RexTheme.textSecondary)
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 46)
-                                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.8)))
+                                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.8)))
                             }
                             .buttonStyle(RexPressStyle())
                         }

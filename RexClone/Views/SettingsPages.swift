@@ -14,7 +14,7 @@ struct RexSettingsGroup<Content: View>: View {
         VStack(spacing: 0) { content() }
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.7)))
     }
 }
 
@@ -288,7 +288,7 @@ struct PlaybackSettingsView: View {
 // MARK: - Appearance
 
 struct AppearanceView: View {
-    @State private var theme = 0
+    @AppStorage(RexAppearance.storageKey) private var themeRaw = RexAppearance.light.rawValue
     @State private var posterLanguage = 0
     @State private var logoLanguage = 0
     @State private var metadataLanguage = 0
@@ -306,10 +306,11 @@ struct AppearanceView: View {
                             .font(.rex(13, .semibold))
                             .foregroundColor(RexTheme.textSecondary)
                         HStack(spacing: 10) {
-                            themeTile(title: "浅色", selected: theme == 0) { theme = 0 }
-                            themeTile(title: "深色", selected: theme == 1) { theme = 1 }
-                            themeTile(title: "跟随系统", selected: theme == 2) { theme = 2 }
+                            themeTile(title: "浅色", preview: Color(hex: 0xF7F5FC), selected: themeRaw == 0) { themeRaw = 0 }
+                            themeTile(title: "深色", preview: Color(hex: 0x1B1B22), selected: themeRaw == 1) { themeRaw = 1 }
+                            themeTile(title: "跟随系统", preview: Color(hex: 0x8E8A99), selected: themeRaw == 2) { themeRaw = 2 }
                         }
+                        RexSettingsNote(text: "浅色与深色会立即切换「我的 / 资源库 / 搜索 / 设置」等页面的外观；发现首页与发现 Feed 为深色影院风格，始终保持深色。")
                     }
 
                     RexSettingsGroup {
@@ -332,15 +333,17 @@ struct AppearanceView: View {
         }
     }
 
-    private func themeTile(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func themeTile(title: String, preview: Color, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { action() }
+        } label: {
             VStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(title == "深色" ? Color(hex: 0x1B1B22) : Color(hex: 0xF7F5FC))
+                    .fill(preview)
                     .frame(height: 64)
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(selected ? RexTheme.accent : Color.black.opacity(0.06), lineWidth: selected ? 2 : 1)
+                            .stroke(selected ? RexTheme.accent : RexTheme.separator, lineWidth: selected ? 2 : 1)
                     )
                 Text(title)
                     .font(.rex(12, .medium))
@@ -348,7 +351,7 @@ struct AppearanceView: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(selected ? 0.85 : 0.5)))
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(selected ? 0.85 : 0.5)))
         }
         .buttonStyle(.plain)
     }
@@ -614,7 +617,7 @@ private struct SwipeToDeleteCard<Content: View>: View {
             .allowsHitTesting(offset < 0)
 
             content
-                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.9)))
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.9)))
                 .offset(x: offset)
                 .gesture(
                     DragGesture(minimumDistance: 20)
@@ -710,7 +713,7 @@ struct ModulesSettingsView: View {
                                 .foregroundColor(RexTheme.textTertiary)
                         }
                         .padding(14)
-                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.7)))
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.7)))
                     }
                     .buttonStyle(RexPressStyle())
 
@@ -778,7 +781,7 @@ struct ModulesSettingsView: View {
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(RexTheme.textPrimary)
                     .frame(width: 36, height: 36)
-                    .background(Circle().fill(Color.white.opacity(0.8)))
+                    .background(Circle().fill(RexTheme.surface(0.8)))
             }
             .buttonStyle(.plain)
 
@@ -804,7 +807,7 @@ struct ModulesSettingsView: View {
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundColor(RexTheme.textPrimary)
                     .frame(width: 36, height: 36)
-                    .background(Circle().fill(Color.white.opacity(0.8)))
+                    .background(Circle().fill(RexTheme.surface(0.8)))
             }
         }
     }
@@ -992,7 +995,7 @@ struct ModulesSettingsView: View {
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
                     .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.85)))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.85)))
 
                 HStack(spacing: 8) {
                     Text("预置猫源")
@@ -1022,7 +1025,7 @@ struct ModulesSettingsView: View {
                             .foregroundColor(RexTheme.textSecondary)
                             .frame(maxWidth: .infinity)
                             .frame(height: 46)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.8)))
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.8)))
                     }
                     .buttonStyle(RexPressStyle())
 
@@ -1179,7 +1182,7 @@ struct ProxyView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(16)
-                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.7)))
                     } else {
                         VStack(spacing: 0) {
                             ForEach(Array(proxies.enumerated()), id: \.offset) { idx, proxy in
@@ -1206,7 +1209,7 @@ struct ProxyView: View {
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 4)
-                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.7)))
                     }
 
                     Button {
@@ -1247,7 +1250,7 @@ struct ProxyView: View {
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
                         .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.85)))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.85)))
 
                     HStack(spacing: 12) {
                         Button {
@@ -1259,7 +1262,7 @@ struct ProxyView: View {
                                 .foregroundColor(RexTheme.textSecondary)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 46)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.8)))
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.8)))
                         }
                         .buttonStyle(RexPressStyle())
 
@@ -1354,7 +1357,7 @@ struct AboutView: View {
                                 .foregroundColor(RexTheme.textPrimary)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 44)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.7)))
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.7)))
                         }
                         .buttonStyle(RexPressStyle())
 
@@ -1366,7 +1369,7 @@ struct AboutView: View {
                                 .foregroundColor(RexTheme.textPrimary)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 44)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.7)))
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.7)))
                         }
                         .buttonStyle(RexPressStyle())
                     }
@@ -1384,7 +1387,7 @@ struct AboutView: View {
                                 .foregroundColor(RexTheme.textTertiary)
                         }
                         .padding(16)
-                        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.7)))
+                        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.7)))
                     }
                     .buttonStyle(RexPressStyle())
 
@@ -1401,12 +1404,12 @@ struct AboutView: View {
                                 .foregroundColor(RexTheme.accent)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 46)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.8)))
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.8)))
                         }
                         .buttonStyle(RexPressStyle())
                     }
                     .padding(16)
-                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.55)))
+                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.55)))
 
                     Spacer(minLength: 120)
                 }
@@ -1451,7 +1454,7 @@ struct FeedbackView: View {
                             .foregroundColor(RexTheme.textPrimary)
                             .frame(height: 140)
                             .padding(8)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.85)))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.85)))
 
                         Text("联系方式（选填）")
                             .font(.rex(12.5, .semibold))
@@ -1460,10 +1463,10 @@ struct FeedbackView: View {
                             .font(.rex(14, .medium))
                             .foregroundColor(RexTheme.textPrimary)
                             .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.85)))
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surface(0.85)))
                     }
                     .padding(16)
-                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.7)))
+                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.7)))
 
                     Button {
                         toast = text.isEmpty ? "请先写下你的想法" : "感谢反馈，我们会认真阅读"
@@ -1524,7 +1527,7 @@ struct StatsView: View {
                     }
                     .padding(18)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.7)))
+                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.7)))
 
                     VStack(alignment: .leading, spacing: 10) {
                         Text("近 7 天")
@@ -1533,7 +1536,7 @@ struct StatsView: View {
                         HeatWeek()
                     }
                     .padding(16)
-                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.7)))
+                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.7)))
 
                     Spacer(minLength: 60)
                 }
@@ -1563,7 +1566,7 @@ struct HeatWeek: View {
             ForEach(Array(labels.enumerated()), id: \.offset) { idx, day in
                 VStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color(hex: 0xE8E8EE))
+                        .fill(RexTheme.track)
                         .frame(height: 44)
                     Text(day)
                         .font(.rex(10.5, .medium))

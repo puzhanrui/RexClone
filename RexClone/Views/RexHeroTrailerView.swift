@@ -60,7 +60,7 @@ private struct RexHeroDirectTrailerView: UIViewRepresentable {
         player.preventsDisplaySleepDuringVideoPlayback = false
         let looper = AVPlayerLooper(player: player, templateItem: template)
         view.playerLayer.player = player
-        context.coordinator.attach(player: player, template: template, looper: looper, view: view, url: url)
+        context.coordinator.attach(player: player, template: template, looper: looper, view: view)
         player.play()
         return view
     }
@@ -80,7 +80,7 @@ private struct RexHeroDirectTrailerView: UIViewRepresentable {
     final class Coordinator: NSObject {
         private let onReady: () -> Void
         private let onFailure: () -> Void
-        private weak var view: PlayerView?
+        private weak var view: UIView?
         private var player: AVQueuePlayer?
         private var looper: AVPlayerLooper?
         private var observations: [NSKeyValueObservation] = []
@@ -88,31 +88,19 @@ private struct RexHeroDirectTrailerView: UIViewRepresentable {
         private var didReady = false
         private var didFinish = false
 
-        private var videoOutput: AVPlayerItemVideoOutput?
-        private var detectionTimer: Timer?
-        private var detectionStartedAt: CFTimeInterval = 0
-        private var outputAttachedItem: AVPlayerItem?
-        private weak var playerView: PlayerView?
-        private var didDetectLetterbox = false
-        private var sampledFrameCount = 0
-
         init(onReady: @escaping () -> Void, onFailure: @escaping () -> Void) {
             self.onReady = onReady
             self.onFailure = onFailure
         }
 
-        func attach(player: AVQueuePlayer, template: AVPlayerItem, looper: AVPlayerLooper, view: PlayerView, url: URL) {
+        func attach(player: AVQueuePlayer, template: AVPlayerItem, looper: AVPlayerLooper, view: UIView) {
             self.player = player
             self.looper = looper
             self.view = view
-            self.playerView = view
 
             observations.append(player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
                 guard player.timeControlStatus == .playing else { return }
-                DispatchQueue.main.async {
-                    self?.markReady()
-                    self?.beginLetterboxDetection()
-                }
+                DispatchQueue.main.async { self?.markReady() }
             })
             observations.append(template.observe(\.status, options: [.new]) { [weak self] item, _ in
                 guard item.status == .failed else { return }
@@ -125,152 +113,6 @@ private struct RexHeroDirectTrailerView: UIViewRepresentable {
             ) { [weak self] _ in
                 self?.markFailure()
             }
-        }
-
-        // MARK: 去除视频内置上下黑边
-
-        /// IMDb 预告片普遍把宽银幕画面烘焙进 16:9 画幅，上下各带约 10%~12% 黑边。
-        /// 直接从正在播放的 AVPlayerItem 解码帧里取像素缓冲（不依赖二次网络抽帧），
-        /// 分析黑边占比后放大播放层把黑边裁掉；解码拿不到帧时用常见比例兜底。
-        private func beginLetterboxDetection() {
-            guard !didFinish, !didDetectLetterbox, detectionTimer == nil else { return }
-            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
-            ])
-            videoOutput = output
-            detectionStartedAt = CACurrentMediaTime()
-
-            let timer = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in
-                self?.pollLetterboxFrame()
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            detectionTimer = timer
-
-            // 兜底：3 秒仍没有可用解码帧（或始终没识别出黑边）时按常见宽银幕比例裁切
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
-                self?.finishDetectionWithFallbackIfNeeded()
-            }
-        }
-
-        private func pollLetterboxFrame() {
-            guard !didFinish, !didDetectLetterbox, let output = videoOutput, let player = player else { return }
-            let elapsed = CACurrentMediaTime() - detectionStartedAt
-            if elapsed > 6.0 {
-                finishDetection(nil)
-                return
-            }
-            guard let item = player.currentItem else { return }
-            if outputAttachedItem !== item {
-                if let old = outputAttachedItem { old.remove(output) }
-                item.add(output)
-                outputAttachedItem = item
-                return
-            }
-            // 跳过片头可能存在的黑场淡入
-            guard elapsed >= 0.55 else { return }
-            let itemTime = output.itemTime(forHostTime: CACurrentMediaTime())
-            guard output.hasNewPixelBuffer(forItemTime: itemTime),
-                  let buffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil) else { return }
-            sampledFrameCount += 1
-            if let fractions = Self.letterboxFractions(from: buffer) {
-                finishDetection(fractions)
-            }
-        }
-
-        private func finishDetectionWithFallbackIfNeeded() {
-            guard !didFinish, !didDetectLetterbox else { return }
-            // 解码帧已成功取到但一直没识别出对称黑边时继续等待到超时；完全拿不到帧则按常见比例兜底
-            if sampledFrameCount == 0 {
-                RexLog.warn(.app, "预告片黑边检测：3 秒内未取到解码帧，按 12% 兜底裁切")
-                finishDetection((0.12, 0.12))
-            }
-        }
-
-        private func finishDetection(_ fractions: (top: CGFloat, bottom: CGFloat)?) {
-            guard !didDetectLetterbox else { return }
-            didDetectLetterbox = true
-            detectionTimer?.invalidate()
-            detectionTimer = nil
-            if let output = videoOutput, let item = outputAttachedItem {
-                item.remove(output)
-            }
-            videoOutput = nil
-            outputAttachedItem = nil
-            if let fractions = fractions {
-                RexLog.info(.app, "预告片黑边检测：上 \(Int((fractions.top * 100).rounded()))% 下 \(Int((fractions.bottom * 100).rounded()))%，放大裁切")
-                applyLetterbox(fractions)
-            } else {
-                RexLog.info(.app, "预告片黑边检测：未检测到对称黑边，保持原比例")
-            }
-        }
-
-        private func applyLetterbox(_ fractions: (top: CGFloat, bottom: CGFloat)) {
-            guard !didFinish, let view = playerView else { return }
-            let visible = 1 - fractions.top - fractions.bottom
-            guard visible > 0.35 else { return }
-            let zoom = 1 / visible
-            guard zoom > 1.03 else { return }
-            let layer = view.playerLayer
-            CATransaction.begin()
-            CATransaction.setAnimationDuration(0.25)
-            layer.setAffineTransform(CGAffineTransform(scaleX: zoom, y: zoom))
-            CATransaction.commit()
-        }
-
-        /// 直接从 32BGRA 像素缓冲逐行采样，返回上下黑边占画面高度的比例；不是对称黑边则返回 nil
-        private static func letterboxFractions(from pixelBuffer: CVPixelBuffer) -> (top: CGFloat, bottom: CGFloat)? {
-            guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA else { return nil }
-            CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
-            defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
-            let width = CVPixelBufferGetWidth(pixelBuffer)
-            let height = CVPixelBufferGetHeight(pixelBuffer)
-            let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
-            guard width > 32, height > 32, let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
-            let basePtr = base.assumingMemoryBound(to: UInt8.self)
-
-            let sampleRows = min(108, max(24, height / 4))
-            var rowAvg = [Int](repeating: 0, count: sampleRows)
-            var rowMax = [Int](repeating: 0, count: sampleRows)
-            let x0 = width / 4
-            let x1 = width - x0
-            let stepX = max(1, (x1 - x0) / 48)
-            for i in 0..<sampleRows {
-                let y = min(height - 1, Int((Double(i) * Double(height - 1) / Double(sampleRows - 1)).rounded()))
-                let rowPtr = basePtr + y * bytesPerRow
-                var sum = 0
-                var mx = 0
-                var count = 0
-                var x = x0
-                while x < x1 {
-                    let p = rowPtr + x * 4
-                    let b = Int(p[0])
-                    let g = Int(p[1])
-                    let r = Int(p[2])
-                    sum += b + g + r
-                    mx = max(mx, max(b, max(g, r)))
-                    count += 3
-                    x += stepX
-                }
-                rowAvg[i] = sum / max(1, count)
-                rowMax[i] = mx
-            }
-            func isBlack(_ i: Int) -> Bool {
-                rowAvg[i] < 14 && rowMax[i] < 40
-            }
-
-            var top = 0
-            while top < sampleRows && isBlack(top) { top += 1 }
-            var bottom = 0
-            while bottom < sampleRows - top && isBlack(sampleRows - 1 - bottom) { bottom += 1 }
-            let topFraction = CGFloat(top) / CGFloat(sampleRows)
-            let bottomFraction = CGFloat(bottom) / CGFloat(sampleRows)
-            guard top >= 2, bottom >= 2 else { return nil }
-            guard abs(topFraction - bottomFraction) <= 0.05 else { return nil }
-            guard topFraction + bottomFraction <= 0.7 else { return nil }
-            if top + 1 < sampleRows {
-                guard rowAvg[top + 1] >= 16 || rowMax[top + 1] >= 42 else { return nil }
-            }
-            return (topFraction, bottomFraction)
         }
 
         private func markReady() {
@@ -290,13 +132,6 @@ private struct RexHeroDirectTrailerView: UIViewRepresentable {
 
         func teardown() {
             didFinish = true
-            detectionTimer?.invalidate()
-            detectionTimer = nil
-            if let output = videoOutput, let item = outputAttachedItem {
-                item.remove(output)
-            }
-            videoOutput = nil
-            outputAttachedItem = nil
             observations.forEach { $0.invalidate() }
             observations.removeAll()
             if let failedObserver = failedObserver {
@@ -308,7 +143,6 @@ private struct RexHeroDirectTrailerView: UIViewRepresentable {
             looper = nil
             player = nil
             view = nil
-            playerView = nil
         }
     }
 }

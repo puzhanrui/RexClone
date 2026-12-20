@@ -129,7 +129,7 @@ struct CatSourceNodePageView: View {
                         .foregroundColor(RexTheme.accent)
                         .padding(.horizontal, 18)
                         .frame(height: 40)
-                        .background(Capsule().fill(Color.white.opacity(0.85)))
+                        .background(Capsule().fill(RexTheme.surface(0.85)))
                 }
                 .buttonStyle(RexPressStyle())
             }

@@ -260,7 +260,7 @@ struct RexTopBar: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(RexTheme.textPrimary)
                         .frame(width: 34, height: 34)
-                        .background(Circle().fill(Color.white.opacity(0.7)))
+                        .background(Circle().fill(RexTheme.surface(0.7)))
                 }
                 .buttonStyle(.plain)
             }
@@ -295,20 +295,20 @@ struct RexRatingBadge: View {
 struct RexPageBackground: View {
     var body: some View {
         ZStack {
-            Color(hex: 0xF6EEF6)
+            RexTheme.pageBg
             LinearGradient(
-                colors: [Color(hex: 0xF8ECF3), Color(hex: 0xEFE7F5), Color(hex: 0xE7E8F5)],
+                colors: [RexTheme.bgTop, RexTheme.bgMid, RexTheme.bgBottom],
                 startPoint: .top,
                 endPoint: .bottom
             )
             RadialGradient(
-                colors: [Color(hex: 0xFFD9E8).opacity(0.55), Color.clear],
+                colors: [RexTheme.glowPink.opacity(0.55), Color.clear],
                 center: .topLeading,
                 startRadius: 10,
                 endRadius: 420
             )
             RadialGradient(
-                colors: [Color(hex: 0xD9D6FF).opacity(0.55), Color.clear],
+                colors: [RexTheme.glowViolet.opacity(0.55), Color.clear],
                 center: .bottomTrailing,
                 startRadius: 10,
                 endRadius: 460
@@ -403,7 +403,7 @@ struct RexToggleRow: View {
 struct RexDivider: View {
     var body: some View {
         Rectangle()
-            .fill(Color.black.opacity(0.06))
+            .fill(RexTheme.separator)
             .frame(height: 1)
     }
 }

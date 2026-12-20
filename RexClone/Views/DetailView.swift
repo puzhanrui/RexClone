@@ -527,8 +527,8 @@ struct DetailView: View {
                         .init(color: Color.black.opacity(0.05), location: 0.28),
                         .init(color: Color.black.opacity(0.08), location: 0.52),
                         .init(color: Color.black.opacity(0.52), location: 0.80),
-                        .init(color: Color(hex: 0xF6EEF6).opacity(0.94), location: 0.985),
-                        .init(color: Color(hex: 0xF6EEF6), location: 1.0)
+                        .init(color: RexTheme.pageBg.opacity(0.94), location: 0.985),
+                        .init(color: RexTheme.pageBg, location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -590,7 +590,7 @@ struct DetailView: View {
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(RexTheme.textPrimary)
                     .frame(width: 42, height: 42)
-                    .background(Circle().fill(Color.white.opacity(0.75)))
+                    .background(Circle().fill(RexTheme.surface(0.75)))
             }
             .buttonStyle(RexPressStyle())
             Spacer()
@@ -774,7 +774,7 @@ struct DetailView: View {
                 .padding(.horizontal, 14)
                 .frame(height: 52)
                 .frame(maxWidth: .infinity)
-                .background(Capsule().fill(Color.white.opacity(0.55)))
+                .background(Capsule().fill(RexTheme.surface(0.55)))
             }
             .buttonStyle(RexPressStyle())
 
@@ -801,7 +801,7 @@ struct DetailView: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundColor(RexTheme.textPrimary)
                 .frame(width: 52, height: 52)
-                .background(Circle().fill(Color.white.opacity(0.55)))
+                .background(Circle().fill(RexTheme.surface(0.55)))
         }
         .buttonStyle(RexPressStyle())
     }
@@ -932,7 +932,7 @@ struct DetailView: View {
                     .background(
                         Group {
                             if active {
-                                Capsule().fill(Color.white.opacity(0.6))
+                                Capsule().fill(RexTheme.surface(0.6))
                             }
                         }
                     )
@@ -941,7 +941,7 @@ struct DetailView: View {
             }
         }
         .padding(3)
-        .background(Capsule().fill(Color.white.opacity(0.26)))
+        .background(Capsule().fill(RexTheme.track))
     }
 
     // MARK: 网盘
@@ -1001,7 +1001,7 @@ struct DetailView: View {
                         .font(.system(size: 12, weight: .bold))
                         .foregroundColor(RexTheme.textSecondary)
                         .frame(width: 34, height: 34)
-                        .background(Circle().fill(Color.white.opacity(0.26)))
+                        .background(Circle().fill(RexTheme.surface(0.26)))
                 }
                 .buttonStyle(.plain)
                 Spacer(minLength: 0)
@@ -1024,7 +1024,7 @@ struct DetailView: View {
             .padding(.horizontal, 13)
             .frame(height: 34)
             .background(
-                Capsule().fill(active ? Color.white.opacity(0.55) : Color.white.opacity(0.26))
+                Capsule().fill(active ? RexTheme.surface(0.55) : RexTheme.surface(0.26))
             )
         }
         .buttonStyle(.plain)
@@ -1053,7 +1053,7 @@ struct DetailView: View {
                 .foregroundColor(active ? color : RexTheme.textSecondary)
                 .padding(.horizontal, 10)
                 .frame(height: 28)
-                .background(Capsule().fill(active ? Color.white.opacity(0.6) : Color.white.opacity(0.22)))
+                .background(Capsule().fill(active ? RexTheme.surface(0.6) : RexTheme.surface(0.22)))
         }
         .buttonStyle(.plain)
     }
@@ -1089,7 +1089,7 @@ struct DetailView: View {
                             .foregroundColor(RexTheme.textPrimary.opacity(0.75))
                             .padding(.horizontal, 7)
                             .frame(height: 20)
-                            .background(Capsule().fill(Color.white.opacity(0.34)))
+                            .background(Capsule().fill(RexTheme.surface(0.34)))
                     }
                     Text(first.title)
                         .font(.system(size: 12, weight: .regular))
@@ -1130,13 +1130,13 @@ struct DetailView: View {
                                 .foregroundColor(RexTheme.textPrimary.opacity(0.78))
                                 .padding(.horizontal, 8)
                                 .frame(height: 22)
-                                .background(Capsule().fill(Color.white.opacity(0.3)))
+                                .background(Capsule().fill(RexTheme.surface(0.3)))
                         }
                     }
                 }
             }
             Rectangle()
-                .fill(Color.white.opacity(0.3))
+                .fill(RexTheme.surface(0.3))
                 .frame(height: 1)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -1155,11 +1155,11 @@ struct DetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color.white.opacity(0.34))
+                .fill(RexTheme.surface(0.34))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                .stroke(RexTheme.hairline(0.45), lineWidth: 1)
         )
     }
 
@@ -1198,7 +1198,7 @@ struct DetailView: View {
                 }
                 if catHits.count > 3 {
                     Rectangle()
-                        .fill(Color.white.opacity(0.3))
+                        .fill(RexTheme.surface(0.3))
                         .frame(height: 1)
                     Button {
                         detailSheet = .collectLines(catHits)
@@ -1219,11 +1219,11 @@ struct DetailView: View {
             .padding(14)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.white.opacity(0.34))
+                    .fill(RexTheme.surface(0.34))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                    .stroke(RexTheme.hairline(0.45), lineWidth: 1)
             )
             Text("点击线路进入选集，采集资源直接在线播放，不占用网盘账号")
                 .font(.system(size: 10.5, weight: .regular))
@@ -1269,7 +1269,7 @@ struct DetailView: View {
                 }
                 if liveChannels.count > 3 {
                     Rectangle()
-                        .fill(Color.white.opacity(0.3))
+                        .fill(RexTheme.surface(0.3))
                         .frame(height: 1)
                     Button {
                         detailSheet = .liveChannels(liveChannels)
@@ -1290,11 +1290,11 @@ struct DetailView: View {
             .padding(14)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.white.opacity(0.34))
+                    .fill(RexTheme.surface(0.34))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                    .stroke(RexTheme.hairline(0.45), lineWidth: 1)
             )
             Text("直播资源来自猫源直播站点，点击频道直接播放")
                 .font(.system(size: 10.5, weight: .regular))
@@ -1324,7 +1324,7 @@ struct DetailView: View {
                 }
                 if liveSites.count > 3 {
                     Rectangle()
-                        .fill(Color.white.opacity(0.3))
+                        .fill(RexTheme.surface(0.3))
                         .frame(height: 1)
                     Button {
                         withAnimation(.easeInOut(duration: 0.15)) { liveSitesExpanded.toggle() }
@@ -1345,11 +1345,11 @@ struct DetailView: View {
             .padding(14)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.white.opacity(0.34))
+                    .fill(RexTheme.surface(0.34))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                    .stroke(RexTheme.hairline(0.45), lineWidth: 1)
             )
             Text("直播资源来自猫源直播站点，点击站点查看频道并播放" + (liveLoading ? "（仍在搜索相关频道…）" : ""))
                 .font(.system(size: 10.5, weight: .regular))
@@ -1561,7 +1561,7 @@ struct DetailView: View {
                         .padding(.horizontal, 16)
                         .frame(height: 38)
                         .background(
-                            Capsule().fill(idx == episodePage ? Color.white.opacity(0.9) : Color.white.opacity(0.55))
+                            Capsule().fill(idx == episodePage ? RexTheme.surface(0.9) : RexTheme.surface(0.55))
                         )
                     }
                     .buttonStyle(.plain)
@@ -1709,13 +1709,13 @@ struct DetailView: View {
                 ForEach(credits) { credit in
                     VStack(spacing: 6) {
                         ZStack {
-                            Circle().fill(Color.white.opacity(0.72))
+                            Circle().fill(RexTheme.surface(0.72))
                             Text(String(credit.name.prefix(1)))
                                 .font(.system(size: 22, weight: .bold))
                                 .foregroundColor(RexTheme.textSecondary)
                         }
                         .frame(width: 66, height: 66)
-                        .overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 2))
+                        .overlay(Circle().stroke(RexTheme.hairline(0.85), lineWidth: 2))
 
                         Text(credit.name)
                             .font(.system(size: 12, weight: .medium))
@@ -1745,7 +1745,7 @@ struct DetailView: View {
                         .foregroundColor(RexTheme.textPrimary)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(Color.white.opacity(0.55)))
+                        .background(Capsule().fill(RexTheme.surface(0.55)))
                 }
             }
         }

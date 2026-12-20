@@ -19,7 +19,7 @@ struct ModuleDetailView: View {
                         HStack(spacing: 12) {
                             ZStack {
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(Color(hex: 0xF0F0F4))
+                                    .fill(RexTheme.field)
                                 Image(systemName: module.symbol)
                                     .font(.system(size: 24, weight: .semibold))
                                     .foregroundColor(Color(hex: module.tintHex))
@@ -43,7 +43,7 @@ struct ModuleDetailView: View {
                             .lineSpacing(4)
                     }
                     .padding(16)
-                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.7)))
+                    .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.7)))
 
                     VStack(spacing: 0) {
                         Button {
@@ -69,7 +69,7 @@ struct ModuleDetailView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.7)))
 
                     VStack(alignment: .leading, spacing: 12) {
                         Text("模块内容")

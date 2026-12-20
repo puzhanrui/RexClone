@@ -127,7 +127,7 @@ struct LogsView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.7)))
     }
 
     private var categoryChips: some View {
@@ -177,7 +177,7 @@ struct LogsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.75)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.75)))
     }
 
     private var summaryRow: some View {
@@ -246,7 +246,7 @@ struct LogsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.white.opacity(0.72))
+                .fill(RexTheme.surface(0.72))
         )
     }
 
@@ -279,7 +279,7 @@ struct LogsView: View {
         .padding(.bottom, 28)
         .background(
             LinearGradient(
-                colors: [Color(hex: 0xF2EFF9, alpha: 0.0), Color(hex: 0xF2EFF9, alpha: 0.96)],
+                colors: [RexTheme.pageBg.opacity(0.0), RexTheme.pageBg.opacity(0.96)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -299,7 +299,7 @@ struct LogsView: View {
             .padding(.vertical, 12)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.white.opacity(0.8))
+                    .fill(RexTheme.surface(0.8))
             )
         }
         .buttonStyle(RexPressStyle())

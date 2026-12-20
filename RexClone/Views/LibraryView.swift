@@ -105,7 +105,7 @@ struct LibraryView: View {
                         }
                         .padding(10)
                         .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.7)))
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.7)))
                     }
                     .buttonStyle(RexPressStyle())
                 }
@@ -160,7 +160,7 @@ struct LibraryView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 34)
         .padding(.horizontal, 16)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.66)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.66)))
     }
 
     private func resourceRow(_ resource: RexResource) -> some View {
@@ -219,7 +219,7 @@ struct LibraryView: View {
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surface(0.7)))
     }
 
     private func statusColor(_ status: CatSourceStatus) -> Color {
@@ -374,7 +374,7 @@ struct ModuleSortSheet: View {
         .padding(.vertical, 9)
         .background(
             RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .fill(Color.white.opacity(dragging?.url == widget.url ? 0.95 : 0.72))
+                .fill(RexTheme.surface(dragging?.url == widget.url ? 0.95 : 0.72))
         )
         .scaleEffect(dragging?.url == widget.url ? 1.02 : 1)
         .shadow(color: Color.black.opacity(dragging?.url == widget.url ? 0.10 : 0), radius: 10, y: 4)

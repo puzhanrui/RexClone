@@ -165,7 +165,7 @@ struct CatDetailView: View {
             Spacer(minLength: 0)
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.7)))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surface(0.7)))
     }
 
     // MARK: - 播放来源（猫源多来源 + 网盘资源）
@@ -217,7 +217,7 @@ struct CatDetailView: View {
                                 .foregroundColor(active ? RexTheme.accent : RexTheme.textPrimary)
                                 .padding(.horizontal, 12)
                                 .frame(height: 42)
-                                .background(Capsule().fill(active ? Color.white.opacity(0.78) : Color.white.opacity(0.4)))
+                                .background(Capsule().fill(active ? RexTheme.surface(0.78) : RexTheme.surface(0.4)))
                                 .overlay(Capsule().stroke(active ? RexTheme.accent.opacity(0.55) : Color.clear, lineWidth: 1))
                             }
                             .buttonStyle(.plain)
@@ -247,7 +247,7 @@ struct CatDetailView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(RexTheme.accent)
                     .frame(width: 34, height: 34)
-                    .background(Circle().fill(Color.white.opacity(0.7)))
+                    .background(Circle().fill(RexTheme.surface(0.7)))
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
                         Text("网盘资源")
@@ -279,7 +279,7 @@ struct CatDetailView: View {
                 }
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.55)))
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.55)))
         }
         .buttonStyle(RexPressStyle())
     }
@@ -305,7 +305,7 @@ struct CatDetailView: View {
                     .foregroundColor(inCalendar ? RexTheme.accent : RexTheme.textPrimary)
                     .padding(.horizontal, 10)
                     .frame(height: 30)
-                    .background(Capsule().fill(Color.white.opacity(0.6)))
+                    .background(Capsule().fill(RexTheme.surface(0.6)))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(inCalendar ? "移出追剧日历" : "加入追剧日历")
@@ -322,7 +322,7 @@ struct CatDetailView: View {
                             .minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity)
                             .frame(height: 36)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.62)))
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surface(0.62)))
                     }
                     .buttonStyle(RexPressStyle())
                     .disabled(isResolving)
@@ -676,7 +676,7 @@ struct CatSourceCard: View {
         }
         .padding(11)
         .frame(width: 292, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.66)))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surface(0.66)))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(RexTheme.stroke, lineWidth: 1))
     }
 }
@@ -692,7 +692,7 @@ struct CatSourceRow: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundColor(RexTheme.accent)
                 .frame(width: 34, height: 34)
-                .background(Circle().fill(Color.white.opacity(0.7)))
+                .background(Circle().fill(RexTheme.surface(0.7)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(hit.sourceName)
                     .font(.system(size: 14.5, weight: .semibold))
@@ -708,7 +708,7 @@ struct CatSourceRow: View {
                 .foregroundColor(RexTheme.textTertiary)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.55)))
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.55)))
     }
 
     private var rowDetail: String {

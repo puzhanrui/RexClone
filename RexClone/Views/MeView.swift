@@ -80,7 +80,7 @@ struct MeView: View {
                     .foregroundColor(RexTheme.textPrimary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(Capsule().fill(Color.white.opacity(0.7)))
+                    .background(Capsule().fill(RexTheme.surface(0.7)))
             }
             .buttonStyle(.plain)
         }
@@ -108,7 +108,7 @@ struct MeView: View {
                     .frame(height: 52)
                     .background(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(idx == selectedDay ? Color.white : Color.white.opacity(0.34))
+                            .fill(idx == selectedDay ? RexTheme.surface(0.92) : RexTheme.surface(0.34))
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -140,7 +140,7 @@ struct MeView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(RexTheme.textSecondary)
                         .frame(width: 30, height: 30)
-                        .background(Circle().fill(Color.white.opacity(0.6)))
+                        .background(Circle().fill(RexTheme.surface(0.6)))
                 }
                 .buttonStyle(.plain)
             }
@@ -152,7 +152,7 @@ struct MeView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.white.opacity(0.5))
+                .fill(RexTheme.surface(0.5))
         )
     }
 
@@ -178,7 +178,7 @@ struct MeView: View {
                         .foregroundColor(RexTheme.textSecondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.white.opacity(0.7)))
+                        .background(Capsule().fill(RexTheme.surface(0.7)))
                 }
                 Spacer()
                 Button {
@@ -188,7 +188,7 @@ struct MeView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(RexTheme.textSecondary)
                         .frame(width: 30, height: 30)
-                        .background(Circle().fill(Color.white.opacity(0.6)))
+                        .background(Circle().fill(RexTheme.surface(0.6)))
                 }
                 .buttonStyle(.plain)
             }
@@ -207,17 +207,17 @@ struct MeView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.white.opacity(0.62))
+                .fill(RexTheme.surface(0.62))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color.white.opacity(0.7), lineWidth: 1)
+                .stroke(RexTheme.hairline(0.7), lineWidth: 1)
         )
     }
 
     private var divider: some View {
         Rectangle()
-            .fill(Color.black.opacity(0.06))
+            .fill(RexTheme.separator)
             .frame(width: 1, height: 30)
             .padding(.horizontal, 14)
     }
@@ -261,7 +261,7 @@ struct MeView: View {
                         .foregroundColor(RexTheme.textSecondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.white.opacity(0.7)))
+                        .background(Capsule().fill(RexTheme.surface(0.7)))
                 }
                 Spacer()
                 Button {
@@ -321,11 +321,11 @@ struct MeView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.white.opacity(0.58))
+                .fill(RexTheme.surface(0.58))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color.white.opacity(0.7), lineWidth: 1)
+                .stroke(RexTheme.hairline(0.7), lineWidth: 1)
         )
     }
 
@@ -404,7 +404,7 @@ struct MeView: View {
                         .foregroundColor(RexTheme.textSecondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.white.opacity(0.7)))
+                        .background(Capsule().fill(RexTheme.surface(0.7)))
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(RexTheme.textTertiary)
@@ -419,7 +419,7 @@ struct MeView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(RexTheme.textSecondary)
                     .frame(width: 34, height: 34)
-                    .background(Circle().fill(Color.white.opacity(0.7)))
+                    .background(Circle().fill(RexTheme.surface(0.7)))
             }
             .buttonStyle(.plain)
         }
@@ -504,7 +504,7 @@ struct TimelineBar: View {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.black.opacity(0.05))
+                        .fill(RexTheme.track)
                         .frame(height: 4)
                     ForEach(Array(hotspots.enumerated()), id: \.offset) { _, pos in
                         Circle()

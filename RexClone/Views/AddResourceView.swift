@@ -40,7 +40,7 @@ struct AddResourceView: View {
                                         HStack(spacing: 10) {
                                             ZStack {
                                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                    .fill(Color(hex: 0xF0F0F4))
+                                                    .fill(RexTheme.field)
                                                 Image(systemName: kind.symbol)
                                                     .font(.system(size: 16, weight: .semibold))
                                                     .foregroundColor(Color(hex: kind.tintHex))
@@ -57,7 +57,7 @@ struct AddResourceView: View {
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .background(
                                             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                                .fill(Color.white.opacity(0.7))
+                                                .fill(RexTheme.surface(0.7))
                                         )
                                     }
                                     .buttonStyle(RexPressStyle())
@@ -115,7 +115,7 @@ struct AddResourceView: View {
                                 .foregroundColor(RexTheme.textSecondary)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 46)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.8)))
+                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surface(0.8)))
                         }
                         .buttonStyle(RexPressStyle())
 
@@ -166,7 +166,7 @@ struct AddResourceView: View {
                     .frame(height: 42)
                     .background(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.white.opacity(0.75))
+                            .fill(RexTheme.surface(0.75))
                     )
                 }
                 .buttonStyle(RexPressStyle())
@@ -192,7 +192,7 @@ struct AddResourceView: View {
                 .frame(height: 46)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.white.opacity(0.75))
+                        .fill(RexTheme.surface(0.75))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -213,7 +213,7 @@ struct AddResourceView: View {
                 RexEmptyState(symbol: "tray", title: "还没有资源库", message: "添加一个资源库后，这里会列出它的名称与地址")
                     .background(
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(Color.white.opacity(0.55))
+                            .fill(RexTheme.surface(0.55))
                     )
             } else {
                 VStack(spacing: 0) {
@@ -221,7 +221,7 @@ struct AddResourceView: View {
                         HStack(spacing: 12) {
                             ZStack {
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color(hex: 0xF0F0F4))
+                                    .fill(RexTheme.field)
                                 Image(systemName: resource.kind.symbol)
                                     .font(.system(size: 16, weight: .semibold))
                                     .foregroundColor(Color(hex: resource.kind.tintHex))
@@ -261,7 +261,7 @@ struct AddResourceView: View {
                 .padding(.horizontal, 14)
                 .background(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(Color.white.opacity(0.7))
+                        .fill(RexTheme.surface(0.7))
                 )
             }
         }
@@ -396,7 +396,7 @@ struct EnvironmentView: View {
                         .padding(.vertical, 12)
                         .background(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.white.opacity(deviceType == idx ? 0.9 : 0.5))
+                                .fill(RexTheme.surface(deviceType == idx ? 0.9 : 0.5))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -410,7 +410,7 @@ struct EnvironmentView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.white.opacity(0.6))
+                .fill(RexTheme.surface(0.6))
         )
     }
 
@@ -433,7 +433,7 @@ struct EnvironmentView: View {
             .padding(14)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.white.opacity(0.7))
+                    .fill(RexTheme.surface(0.7))
             )
         }
     }
@@ -468,7 +468,7 @@ struct EnvironmentView: View {
                 .padding(.vertical, 22)
                 .background(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(Color.white.opacity(0.62))
+                        .fill(RexTheme.surface(0.62))
                 )
             } else {
                 VStack(spacing: 0) {
@@ -519,7 +519,7 @@ struct EnvironmentView: View {
                 .padding(.horizontal, 14)
                 .background(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(Color.white.opacity(0.7))
+                        .fill(RexTheme.surface(0.7))
                 )
             }
         }
@@ -557,7 +557,7 @@ struct EnvironmentView: View {
             .padding(.horizontal, 14)
             .background(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color.white.opacity(0.7))
+                    .fill(RexTheme.surface(0.7))
             )
         }
     }
@@ -582,7 +582,7 @@ struct EnvironmentView: View {
             .padding(.vertical, 4)
             .background(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color.white.opacity(0.7))
+                    .fill(RexTheme.surface(0.7))
             )
     }
 }

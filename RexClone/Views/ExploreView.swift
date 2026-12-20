@@ -73,13 +73,13 @@ struct ExploreView: View {
                     ForEach(actors) { person in
                         VStack(spacing: 6) {
                             ZStack {
-                                Circle().fill(Color.white.opacity(0.72))
+                                Circle().fill(RexTheme.surface(0.72))
                                 Text(String(person.name.prefix(1)))
                                     .font(.rex(24, .bold))
                                     .foregroundColor(RexTheme.textSecondary)
                             }
                             .frame(width: 72, height: 72)
-                            .overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 2))
+                            .overlay(Circle().stroke(RexTheme.hairline(0.85), lineWidth: 2))
 
                             Text(person.name)
                                 .font(.rex(12.5, .medium))
@@ -137,7 +137,7 @@ struct ExploreView: View {
                                 .foregroundColor(RexTheme.textPrimary)
                                 .padding(.horizontal, 14)
                                 .frame(height: 36)
-                                .background(Capsule().fill(Color.white.opacity(0.65)))
+                                .background(Capsule().fill(RexTheme.surface(0.65)))
                         }
                         .buttonStyle(.plain)
                     }

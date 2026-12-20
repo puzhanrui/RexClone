@@ -5,6 +5,7 @@ struct SettingsView: View {
     @State private var iCloudSyncing = true
     @State private var traktConnected = false
     @State private var toast: String?
+    @AppStorage(RexAppearance.storageKey) private var appearanceRaw = RexAppearance.light.rawValue
 
     var body: some View {
         ZStack {
@@ -53,7 +54,7 @@ struct SettingsView: View {
                     settingsGroup(title: "使用偏好", rows: [
                         SettingsRowModel(symbol: "internaldrive", title: "数据与资源", detail: "12.9 MB", route: .dataResources),
                         SettingsRowModel(symbol: "square.grid.2x2", title: "模块", detail: "8", route: .modulesSettings),
-                        SettingsRowModel(symbol: "paintpalette", title: "外观与交互", detail: nil, route: .appearance)
+                        SettingsRowModel(symbol: "paintpalette", title: "外观与交互", detail: (RexAppearance(rawValue: appearanceRaw) ?? .light).title, route: .appearance)
                     ])
 
                     settingsGroup(title: "服务", rows: [
@@ -120,7 +121,7 @@ struct SettingsView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.white.opacity(0.7))
+                .fill(RexTheme.surface(0.7))
         )
     }
 
@@ -161,7 +162,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color.white.opacity(0.7))
+                    .fill(RexTheme.surface(0.7))
             )
         }
         .buttonStyle(RexPressStyle())
@@ -185,7 +186,7 @@ struct SettingsView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.white.opacity(0.7))
+                .fill(RexTheme.surface(0.7))
         )
     }
 
@@ -237,7 +238,7 @@ struct SettingsView: View {
             .padding(.vertical, 6)
             .background(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color.white.opacity(0.7))
+                    .fill(RexTheme.surface(0.7))
             )
         }
     }
