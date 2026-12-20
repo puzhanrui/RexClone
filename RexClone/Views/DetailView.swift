@@ -791,6 +791,7 @@ struct DetailView: View {
             }
 
             if isSeedPage {
+                if item.isSeries { seasonSection }
                 playResourcesSection
                 if !hasPlaySectionContent && !isAnyResourceLoading {
                     emptyState
@@ -1620,9 +1621,14 @@ struct DetailView: View {
         return n
     }
 
-    /// 有片源可播：目录自带的 hasResource，或已有观看记录（可以沿用同一片源继续/切集播放）
+    /// 有片源可播：目录自带的 hasResource，或已有观看记录（可以沿用同一片源继续/切集播放）；
+    /// 搜索页进入的详情页本身不携带分集数据，只要页面已加载到播放资源就视为可播
     private func episodePlayable(_ ep: MediaEpisode) -> Bool {
-        ep.hasResource || resumeRecord != nil
+        if ep.hasResource || resumeRecord != nil { return true }
+        if isSeedPage {
+            return !panItems.isEmpty || !catHits.isEmpty || !liveSites.isEmpty || !liveChannels.isEmpty
+        }
+        return false
     }
 
     private func handleEpisodeTap(_ ep: MediaEpisode) {
