@@ -1,6 +1,203 @@
 import Foundation
 import Combine
 
+// MARK: - 搜索源开关（搜索栏「选择搜索源」面板 + 搜索设置共用）
+
+/// 搜索页可开关的搜索源：只负责「查哪些源」，持久化到 UserDefaults。
+@MainActor
+final class RexSearchSourceStore: ObservableObject {
+    static let shared = RexSearchSourceStore()
+
+    enum Source: String, CaseIterable, Identifiable {
+        case tmdb
+        case douban
+        case cat
+        case module
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .tmdb: return "TMDB"
+            case .douban: return "豆瓣"
+            case .cat: return "猫源"
+            case .module: return "模块"
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .tmdb: return "电影 / 剧集资料库"
+            case .douban: return "影视条目与人物"
+            case .cat: return "猫源站内资源"
+            case .module: return "订阅模块"
+            }
+        }
+    }
+
+    @Published private(set) var enabled: Set<Source> = Set(Source.allCases)
+
+    private let key = "rex.search.sources.v1"
+
+    private init() {
+        if let saved = UserDefaults.standard.stringArray(forKey: key) {
+            enabled = Set(saved.compactMap { Source(rawValue: $0) })
+        }
+    }
+
+    func isEnabled(_ source: Source) -> Bool { enabled.contains(source) }
+
+    func toggle(_ source: Source) {
+        if enabled.contains(source) {
+            enabled.remove(source)
+        } else {
+            enabled.insert(source)
+        }
+        persist()
+    }
+
+    func selectAll() {
+        enabled = Set(Source.allCases)
+        persist()
+    }
+
+    func deselectAll() {
+        enabled = []
+        persist()
+    }
+
+    var isEmpty: Bool { enabled.isEmpty }
+
+    private func persist() {
+        UserDefaults.standard.set(enabled.map { $0.rawValue }.sorted(), forKey: key)
+    }
+}
+
+// MARK: - 搜索历史（聚焦搜索框且未输入时，在搜索栏上方显示历史词胶囊）
+
+@MainActor
+final class RexSearchHistoryStore: ObservableObject {
+    static let shared = RexSearchHistoryStore()
+
+    @Published private(set) var words: [String] = []
+
+    private let key = "rex.search.history.v1"
+    private let maxCount = 12
+
+    private init() {
+        words = UserDefaults.standard.stringArray(forKey: key) ?? []
+    }
+
+    func record(_ raw: String) {
+        let word = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty else { return }
+        var next = words.filter { $0 != word }
+        next.insert(word, at: 0)
+        if next.count > maxCount { next = Array(next.prefix(maxCount)) }
+        guard next != words else { return }
+        words = next
+        persist()
+    }
+
+    func remove(_ word: String) {
+        let next = words.filter { $0 != word }
+        guard next != words else { return }
+        words = next
+        persist()
+    }
+
+    func clear() {
+        guard !words.isEmpty else { return }
+        words = []
+        UserDefaults.standard.set([String](), forKey: key)
+    }
+
+    private func persist() {
+        UserDefaults.standard.set(words, forKey: key)
+    }
+}
+
+// MARK: - 搜索页默认页内容（TMDB 热门电影 / 电视剧 / 人物）
+
+/// 搜索页未输入关键词时展示的电影 / 电视剧 / 人物。
+/// 走 TMDB 热门榜（有海报、年份、评分、简介），未配置 TMDB 或请求失败时由搜索页回退到本地目录。
+@MainActor
+final class RexSearchBrowseStore: ObservableObject {
+    static let shared = RexSearchBrowseStore()
+
+    @Published private(set) var movies: [RexTMDBItem] = []
+    @Published private(set) var series: [RexTMDBItem] = []
+    @Published private(set) var people: [RexTMDBPerson] = []
+    @Published private(set) var isLoading = false
+
+    private var moviePage = 1
+    private var tvPage = 1
+    private var peoplePage = 1
+    private var loadedAt = Date.distantPast
+    private var loadTask: Task<Void, Never>?
+    private let maxPage = 5
+
+    private init() {}
+
+    /// 有内容时缓存 5 分钟，避免每次进搜索页都重新拉
+    func loadIfNeeded() {
+        guard RexTMDBConfig.isConfigured else { return }
+        if (!movies.isEmpty || !series.isEmpty), Date().timeIntervalSince(loadedAt) < 300 { return }
+        loadAll()
+    }
+
+    /// 分区标题旁的「换一批」：切到下一页热门榜
+    func refreshMovies() {
+        guard RexTMDBConfig.isConfigured else { return }
+        moviePage = moviePage >= maxPage ? 1 : moviePage + 1
+        let page = moviePage
+        Task { [weak self] in
+            guard let items = try? await RexTMDBService.popularMovies(page: page), !items.isEmpty else { return }
+            self?.movies = items
+        }
+    }
+
+    func refreshSeries() {
+        guard RexTMDBConfig.isConfigured else { return }
+        tvPage = tvPage >= maxPage ? 1 : tvPage + 1
+        let page = tvPage
+        Task { [weak self] in
+            guard let items = try? await RexTMDBService.popularTV(page: page), !items.isEmpty else { return }
+            self?.series = items
+        }
+    }
+
+    func refreshPeople() {
+        guard RexTMDBConfig.isConfigured else { return }
+        peoplePage = peoplePage >= maxPage ? 1 : peoplePage + 1
+        let page = peoplePage
+        Task { [weak self] in
+            guard let items = try? await RexTMDBService.popularPeople(page: page), !items.isEmpty else { return }
+            self?.people = items
+        }
+    }
+
+    private func loadAll() {
+        loadTask?.cancel()
+        isLoading = true
+        let mp = moviePage
+        let tp = tvPage
+        let pp = peoplePage
+        loadTask = Task { [weak self] in
+            async let movieTask: [RexTMDBItem]? = try? await RexTMDBService.popularMovies(page: mp)
+            async let tvTask: [RexTMDBItem]? = try? await RexTMDBService.popularTV(page: tp)
+            async let peopleTask: [RexTMDBPerson]? = try? await RexTMDBService.popularPeople(page: pp)
+            let (m, t, p) = await (movieTask, tvTask, peopleTask)
+            guard !Task.isCancelled, let self = self else { return }
+            if let m { self.movies = m }
+            if let t { self.series = t }
+            if let p { self.people = p }
+            self.loadedAt = Date()
+            self.isLoading = false
+        }
+    }
+}
+
 /// 搜索页的搜索状态（搜索词与结果）常驻内存：
 /// 从搜索页进入猫源详情/选集等页面后再返回，直接恢复上次的搜索结果，不再重新搜索。
 @MainActor
@@ -127,10 +324,14 @@ final class RexSearchStore: ObservableObject {
         debounceTask = nil
         pendingQuery = nil
         activeQuery = q
-        let tmdbEnabled = RexTMDBConfig.isConfigured
-        isSearching = true
-        isSearchingCat = true
-        isSearchingModules = true
+        let sources = RexSearchSourceStore.shared
+        let tmdbEnabled = sources.isEnabled(.tmdb) && RexTMDBConfig.isConfigured
+        let doubanEnabled = sources.isEnabled(.douban)
+        let catEnabled = sources.isEnabled(.cat)
+        let moduleEnabled = sources.isEnabled(.module)
+        isSearching = doubanEnabled || catEnabled
+        isSearchingCat = catEnabled
+        isSearchingModules = moduleEnabled
         isSearchingTMDB = tmdbEnabled
         searchError = nil
         remoteHits = []
@@ -138,7 +339,7 @@ final class RexSearchStore: ObservableObject {
         widgetHits = []
         tmdbHits = []
         let started = Date()
-        RexLog.info(.search, "搜索 \"\(q)\" 开始")
+        RexLog.info(.search, "搜索 \"\(q)\" 开始（TMDB \(tmdbEnabled ? "开" : "关") · 豆瓣 \(doubanEnabled ? "开" : "关") · 猫源 \(catEnabled ? "开" : "关") · 模块 \(moduleEnabled ? "开" : "关")）")
         // 独立任务：离开搜索页（进入详情等）时不会被取消，返回时结果已经就绪
         searchTask = Task { [weak self] in
             guard let self = self, self.activeQuery == q else { return }
@@ -150,23 +351,29 @@ final class RexSearchStore: ObservableObject {
             var tmdbCount = 0
 
             await withTaskGroup(of: SearchEvent.self) { group in
-                group.addTask {
-                    let hits = await Self.fetchDouban(q)
-                    return .douban(hits)
-                }
-                group.addTask {
-                    let cats = await CatSourceService.shared.search(q)
-                    return .cat(cats)
-                }
-                group.addTask {
-                    let modules = await RexSubscriptionStore.shared.search(q) { partial in
-                        guard throttle.shouldEmit() else { return }
-                        Task { @MainActor [weak self] in
-                            guard let self = self, self.activeQuery == q, !Task.isCancelled else { return }
-                            self.widgetHits = partial
-                        }
+                if doubanEnabled {
+                    group.addTask {
+                        let hits = await Self.fetchDouban(q)
+                        return .douban(hits)
                     }
-                    return .modules(modules)
+                }
+                if catEnabled {
+                    group.addTask {
+                        let cats = await CatSourceService.shared.search(q)
+                        return .cat(cats)
+                    }
+                }
+                if moduleEnabled {
+                    group.addTask {
+                        let modules = await RexSubscriptionStore.shared.search(q) { partial in
+                            guard throttle.shouldEmit() else { return }
+                            Task { @MainActor [weak self] in
+                                guard let self = self, self.activeQuery == q, !Task.isCancelled else { return }
+                                self.widgetHits = partial
+                            }
+                        }
+                        return .modules(modules)
+                    }
                 }
                 if tmdbEnabled {
                     group.addTask {
@@ -175,25 +382,25 @@ final class RexSearchStore: ObservableObject {
                     }
                 }
 
-                var doubanDone = false
-                var catDone = false
+                var doubanPending = doubanEnabled
+                var catPending = catEnabled
                 for await event in group {
                     if Task.isCancelled { group.cancelAll(); break }
                     guard self.activeQuery == q else { group.cancelAll(); break }
                     let elapsed = Int(Date().timeIntervalSince(started) * 1000)
                     switch event {
                     case .douban(let hits):
-                        doubanDone = true
+                        doubanPending = false
                         doubanCount = hits?.count ?? 0
                         self.remoteHits = hits ?? []
-                        if catDone { self.isSearching = false }
+                        if !catPending { self.isSearching = false }
                         RexLog.info(.search, "搜索 \"\(q)\" 豆瓣: \(doubanCount) 条 · \(elapsed)ms")
                     case .cat(let cats):
-                        catDone = true
+                        catPending = false
                         catCount = cats.count
                         self.catHits = cats
                         self.isSearchingCat = false
-                        if doubanDone { self.isSearching = false }
+                        if !doubanPending { self.isSearching = false }
                         RexLog.info(.search, "搜索 \"\(q)\" 猫源: \(catCount) 条 · \(elapsed)ms")
                     case .modules(let modules):
                         moduleCount = modules.count
@@ -218,7 +425,7 @@ final class RexSearchStore: ObservableObject {
             let totalMs = Int(Date().timeIntervalSince(started) * 1000)
             RexLog.info(.search, "搜索 \"\(q)\" 完成: 豆瓣 \(doubanCount) · 猫源 \(catCount) · 模块 \(moduleCount) · TMDB \(tmdbCount) · 总计 \(totalMs)ms")
             if self.remoteHits.isEmpty && self.catHits.isEmpty && self.widgetHits.isEmpty && self.tmdbHits.isEmpty {
-                self.searchError = "搜索失败，请检查网络后重试"
+                self.searchError = sources.isEmpty ? nil : "搜索失败，请检查网络后重试"
             } else {
                 self.searchError = nil
             }

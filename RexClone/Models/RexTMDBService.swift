@@ -121,6 +121,42 @@ struct RexTMDBItem: Identifiable, Hashable {
     var scoreText: String? { voteAverage > 0 ? String(format: "%.1f", voteAverage) : nil }
     var yearText: String { year.isEmpty ? "—" : year }
     var metaLine: String { [isSeries ? "剧集" : "电影", yearText].joined(separator: " · ") }
+    /// TMDB 只返回 genre_ids，这里映射成中文分类名（搜索页筛选 / 卡片副标题用）
+    var genreNames: [String] { RexTMDBService.genreNames(ids: genreIDs, mediaType: mediaType) }
+}
+
+// MARK: - 人物（搜索页默认页「人物」横滑，/3/person/popular）
+
+struct RexTMDBPerson: Identifiable, Hashable {
+    let id: Int
+    let name: String
+    let profilePath: String?
+    let department: String
+
+    var profileURL: String? { RexTMDBService.imageURL(path: profilePath, size: "w185") }
+
+    var roleText: String {
+        switch department {
+        case "Acting": return "演员"
+        case "Directing": return "导演"
+        case "Writing": return "编剧"
+        case "Production": return "制片"
+        case "Sound": return "音乐"
+        case "Camera": return "摄影"
+        default: return "演员"
+        }
+    }
+}
+
+struct RexTMDBPersonRaw: Decodable {
+    let id: Int
+    let name: String?
+    let profilePath: String?
+    let knownForDepartment: String?
+}
+
+struct RexTMDBPersonList: Decodable {
+    let results: [RexTMDBPersonRaw]
 }
 
 // MARK: - 预告片（/movie/{id}/videos、/tv/{id}/videos）
@@ -431,22 +467,73 @@ enum RexTMDBService {
         return decoded.results.compactMap { $0.asItem }
     }
 
-    static func popularMovies() async throws -> [RexTMDBItem] {
+    static func popularMovies(page: Int = 1) async throws -> [RexTMDBItem] {
         let data = try await request(path: "/3/movie/popular", query: [
             URLQueryItem(name: "language", value: language),
-            URLQueryItem(name: "page", value: "1")
+            URLQueryItem(name: "page", value: String(max(1, page)))
         ])
         let decoded = try decode(RexTMDBRawList.self, from: data)
         return decoded.results.compactMap { $0.asItem }
     }
 
-    static func popularTV() async throws -> [RexTMDBItem] {
+    static func popularTV(page: Int = 1) async throws -> [RexTMDBItem] {
         let data = try await request(path: "/3/tv/popular", query: [
             URLQueryItem(name: "language", value: language),
-            URLQueryItem(name: "page", value: "1")
+            URLQueryItem(name: "page", value: String(max(1, page)))
         ])
         let decoded = try decode(RexTMDBRawList.self, from: data)
         return decoded.results.compactMap { $0.asItem }
+    }
+
+    /// 搜索页默认页「人物」横滑：TMDB 热门人物（带头像与职业）
+    static func popularPeople(page: Int = 1) async throws -> [RexTMDBPerson] {
+        let data = try await request(path: "/3/person/popular", query: [
+            URLQueryItem(name: "language", value: language),
+            URLQueryItem(name: "page", value: String(max(1, page)))
+        ])
+        let decoded = try decode(RexTMDBPersonList.self, from: data)
+        return decoded.results.compactMap { raw in
+            let name = (raw.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return nil }
+            return RexTMDBPerson(
+                id: raw.id,
+                name: name,
+                profilePath: raw.profilePath,
+                department: raw.knownForDepartment ?? ""
+            )
+        }
+    }
+
+    // MARK: 分类映射（TMDB genre_ids → 中文分类名）
+
+    static let movieGenreNames: [Int: String] = [
+        28: "动作", 12: "冒险", 16: "动画", 35: "喜剧", 80: "犯罪", 99: "纪录", 18: "剧情",
+        10751: "家庭", 14: "奇幻", 36: "历史", 27: "恐怖", 10402: "音乐", 9648: "悬疑",
+        10749: "爱情", 878: "科幻", 10770: "电视电影", 53: "惊悚", 10752: "战争", 37: "西部"
+    ]
+
+    static let tvGenreNames: [Int: String] = [
+        10759: "动作冒险", 16: "动画", 35: "喜剧", 80: "犯罪", 99: "纪录", 18: "剧情",
+        10751: "家庭", 10762: "儿童", 9648: "悬疑", 10763: "新闻", 10764: "真人秀",
+        10765: "科幻奇幻", 10766: "肥皂剧", 10767: "谈话", 10768: "战争政治", 37: "西部"
+    ]
+
+    /// 全部可用分类名（筛选菜单用，保持稳定顺序）
+    static let allGenreNames: [String] = [
+        "动作", "冒险", "动作冒险", "动画", "喜剧", "犯罪", "纪录", "剧情", "家庭", "奇幻",
+        "历史", "恐怖", "音乐", "悬疑", "爱情", "科幻", "科幻奇幻", "电视电影", "惊悚",
+        "战争", "战争政治", "西部", "儿童", "新闻", "真人秀", "肥皂剧", "谈话"
+    ]
+
+    static func genreNames(ids: [Int], mediaType: String) -> [String] {
+        let table = mediaType == "tv" ? tvGenreNames : movieGenreNames
+        var out: [String] = []
+        for id in ids {
+            if let name = table[id] ?? movieGenreNames[id] ?? tvGenreNames[id], !out.contains(name) {
+                out.append(name)
+            }
+        }
+        return out
     }
 
     static func detail(mediaType: String, id: Int) async throws -> RexTMDBDetail {
