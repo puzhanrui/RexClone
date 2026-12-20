@@ -136,7 +136,12 @@ struct DiscoverView: View {
             let count = heroes.count
             guard count > 1 else { return }
             while !Task.isCancelled {
-                let interval: UInt64 = trailerAutoplay ? 10_000_000_000 : 6_000_000_000
+                let interval: UInt64
+                if activeTrailer != nil {
+                    interval = 14_000_000_000
+                } else {
+                    interval = trailerAutoplay ? 8_000_000_000 : 6_000_000_000
+                }
                 try? await Task.sleep(nanoseconds: interval)
                 if Task.isCancelled { break }
                 await MainActor.run {
@@ -165,14 +170,14 @@ struct DiscoverView: View {
     }
 
     private var rotationTaskKey: String {
-        "\(heroes.count)|\(trailerAutoplay)"
+        "\(heroes.count)|\(trailerAutoplay)|\(activeTrailer?.id ?? "none")"
     }
 
     private var trailerTaskKey: String {
         "\(currentHero.id)|\(trailerAutoplay)"
     }
 
-    /// 当前轮播图停留约 2 秒后拉取 TMDB 预告片并静音循环播放；切图 / 关闭开关时自动取消
+    /// 当前轮播图停留约 1.5 秒后拉取预告片（IMDb MP4 直链，失败回退 YouTube）并静音循环播放；切图 / 关闭开关时自动取消
     @MainActor
     private func loadTrailerForCurrentSlide() async {
         withAnimation(.easeInOut(duration: 0.35)) {
@@ -182,11 +187,15 @@ struct DiscoverView: View {
         guard trailerAutoplay else { return }
         guard let item = currentHero.tmdbItem else { return }
         let slideID = currentHero.id
-        try? await Task.sleep(nanoseconds: 2_200_000_000)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
         if Task.isCancelled { return }
-        guard let trailer = await RexTMDBService.bestTrailer(mediaType: item.mediaType, id: item.tmdbID) else { return }
+        guard let trailer = await RexTMDBService.bestTrailer(mediaType: item.mediaType, id: item.tmdbID) else {
+            RexLog.warn(.app, "发现页预告片：\(item.title) 未取得可用预告片")
+            return
+        }
         if Task.isCancelled { return }
         guard currentHero.id == slideID, trailerAutoplay else { return }
+        RexLog.info(.app, "发现页预告片：\(item.title) \(trailer.mp4URL != nil ? "IMDb MP4 直链" : "内嵌 \(trailer.site)")")
         withAnimation(.easeInOut(duration: 0.55)) {
             trailerReady = false
             activeTrailer = trailer
@@ -195,12 +204,14 @@ struct DiscoverView: View {
         try? await Task.sleep(nanoseconds: 12_000_000_000)
         if Task.isCancelled { return }
         if activeTrailer?.id == trailer.id && !trailerReady {
+            RexLog.warn(.app, "发现页预告片：\(item.title) 超时未开始播放，已回退静态大图")
             withAnimation(.easeInOut(duration: 0.4)) { activeTrailer = nil }
         }
     }
 
     private func dismissTrailer(_ trailer: RexHeroTrailer) {
         guard activeTrailer?.id == trailer.id else { return }
+        RexLog.warn(.app, "发现页预告片：\(trailer.title ?? trailer.id) 播放失败，已回退静态大图")
         withAnimation(.easeInOut(duration: 0.35)) {
             activeTrailer = nil
         }

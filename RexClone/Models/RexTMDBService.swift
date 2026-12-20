@@ -141,8 +141,23 @@ struct RexTMDBVideoList: Decodable {
 struct RexHeroTrailer: Hashable {
     let site: String
     let key: String
+    /// IMDb 视频 CDN 的 MP4 直链：用 AVPlayer 静音循环，不受 YouTube 访问限制
+    let mp4URL: URL?
+    let title: String?
 
-    var id: String { "\(site.lowercased()):\(key)" }
+    init(site: String, key: String, mp4URL: URL? = nil, title: String? = nil) {
+        self.site = site
+        self.key = key
+        self.mp4URL = mp4URL
+        self.title = title
+    }
+
+    var id: String {
+        if let mp4 = mp4URL?.absoluteString { return "mp4:\(mp4)" }
+        return "\(site.lowercased()):\(key)"
+    }
+
+    var hasEmbed: Bool { embedURL != nil }
 
     var embedURL: URL? {
         switch site.lowercased() {
@@ -476,7 +491,8 @@ enum RexTMDBService {
     private static let trailerCacheLock = NSLock()
     private static var trailerCache: [String: RexHeroTrailer] = [:]
 
-    /// 取当前影片最合适的预告片（优先官方 Trailer、YouTube）：先查中文视频，没有再用 en-US 兜底
+    /// 取当前影片最合适的预告片：优先 IMDb 视频 CDN 的 MP4 直链（AVPlayer 静音循环，国内网络也可播），
+    /// 同时并行取 TMDB 的 YouTube/Vimeo 作为占位/回退
     static func bestTrailer(mediaType: String, id: Int) async -> RexHeroTrailer? {
         guard RexTMDBConfig.isConfigured else { return nil }
         let cacheKey = "\(RexTMDBConfig.host)|\(RexTMDBConfig.maskedKey)|\(mediaType):\(id)"
@@ -485,6 +501,33 @@ enum RexTMDBService {
         trailerCacheLock.unlock()
         if let cached = cached { return cached }
 
+        async let imdbTask = imdbTrailerMP4(mediaType: mediaType, id: id)
+        async let embedTask = tmdbEmbedTrailer(mediaType: mediaType, id: id)
+        let imdb = await imdbTask
+        let embed = await embedTask
+
+        let picked: RexHeroTrailer?
+        if let imdb = imdb {
+            picked = RexHeroTrailer(
+                site: embed?.site ?? "imdb",
+                key: embed?.key ?? "",
+                mp4URL: imdb.url,
+                title: imdb.title
+            )
+        } else {
+            picked = embed
+        }
+        guard let result = picked else { return nil }
+
+        trailerCacheLock.lock()
+        if trailerCache.count > 200 { trailerCache.removeAll() }
+        trailerCache[cacheKey] = result
+        trailerCacheLock.unlock()
+        return result
+    }
+
+    /// TMDB 官方视频列表里的 YouTube / Vimeo 预告片（作为内嵌回退）
+    private static func tmdbEmbedTrailer(mediaType: String, id: Int) async -> RexHeroTrailer? {
         var languages = [language, "en-US"]
         if language == "en-US" { languages = ["en-US"] }
         for lang in languages {
@@ -493,10 +536,6 @@ enum RexTMDBService {
             ]) else { continue }
             guard let decoded = try? decode(RexTMDBVideoList.self, from: data) else { continue }
             guard let picked = pickTrailer(from: decoded.results) else { continue }
-            trailerCacheLock.lock()
-            if trailerCache.count > 200 { trailerCache.removeAll() }
-            trailerCache[cacheKey] = picked
-            trailerCacheLock.unlock()
             return picked
         }
         return nil
@@ -531,6 +570,104 @@ enum RexTMDBService {
         }
         guard let best = sorted.first else { return nil }
         return RexHeroTrailer(site: best.site, key: best.key)
+    }
+
+    // MARK: IMDb 预告片直链
+
+    private struct RexTMDBExternalIDs: Decodable {
+        let imdbId: String?
+    }
+
+    private struct IMDbVideoEnvelope: Decodable {
+        let data: IMDbVideoData?
+    }
+
+    private struct IMDbVideoData: Decodable {
+        let title: IMDbVideoTitle?
+    }
+
+    private struct IMDbVideoTitle: Decodable {
+        let primaryVideos: IMDbVideoConnection?
+    }
+
+    private struct IMDbVideoConnection: Decodable {
+        let edges: [IMDbVideoEdge]?
+    }
+
+    private struct IMDbVideoEdge: Decodable {
+        let node: IMDbVideoNode?
+    }
+
+    private struct IMDbVideoNode: Decodable {
+        let id: String?
+        let name: IMDbLocalizedText?
+        let contentType: IMDbContentType?
+        let playbackURLs: [IMDbPlaybackURL]?
+    }
+
+    private struct IMDbLocalizedText: Decodable {
+        let value: String?
+    }
+
+    private struct IMDbContentType: Decodable {
+        let id: String?
+    }
+
+    private struct IMDbPlaybackURL: Decodable {
+        let url: String?
+    }
+
+    /// TMDB external_ids 拿 IMDb id，再查 IMDb GraphQL 的 primaryVideos，取预告片 MP4 直链
+    private static func imdbTrailerMP4(mediaType: String, id: Int) async -> (url: URL, title: String?)? {
+        guard let extData = try? await request(path: "/3/\(mediaType)/\(id)/external_ids"),
+              let ext = try? decode(RexTMDBExternalIDs.self, from: extData),
+              let rawIMDb = ext.imdbId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              rawIMDb.hasPrefix("tt") else { return nil }
+        let safeIMDb = rawIMDb.filter { $0.isLetter || $0.isNumber }
+        guard !safeIMDb.isEmpty, let endpoint = URL(string: "https://api.graphql.imdb.com/") else { return nil }
+
+        let query = "query { title(id: \"\(safeIMDb)\") { primaryVideos { edges { node { id name { value } contentType { id } playbackURLs { url } } } } } }"
+        guard let body = try? JSONSerialization.data(withJSONObject: ["query": query]) else { return nil }
+        var req = URLRequest(url: endpoint)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 12
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("imdb-web-next", forHTTPHeaderField: "x-imdb-client-name")
+        req.setValue("https://www.imdb.com", forHTTPHeaderField: "origin")
+        req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "accept-language")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        req.httpBody = body
+
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let decoded = try? JSONDecoder().decode(IMDbVideoEnvelope.self, from: data) else { return nil }
+
+        let nodes = (decoded.data?.title?.primaryVideos?.edges ?? []).compactMap { $0.node }
+        guard !nodes.isEmpty else { return nil }
+        func rank(_ node: IMDbVideoNode) -> Int {
+            let type = (node.contentType?.id ?? "").lowercased()
+            let name = (node.name?.value ?? "").lowercased()
+            if type.contains("trailer") || name.contains("trailer") { return 0 }
+            if type.contains("teaser") || name.contains("teaser") { return 1 }
+            if type.contains("clip") || name.contains("clip") { return 2 }
+            return 3
+        }
+        let sorted = nodes.sorted { rank($0) < rank($1) }
+        for node in sorted {
+            let mp4s = (node.playbackURLs ?? [])
+                .compactMap { $0.url }
+                .filter { raw in
+                    guard let u = URL(string: raw) else { return false }
+                    return u.pathExtension.lowercased() == "mp4"
+                }
+            // 同一预告片有低/高清多个 MP4，列表顺序由低到高，取最后一个
+            if let raw = mp4s.last, let url = URL(string: raw) {
+                return (url, node.name?.value)
+            }
+        }
+        return nil
     }
 
     // MARK: 图片

@@ -227,7 +227,7 @@ struct RexTMDBSettingsView: View {
                     Text("自动播放预告片")
                         .font(.rex(13.5, .semibold))
                         .foregroundColor(RexTheme.textPrimary)
-                    Text("轮播停留约 2 秒后静音循环播放 TMDB 预告片；关闭后只显示静态大图。")
+                    Text("轮播停留约 1.5 秒后静音循环播放预告片（优先 IMDb MP4 直链，失败回退 YouTube）；关闭后只显示静态大图。")
                         .font(.rex(11, .regular))
                         .foregroundColor(RexTheme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)

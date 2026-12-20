@@ -1,9 +1,155 @@
 import SwiftUI
+import UIKit
+import AVFoundation
 import WebKit
 
-/// 发现页轮播的静音预告片承载视图：内嵌 YouTube / Vimeo 播放器，自动播放、静音、循环、无控制条。
-/// 只有真正开始播放后才淡入；加载/播放失败会回调 onFailure，由上层撤掉遮罩回退到静态大图。
-struct RexHeroTrailerView: UIViewRepresentable {
+/// 发现页轮播的静音预告片承载视图。
+/// 优先用 AVPlayer 播放 IMDb 的 MP4 直链（静音、循环、铺满屏幕，不依赖 YouTube），
+/// 直链不可用时再回退到内嵌 YouTube / Vimeo 播放器。
+struct RexHeroTrailerView: View {
+    let trailer: RexHeroTrailer
+    let onReady: () -> Void
+    let onFailure: () -> Void
+
+    @State private var directFailed = false
+
+    var body: some View {
+        Group {
+            if let mp4 = trailer.mp4URL, !directFailed {
+                RexHeroDirectTrailerView(
+                    url: mp4,
+                    onReady: onReady,
+                    onFailure: {
+                        if trailer.hasEmbed {
+                            withAnimation(.easeInOut(duration: 0.25)) { directFailed = true }
+                        } else {
+                            onFailure()
+                        }
+                    }
+                )
+            } else if trailer.hasEmbed {
+                RexHeroEmbedTrailerView(trailer: trailer, onReady: onReady, onFailure: onFailure)
+            } else {
+                Color.clear.onAppear { onFailure() }
+            }
+        }
+    }
+}
+
+// MARK: - 直链 MP4 播放（AVPlayerLayer）
+
+private struct RexHeroDirectTrailerView: UIViewRepresentable {
+    let url: URL
+    let onReady: () -> Void
+    let onFailure: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onReady: onReady, onFailure: onFailure)
+    }
+
+    func makeUIView(context: Context) -> PlayerView {
+        let view = PlayerView()
+        view.backgroundColor = .clear
+        view.alpha = 0
+        view.playerLayer.videoGravity = .resizeAspectFill
+
+        let template = AVPlayerItem(url: url)
+        let player = AVQueuePlayer()
+        player.isMuted = true
+        player.actionAtItemEnd = .advance
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        let looper = AVPlayerLooper(player: player, templateItem: template)
+        view.playerLayer.player = player
+        context.coordinator.attach(player: player, template: template, looper: looper, view: view)
+        player.play()
+        return view
+    }
+
+    func updateUIView(_ uiView: PlayerView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: PlayerView, coordinator: Coordinator) {
+        coordinator.teardown()
+        uiView.playerLayer.player = nil
+    }
+
+    final class PlayerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+
+    final class Coordinator: NSObject {
+        private let onReady: () -> Void
+        private let onFailure: () -> Void
+        private weak var view: UIView?
+        private var player: AVQueuePlayer?
+        private var looper: AVPlayerLooper?
+        private var observations: [NSKeyValueObservation] = []
+        private var failedObserver: NSObjectProtocol?
+        private var didReady = false
+        private var didFinish = false
+
+        init(onReady: @escaping () -> Void, onFailure: @escaping () -> Void) {
+            self.onReady = onReady
+            self.onFailure = onFailure
+        }
+
+        func attach(player: AVQueuePlayer, template: AVPlayerItem, looper: AVPlayerLooper, view: UIView) {
+            self.player = player
+            self.looper = looper
+            self.view = view
+
+            observations.append(player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+                guard player.timeControlStatus == .playing else { return }
+                DispatchQueue.main.async { self?.markReady() }
+            })
+            observations.append(template.observe(\.status, options: [.new]) { [weak self] item, _ in
+                guard item.status == .failed else { return }
+                DispatchQueue.main.async { self?.markFailure() }
+            })
+            failedObserver = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemFailedToPlayToEndTime,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.markFailure()
+            }
+        }
+
+        private func markReady() {
+            guard !didFinish, !didReady else { return }
+            didReady = true
+            if let view = view {
+                UIView.animate(withDuration: 0.6) { view.alpha = 1 }
+            }
+            onReady()
+        }
+
+        private func markFailure() {
+            guard !didFinish, !didReady else { return }
+            didFinish = true
+            onFailure()
+        }
+
+        func teardown() {
+            didFinish = true
+            observations.forEach { $0.invalidate() }
+            observations.removeAll()
+            if let failedObserver = failedObserver {
+                NotificationCenter.default.removeObserver(failedObserver)
+            }
+            failedObserver = nil
+            player?.pause()
+            looper?.disableLooping()
+            looper = nil
+            player = nil
+            view = nil
+        }
+    }
+}
+
+// MARK: - 内嵌 YouTube / Vimeo（回退方案）
+
+private struct RexHeroEmbedTrailerView: UIViewRepresentable {
     let trailer: RexHeroTrailer
     let onReady: () -> Void
     let onFailure: () -> Void
