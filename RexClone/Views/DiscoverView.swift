@@ -195,7 +195,10 @@ struct DiscoverView: View {
         }
         if Task.isCancelled { return }
         guard currentHero.id == slideID, trailerAutoplay else { return }
-        RexLog.info(.app, "发现页预告片：\(item.title) \(trailer.mp4URL != nil ? "IMDb MP4 直链" : "内嵌 \(trailer.site)")")
+        let sourceText = trailer.mp4URL != nil
+            ? "IMDb MP4 直链\(trailer.quality.map { " \($0)" } ?? "")"
+            : "内嵌 \(trailer.site)"
+        RexLog.info(.app, "发现页预告片：\(item.title) \(sourceText)")
         withAnimation(.easeInOut(duration: 0.55)) {
             trailerReady = false
             activeTrailer = trailer

@@ -144,12 +144,15 @@ struct RexHeroTrailer: Hashable {
     /// IMDb 视频 CDN 的 MP4 直链：用 AVPlayer 静音循环，不受 YouTube 访问限制
     let mp4URL: URL?
     let title: String?
+    /// 选中的画质说明（如 "1080p"），用于日志排查
+    let quality: String?
 
-    init(site: String, key: String, mp4URL: URL? = nil, title: String? = nil) {
+    init(site: String, key: String, mp4URL: URL? = nil, title: String? = nil, quality: String? = nil) {
         self.site = site
         self.key = key
         self.mp4URL = mp4URL
         self.title = title
+        self.quality = quality
     }
 
     var id: String {
@@ -512,7 +515,8 @@ enum RexTMDBService {
                 site: embed?.site ?? "imdb",
                 key: embed?.key ?? "",
                 mp4URL: imdb.url,
-                title: imdb.title
+                title: imdb.title,
+                quality: imdb.quality
             )
         } else {
             picked = embed
@@ -617,8 +621,8 @@ enum RexTMDBService {
         let url: String?
     }
 
-    /// TMDB external_ids 拿 IMDb id，再查 IMDb GraphQL 的 primaryVideos，取预告片 MP4 直链
-    private static func imdbTrailerMP4(mediaType: String, id: Int) async -> (url: URL, title: String?)? {
+    /// TMDB external_ids 拿 IMDb id，再查 IMDb GraphQL 的 primaryVideos，取最高清预告片 MP4 直链
+    private static func imdbTrailerMP4(mediaType: String, id: Int) async -> (url: URL, title: String?, quality: String)? {
         guard let extData = try? await request(path: "/3/\(mediaType)/\(id)/external_ids"),
               let ext = try? decode(RexTMDBExternalIDs.self, from: extData),
               let rawIMDb = ext.imdbId?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -662,12 +666,60 @@ enum RexTMDBService {
                     guard let u = URL(string: raw) else { return false }
                     return u.pathExtension.lowercased() == "mp4"
                 }
-            // 同一预告片有低/高清多个 MP4，列表顺序由低到高，取最后一个
-            if let raw = mp4s.last, let url = URL(string: raw) {
-                return (url, node.name?.value)
+            guard !mp4s.isEmpty else { continue }
+            // 新片源文件名带分辨率标记（如 _1080p / _720p / _270p / _480p），且列表末尾往往是 480p，不能直接取最后一个
+            let hinted = mp4s.map { (raw: $0, height: resolutionHeight($0)) }
+            if let best = hinted.max(by: { $0.height < $1.height }), best.height > 0,
+               let url = URL(string: best.raw) {
+                return (url, node.name?.value, "\(best.height)p")
+            }
+            // 老片源文件名无分辨率标记：并发 HEAD 比较 Content-Length，取体积最大（码率最高）的那个
+            let bestIndex = await largestMP4Index(in: mp4s)
+            if let url = URL(string: mp4s[bestIndex]) {
+                return (url, node.name?.value, "最大文件 \(bestIndex + 1)/\(mp4s.count)")
             }
         }
         return nil
+    }
+
+    /// 从 MP4 文件名里解析分辨率标记（270p/480p/720p/1080p/2160p 等），没有则返回 0
+    private static func resolutionHeight(_ raw: String) -> Int {
+        let name = (URL(string: raw)?.lastPathComponent ?? raw).lowercased()
+        for token in ["2160p", "1440p", "1080p", "720p", "540p", "480p", "360p", "270p"] {
+            if name.contains(token) {
+                return Int(token.dropLast()) ?? 0
+            }
+        }
+        return 0
+    }
+
+    /// 文件名无分辨率标记时，并发 HEAD 取 Content-Length 最大的 MP4 下标；全部失败则回退列表最后一个
+    private static func largestMP4Index(in mp4s: [String]) async -> Int {
+        guard mp4s.count > 1 else { return 0 }
+        let sizes = await withTaskGroup(of: (Int, Int64).self) { group -> [(Int, Int64)] in
+            for (idx, raw) in mp4s.enumerated() {
+                guard let url = URL(string: raw) else { continue }
+                group.addTask {
+                    var req = URLRequest(url: url)
+                    req.httpMethod = "HEAD"
+                    req.timeoutInterval = 5
+                    guard let (_, resp) = try? await URLSession.shared.data(for: req),
+                          let http = resp as? HTTPURLResponse,
+                          (200..<300).contains(http.statusCode) else { return (idx, 0) }
+                    return (idx, http.expectedContentLength)
+                }
+            }
+            var out: [(Int, Int64)] = []
+            for await item in group { out.append(item) }
+            return out
+        }
+        let sorted = sizes.sorted { a, b in
+            let sa = max(0, a.1)
+            let sb = max(0, b.1)
+            if sa != sb { return sa > sb }
+            return a.0 > b.0
+        }
+        return sorted.first?.0 ?? (mp4s.count - 1)
     }
 
     // MARK: 图片
