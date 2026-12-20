@@ -187,11 +187,44 @@ struct DetailView: View {
         if !catFallbackEpisodes.isEmpty { return "猫源" }
         if !moduleFallbackEpisodes.isEmpty { return "模块" }
         if item.isSeries { return "本地目录" }
-        return "无"
+        return "正片"
     }
 
-    /// 是否按剧集布局展示（有实际分集才显示「剧集」区块）
+    /// 是否拿到了真实分集（电影为 false）
     private var isSeriesContent: Bool { !episodes.isEmpty }
+
+    /// 电影 / 尚未拿到分集时，也固定展示一张「正片」卡片，封面走 TMDB 背景图 / 海报兜底
+    private var movieSingleEpisode: MediaEpisode {
+        MediaEpisode(
+            id: "\(item.id)-main",
+            number: 1,
+            title: item.title,
+            overview: "",
+            dateLine: item.dateLine,
+            durationMinutes: item.runtimeMinutes,
+            art: item.art,
+            hasResource: false
+        )
+    }
+
+    /// 剧集区块实际渲染的卡片：有分集用分集，没有分集（电影）也出一张正片卡片
+    private var displayEpisodes: [MediaEpisode] {
+        episodes.isEmpty ? [movieSingleEpisode] : episodes
+    }
+
+    private var isMovieCard: Bool { episodes.isEmpty }
+
+    /// 卡片封面兜底：TMDB 分集剧照 → TMDB 背景图 → TMDB 海报 → 本地图
+    private func episodeStillURL(_ ep: MediaEpisode) -> String? {
+        if let still = tmdbInfo(for: ep)?.stillURL, !still.isEmpty { return still }
+        return nil
+    }
+
+    private var episodeFallbackURL: String? {
+        if let b = tmdbBackdropURL?.trimmingCharacters(in: .whitespacesAndNewlines), !b.isEmpty { return b }
+        if let p = tmdbPosterURL?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty { return p }
+        return nil
+    }
 
     /// 片名下方信息行：剧集数优先用实际拿到的分集数（TMDB 最新集数 / 采集线路集数）
     private var detailMetaLine: String {
@@ -322,8 +355,8 @@ struct DetailView: View {
                 tmdbMediaType = mediaType
                 if mediaType == "tv" { tmdbTVId = tmdbID }
             }
+            await loadTMDBDetail(mediaType: mediaType, id: tmdbID)
             if mediaType == "tv" {
-                await loadTMDBDetail(mediaType: mediaType, id: tmdbID)
                 await loadEpisodesIfNeeded()
             }
             return
@@ -378,6 +411,15 @@ struct DetailView: View {
             tmdbCast = cast
             if mediaType == "tv" {
                 tmdbSeasonNumbers = seasonNumbers
+            }
+            // 电影 / 详情页拿到的背景图与海报：保证剧集卡片（正片）有 TMDB 封面可用
+            if let backdrop = RexTMDBService.imageURL(path: detail.backdropPath, size: "w1280"),
+               (tmdbBackdropURL ?? "").isEmpty {
+                tmdbBackdropURL = backdrop
+            }
+            if let poster = RexTMDBService.imageURL(path: detail.posterPath, size: "w500"),
+               (tmdbPosterURL ?? "").isEmpty {
+                tmdbPosterURL = poster
             }
         }
     }
@@ -475,7 +517,7 @@ struct DetailView: View {
         rebuildPanItems()
         widgetLoading = false
         RexLog.info(.module, "详情页模块搜索 \"\(title)\": \(mods.count) 条")
-        RexLog.info(.app, "详情页剧集来源 \"\(title)\": \(episodeSourceLabel) · \(episodes.count) 集（TMDB \(tmdbEpisodes.count) / 猫源 \(catFallbackEpisodes.count) / 模块 \(moduleFallbackEpisodes.count)）")
+        RexLog.info(.app, "详情页剧集来源 \"\(title)\": \(episodeSourceLabel) · \(displayEpisodes.count) 集（TMDB \(tmdbEpisodes.count) / 猫源 \(catFallbackEpisodes.count) / 模块 \(moduleFallbackEpisodes.count)）")
         await playTask
         if Task.isCancelled { return }
         await loadLiveResources(title: title, resources: catResources)
@@ -960,21 +1002,17 @@ struct DetailView: View {
             }
 
             if isSeedPage {
-                if isSeriesContent { episodeSection }
-                playResourcesSection
-                if !hasPlaySectionContent && !isAnyResourceLoading {
-                    emptyState
-                }
-            } else if isSeriesContent {
                 episodeSection
                 playResourcesSection
                 if !hasPlaySectionContent && !isAnyResourceLoading {
                     emptyState
                 }
-                providerRow
             } else {
+                episodeSection
                 playResourcesSection
-                relatedSection
+                if !isSeriesContent {
+                    relatedSection
+                }
                 if !hasPlaySectionContent && !isAnyResourceLoading {
                     emptyState
                 }
@@ -1732,7 +1770,7 @@ struct DetailView: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 12) {
-                        ForEach(episodes) { ep in
+                        ForEach(displayEpisodes) { ep in
                             episodeCard(ep)
                                 .id(ep.id)
                                 .onTapGesture {
@@ -1790,6 +1828,10 @@ struct DetailView: View {
 
     private func handleEpisodeTap(_ ep: MediaEpisode) {
         focusedEpisodeNumber = ep.number
+        if isMovieCard {
+            showToast(episodePlayable(ep) ? "请从下方「播放资源」选择片源播放" : "暂无可播放片源，请从下方「播放资源」选择")
+            return
+        }
         let number = ep.number
         guard let rec = resumeRecord else {
             if episodePlayable(ep) {
@@ -1829,7 +1871,7 @@ struct DetailView: View {
             Text("剧集")
                 .font(.system(size: 19, weight: .bold))
                 .foregroundColor(RexTheme.textPrimary)
-            Text("更新至 \(episodes.count) 集")
+            Text(isMovieCard ? "正片" : "更新至 \(episodes.count) 集")
                 .font(.system(size: 10.5, weight: .bold))
                 .foregroundColor(RexTheme.accentText)
                 .padding(.horizontal, 8)
@@ -1837,46 +1879,48 @@ struct DetailView: View {
                 .background(Capsule().fill(RexTheme.accentText.opacity(0.14)))
                 .padding(.leading, 6)
             Spacer(minLength: 6)
-            Button {
-                showToast("预告片暂无可用资源")
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 9, weight: .bold))
-                    Text("预告片")
-                        .font(.system(size: 11.5, weight: .bold))
+            if !isMovieCard {
+                Button {
+                    showToast("预告片暂无可用资源")
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 9, weight: .bold))
+                        Text("预告片")
+                            .font(.system(size: 11.5, weight: .bold))
+                    }
+                    .foregroundColor(RexTheme.textPrimary.opacity(0.8))
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(Capsule().fill(RexTheme.surfaceStyle(0.78)))
+                    .overlay(Capsule().stroke(RexTheme.hairline(0.85), lineWidth: 1))
                 }
-                .foregroundColor(RexTheme.textPrimary.opacity(0.8))
-                .padding(.horizontal, 10)
-                .frame(height: 26)
-                .background(Capsule().fill(RexTheme.surfaceStyle(0.78)))
-                .overlay(Capsule().stroke(RexTheme.hairline(0.85), lineWidth: 1))
-            }
-            .buttonStyle(RexPressStyle())
-            .padding(.trailing, 2)
+                .buttonStyle(RexPressStyle())
+                .padding(.trailing, 2)
 
-            seasonToolButton("magnifyingglass") {
-                detailSheet = .episodeFinder
-            }
-            seasonToolButton("backward.end.fill") {
-                stepEpisode(-1, proxy: proxy)
-            }
-            seasonToolButton("forward.end.fill") {
-                stepEpisode(1, proxy: proxy)
-            }
-            Menu {
-                Button("跳到第一集") {
-                    scrollToEpisode(number: episodes.first?.number, proxy: proxy)
+                seasonToolButton("magnifyingglass") {
+                    detailSheet = .episodeFinder
                 }
-                Button("跳到最后一集") {
-                    scrollToEpisode(number: episodes.last?.number, proxy: proxy)
+                seasonToolButton("backward.end.fill") {
+                    stepEpisode(-1, proxy: proxy)
                 }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundColor(RexTheme.textSecondary)
-                    .frame(width: 30, height: 30)
-                    .contentShape(Rectangle())
+                seasonToolButton("forward.end.fill") {
+                    stepEpisode(1, proxy: proxy)
+                }
+                Menu {
+                    Button("跳到第一集") {
+                        scrollToEpisode(number: episodes.first?.number, proxy: proxy)
+                    }
+                    Button("跳到最后一集") {
+                        scrollToEpisode(number: episodes.last?.number, proxy: proxy)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
             }
         }
     }
@@ -1928,6 +1972,7 @@ struct DetailView: View {
     }
 
     private func episodeCard(_ ep: MediaEpisode) -> some View {
+        let movie = isMovieCard
         let isCurrent = ep.number == highlightedEpisodeNumber
         let playable = episodePlayable(ep)
         let global = ep.number
@@ -1941,10 +1986,14 @@ struct DetailView: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                DetailEpisodeStill(art: ep.art, url: tmdbInfo(for: ep)?.stillURL)
+                DetailEpisodeStill(
+                    art: ep.art,
+                    url: episodeStillURL(ep),
+                    fallbackURL: episodeFallbackURL
+                )
                     .frame(width: width, height: height)
                     .clipped()
-                    .opacity(playable ? 1 : 0.72)
+                    .opacity(movie ? 1 : (playable ? 1 : 0.72))
                 LinearGradient(
                     colors: [Color.black.opacity(0.0), Color.black.opacity(playable ? 0.5 : 0.3)],
                     startPoint: .center,
@@ -1958,7 +2007,16 @@ struct DetailView: View {
                     .stroke(isCurrent ? Color.white : Color.clear, lineWidth: 2.6)
             )
             .overlay(alignment: .topLeading) {
-                if playable {
+                if movie {
+                    Text("正片")
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 7)
+                        .frame(height: 18)
+                        .background(Capsule().fill(Color.black.opacity(0.46)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 1))
+                        .padding(7)
+                } else if playable {
                     Text("第 \(global) 集")
                         .font(.system(size: 9, weight: .heavy))
                         .foregroundColor(.white)
@@ -1992,7 +2050,7 @@ struct DetailView: View {
             }
             .shadow(color: Color.black.opacity(isCurrent ? 0.32 : 0.16), radius: isCurrent ? 12 : 8, x: 0, y: 6)
 
-            Text(title.isEmpty ? "第\(global)集" : "第\(global)集 \(title)")
+            Text(movie ? item.title : (title.isEmpty ? "第\(global)集" : "第\(global)集 \(title)"))
                 .font(.system(size: 11.5, weight: isCurrent ? .heavy : .bold))
                 .foregroundColor(isCurrent ? RexTheme.accentText : RexTheme.textPrimary)
                 .lineLimit(1)
@@ -2422,11 +2480,19 @@ private struct EpisodeFinderSheet: View {
     }
 }
 
-/// 选集卡片封面：优先 TMDB 分集剧照（still_path），没有 / 加载中 / 失败时显示主图
+/// 选集卡片封面：优先 TMDB 分集剧照（still_path），没有 / 加载失败时回退 TMDB 背景图 / 海报，再回退主图
 private struct DetailEpisodeStill: View {
     let art: String
     let url: String?
+    let fallbackURL: String?
     @State private var image: UIImage?
+
+    private func loadImage(_ raw: String, maxPixel: CGFloat) async -> UIImage? {
+        if let cached = RexRemoteImageCache.shared.image(for: raw, maxPixel: maxPixel) {
+            return cached
+        }
+        return await RexRemoteImageCache.shared.load(raw, maxPixel: maxPixel)
+    }
 
     var body: some View {
         ZStack {
@@ -2437,15 +2503,17 @@ private struct DetailEpisodeStill: View {
                     .scaledToFill()
             }
         }
-        .task(id: url) {
+        .task(id: "\(url ?? "")|\(fallbackURL ?? "")") {
             image = nil
-            guard let raw = url?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return }
-            if let cached = RexRemoteImageCache.shared.image(for: raw, maxPixel: 780) {
-                image = cached
-                return
-            }
-            if let loaded = await RexRemoteImageCache.shared.load(raw, maxPixel: 780), !Task.isCancelled {
-                image = loaded
+            let candidates = [url, fallbackURL]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            for raw in candidates {
+                if Task.isCancelled { return }
+                if let loaded = await loadImage(raw, maxPixel: 780), !Task.isCancelled {
+                    image = loaded
+                    return
+                }
             }
         }
     }
