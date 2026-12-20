@@ -39,6 +39,29 @@ enum RexTitleMatcher {
     }
 }
 
+/// 从集名里解析集数（1 起始）：支持「第80集」「第 80 话」「EP80 / E80」，最后兜底取第一段数字
+enum RexEpisodeNumber {
+    static func parse(_ raw: String) -> Int? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        let patterns = [
+            "第\\s*(\\d{1,4})\\s*[集话期回]",
+            "(?i)\\b(?:EP?|E)\\s*(\\d{1,4})\\b",
+            "(\\d{1,4})"
+        ]
+        for p in patterns {
+            if let regex = try? NSRegularExpression(pattern: p),
+               let m = regex.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)),
+               m.numberOfRanges > 1,
+               let r = Range(m.range(at: 1), in: s),
+               let n = Int(s[r]), n > 0 {
+                return n
+            }
+        }
+        return nil
+    }
+}
+
 extension RexCatalog {
     /// 把猫源 / 模块返回的标题对应到本地目录条目（用于「在看」历史与详情页「继续播放」打通）
     static func matchID(title: String) -> String? {
@@ -159,6 +182,13 @@ struct RexWatchRecord: Codable, Identifiable, Hashable {
 
     var episodeBadge: String {
         episodeName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 当前观看的集数（1 起始）：优先从集名解析（如「第80集」），其次用 episodeIndex + 1
+    var episodeNumber: Int? {
+        if let n = RexEpisodeNumber.parse(episodeName) { return n }
+        if let idx = episodeIndex { return idx + 1 }
+        return nil
     }
 
     var catalogItem: MediaItem? {
@@ -428,6 +458,119 @@ enum RexPlaybackLauncher {
             episodes: catEpisodes,
             replay: replay
         )
+    }
+
+    /// 用观看记录同一片源播放指定集（1 起始）：
+    /// - 当前正在看的集（未看完）直接复用 resumeSpec，保留播放位置；
+    /// - 其他集从 0 开始：猫源列表按集数定位后重新解析，猫源网盘资源则按同一资源重新取剧集；
+    /// - 记录里没有可用片源信息时返回 nil，由界面提示去「播放资源」选择。
+    static func episodeSpec(for record: RexWatchRecord, episodeNumber: Int, mediaIDFallback: String? = nil) async -> RexPlayerSpec? {
+        guard !record.isLive, episodeNumber > 0 else { return nil }
+        let isSameEpisode = record.episodeNumber == episodeNumber
+        if isSameEpisode && !record.isFinished {
+            return await resumeSpec(for: record, mediaIDFallback: mediaIDFallback)
+        }
+
+        let catEpisodes = record.episodes.map { CatSourceEpisode(id: $0.id, name: $0.name, url: $0.url) }
+        let hit = record.hit?.asHit
+        var epName = record.episodeName
+        var epIndex = record.episodeIndex
+        var url = isSameEpisode ? record.streamURL : ""
+        var headers = record.headers
+        var replay: RexReplayDescriptor? = isSameEpisode ? record.replay : nil
+        var resolvedIndex: Int?
+
+        if !catEpisodes.isEmpty {
+            let idx: Int?
+            if isSameEpisode, let saved = record.episodeIndex, catEpisodes.indices.contains(saved) {
+                idx = saved
+            } else if isSameEpisode, let saved = record.episodeIndex, saved + 1 == episodeNumber, catEpisodes.indices.contains(episodeNumber - 1) {
+                idx = episodeNumber - 1
+            } else {
+                idx = episodeIndex(forEpisodeNumber: episodeNumber, in: catEpisodes)
+            }
+            guard let found = idx, catEpisodes.indices.contains(found) else { return nil }
+            resolvedIndex = found
+            epName = catEpisodes[found].name
+            if url.isEmpty { url = catEpisodes[found].url }
+            if url.hasPrefix("catvod|") {
+                guard let hit = hit,
+                      let resolved = await CatSourceService.shared.resolvePlay(hit: hit, episode: catEpisodes[found]),
+                      !resolved.isEmpty else { return nil }
+                url = resolved
+                replay = .vod(hit: hit, episode: catEpisodes[found])
+            } else if !isSameEpisode, replay == nil {
+                // 采集源切集：用保存的 hit 重新生成该集的 replay，便于失效后自动重解析
+                if let hit = hit {
+                    replay = .vod(hit: hit, episode: catEpisodes[found])
+                }
+            }
+        } else if let descriptor = record.replay, descriptor.kind == .catSourceResource, let resource = descriptor.resource {
+            // 猫源网盘 / 采集资源：记录里只有当前集，重新拉一次同一资源的剧集列表，按集数匹配
+            let catResources = RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+            let fetched = await CatSourceResourceService.shared.fetchEpisodes(resource: resource, catResources: catResources)
+            guard let matched = matchResourceEpisode(episodeNumber, in: fetched.episodes) else { return nil }
+            guard let fresh = await RexPlaybackResolver.resolve(.resource(resource, episode: matched)) else { return nil }
+            url = fresh.url
+            headers = fresh.headers.merging(record.headers) { new, _ in new }
+            epName = matched.episodeLabel
+            epIndex = matched.index
+            replay = .resource(resource, episode: matched)
+        } else if isSameEpisode {
+            if url.hasPrefix("catvod|") {
+                guard let hit = hit, let idx = record.episodeIndex, catEpisodes.indices.contains(idx),
+                      let resolved = await CatSourceService.shared.resolvePlay(hit: hit, episode: catEpisodes[idx]),
+                      !resolved.isEmpty else { return nil }
+                url = resolved
+            }
+        } else {
+            return nil
+        }
+
+        let lower = url.lowercased()
+        guard lower.hasPrefix("http") || url.hasPrefix("file://") else { return nil }
+
+        let baseTitle = record.title
+        let displayTitle = epName.isEmpty ? baseTitle : "\(baseTitle) \(epName)"
+        return RexPlayerSpec(
+            url: url,
+            title: displayTitle,
+            mediaTitle: baseTitle,
+            headers: headers,
+            historyKey: record.id,
+            mediaID: record.mediaID ?? mediaIDFallback ?? RexCatalog.matchID(title: baseTitle),
+            coverURL: record.coverURL,
+            episodeName: epName,
+            episodeIndex: resolvedIndex ?? epIndex,
+            sourceName: record.sourceName,
+            startPosition: 0,
+            isLive: false,
+            isLocal: lower.hasPrefix("file://"),
+            hit: hit,
+            episodes: catEpisodes,
+            replay: replay
+        )
+    }
+
+    /// 在片源剧集列表里按集数定位：先匹配集名里的数字，再退化到「第 N 集 → 下标 N-1」
+    static func episodeIndex(forEpisodeNumber number: Int, in episodes: [CatSourceEpisode]) -> Int? {
+        if let idx = episodes.firstIndex(where: { RexEpisodeNumber.parse($0.name) == number }) {
+            return idx
+        }
+        let idx = number - 1
+        return episodes.indices.contains(idx) ? idx : nil
+    }
+
+    /// 在猫源资源剧集列表里按集数定位：先匹配 episodeLabel 里的数字，再退化到「第 N 集 → index == N-1」
+    static func matchResourceEpisode(_ number: Int, in episodes: [CatSourceResourceEpisode]) -> CatSourceResourceEpisode? {
+        if let matched = episodes.first(where: { RexEpisodeNumber.parse($0.episodeLabel) == number }) {
+            return matched
+        }
+        if let matched = episodes.first(where: { $0.index + 1 == number }) {
+            return matched
+        }
+        let idx = number - 1
+        return episodes.indices.contains(idx) ? episodes[idx] : nil
     }
 }
 

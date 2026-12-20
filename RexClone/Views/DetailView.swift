@@ -84,6 +84,7 @@ struct DetailView: View {
         self.isSeedPage = false
         _tmdbBackdropURL = State(initialValue: nil)
         _tmdbPosterURL = State(initialValue: nil)
+        _selectedSeasonIndex = State(initialValue: Self.initialSeasonIndex(for: item))
     }
 
     init(seed: RexDetailSeed) {
@@ -91,6 +92,23 @@ struct DetailView: View {
         self.isSeedPage = true
         _tmdbBackdropURL = State(initialValue: seed.backdropURL.isEmpty ? nil : seed.backdropURL)
         _tmdbPosterURL = State(initialValue: seed.posterURL.isEmpty ? nil : seed.posterURL)
+        _selectedSeasonIndex = State(initialValue: Self.initialSeasonIndex(for: seed.mediaItem))
+    }
+
+    /// 进入详情页时定位到观看记录所在的那一季：继续播放显示第 80 集，选集就默认停在包含第 80 集的那一季
+    private static func initialSeasonIndex(for item: MediaItem) -> Int {
+        guard let rec = RexWatchHistoryStore.shared.latest(mediaID: item.id, title: item.title),
+              !rec.streamURL.isEmpty, !rec.isLive else { return 0 }
+        var number = rec.episodeNumber ?? 0
+        if rec.isFinished { number += 1 }
+        guard number > 0 else { return 0 }
+        let list = RexCatalog.seasons(for: item)
+        var acc = 0
+        for (idx, season) in list.enumerated() {
+            acc += season.episodes.count
+            if number <= acc { return idx }
+        }
+        return max(0, list.count - 1)
     }
 
     @State private var selectedSeasonIndex = 0
@@ -230,7 +248,9 @@ struct DetailView: View {
                 EpisodeFinderSheet(
                     seasonTitle: currentSeason?.name ?? "第1季",
                     episodes: episodes,
-                    currentNumber: highlightedEpisodeNumber
+                    currentNumber: highlightedEpisodeNumber,
+                    episodeOffset: currentSeasonOffset,
+                    hasSource: resumeRecord != nil
                 ) { number in
                     detailSheet = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
@@ -1486,17 +1506,12 @@ struct DetailView: View {
                 seasonHeaderRow(title: title, proxy: proxy)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .top, spacing: 12) {
                         ForEach(episodes) { ep in
                             episodeCard(ep)
                                 .id(ep.id)
                                 .onTapGesture {
-                                    focusedEpisodeNumber = ep.number
-                                    if ep.hasResource {
-                                        showToast("第\(ep.number)集 · 请从下方「播放资源」选择片源播放")
-                                    } else {
-                                        showToast("第\(ep.number)集缺少资源")
-                                    }
+                                    handleEpisodeTap(ep)
                                 }
                         }
                     }
@@ -1506,10 +1521,85 @@ struct DetailView: View {
                 .frame(height: 134)
             }
             .padding(.top, 6)
+            .onAppear {
+                scrollToInitialEpisode(proxy: proxy)
+            }
+            .onChange(of: selectedSeasonIndex) { _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    scrollToInitialEpisode(proxy: proxy)
+                }
+            }
             .onChange(of: pendingScrollEpisode) { value in
                 guard let number = value else { return }
                 scrollToEpisode(number: number, proxy: proxy)
                 pendingScrollEpisode = nil
+            }
+        }
+    }
+
+    /// 首次进入 / 切换季时把当前集滚到可见位置（继续播放的集可能在第 26 张卡）
+    private func scrollToInitialEpisode(proxy: ScrollViewProxy) {
+        guard let ep = episodes.first(where: { $0.number == highlightedEpisodeNumber }) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            proxy.scrollTo(ep.id, anchor: .center)
+        }
+    }
+
+    /// 集数偏移：目录里每季的集号都从 1 开始，界面上显示成全剧连续集号（第 3 季第 26 集 → 第 80 集）
+    private func seasonOffset(_ index: Int) -> Int {
+        guard index > 0 else { return 0 }
+        return seasons.prefix(index).reduce(0) { $0 + $1.episodes.count }
+    }
+
+    private var currentSeasonOffset: Int { seasonOffset(selectedSeasonIndex) }
+
+    private func globalEpisodeNumber(_ ep: MediaEpisode) -> Int {
+        currentSeasonOffset + ep.number
+    }
+
+    /// 观看记录对应的全剧集号；已看完时继续播放会自动切下一集，这里同步 +1
+    private var resumeTargetEpisodeNumber: Int? {
+        guard let rec = resumeRecord, var n = rec.episodeNumber else { return nil }
+        if rec.isFinished { n += 1 }
+        return n
+    }
+
+    /// 有片源可播：目录自带的 hasResource，或已有观看记录（可以沿用同一片源继续/切集播放）
+    private func episodePlayable(_ ep: MediaEpisode) -> Bool {
+        ep.hasResource || resumeRecord != nil
+    }
+
+    private func handleEpisodeTap(_ ep: MediaEpisode) {
+        focusedEpisodeNumber = ep.number
+        let global = globalEpisodeNumber(ep)
+        guard let rec = resumeRecord else {
+            if ep.hasResource {
+                showToast("第\(global)集 · 请从下方「播放资源」选择片源播放")
+            } else {
+                showToast("第\(global)集缺少资源")
+            }
+            return
+        }
+        if resumeTargetEpisodeNumber == global {
+            resumeFromHistory(rec)
+        } else {
+            playEpisodeFromHistory(rec, episodeNumber: global)
+        }
+    }
+
+    /// 点选集卡片：沿用观看记录的同一片源播放该集；当前集保留播放位置，其他集从 0 开始
+    private func playEpisodeFromHistory(_ rec: RexWatchRecord, episodeNumber: Int) {
+        guard resolvingResourceID == nil else { return }
+        resolvingResourceID = "ep-\(episodeNumber)-\(rec.id)"
+        Task {
+            let spec = await RexPlaybackLauncher.episodeSpec(for: rec, episodeNumber: episodeNumber, mediaIDFallback: item.id)
+            await MainActor.run {
+                resolvingResourceID = nil
+                if let spec = spec {
+                    router.push(.playerSpec(spec))
+                } else {
+                    showToast("第\(episodeNumber)集暂无可播放片源，请从下方「播放资源」选择")
+                }
             }
         }
     }
@@ -1604,12 +1694,12 @@ struct DetailView: View {
         .buttonStyle(RexPressStyle())
     }
 
-    /// 默认高亮：观看记录里正在看的那一集；没有记录时取第一集有资源的，再退化到第一集
+    /// 默认高亮：观看记录里正在看的那一集（换算到当前季的本地集号）；没有记录时取第一集有资源的，再退化到第一集
     private var defaultCurrentEpisodeNumber: Int {
-        if let rec = resumeRecord {
-            let digits = rec.episodeBadge.filter { $0.isNumber }
-            if let n = Int(digits), episodes.contains(where: { $0.number == n }) {
-                return n
+        if let n = resumeTargetEpisodeNumber {
+            let local = n - currentSeasonOffset
+            if local >= 1 && episodes.contains(where: { $0.number == local }) {
+                return local
             }
         }
         if let first = episodes.first(where: { $0.hasResource }) {
@@ -1644,6 +1734,8 @@ struct DetailView: View {
 
     private func episodeCard(_ ep: MediaEpisode) -> some View {
         let isCurrent = ep.number == highlightedEpisodeNumber
+        let playable = episodePlayable(ep)
+        let global = globalEpisodeNumber(ep)
         let width: CGFloat = 152
         let height: CGFloat = 86
         return VStack(alignment: .leading, spacing: 0) {
@@ -1656,9 +1748,9 @@ struct DetailView: View {
                 DetailEpisodeStill(art: ep.art, url: seasonStills[ep.number])
                     .frame(width: width, height: height)
                     .clipped()
-                    .opacity(ep.hasResource ? 1 : 0.72)
+                    .opacity(playable ? 1 : 0.72)
                 LinearGradient(
-                    colors: [Color.black.opacity(0.0), Color.black.opacity(ep.hasResource ? 0.5 : 0.3)],
+                    colors: [Color.black.opacity(0.0), Color.black.opacity(playable ? 0.5 : 0.3)],
                     startPoint: .center,
                     endPoint: .bottom
                 )
@@ -1670,8 +1762,8 @@ struct DetailView: View {
                     .stroke(isCurrent ? Color.white : Color.clear, lineWidth: 2.6)
             )
             .overlay(alignment: .topLeading) {
-                if ep.hasResource {
-                    Text("第 \(ep.number) 集")
+                if playable {
+                    Text("第 \(global) 集")
                         .font(.system(size: 9, weight: .heavy))
                         .foregroundColor(.white)
                         .padding(.horizontal, 7)
@@ -1690,7 +1782,7 @@ struct DetailView: View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                if ep.hasResource {
+                if playable {
                     ZStack {
                         Circle().fill(Color.white.opacity(0.95))
                         Image(systemName: "play.fill")
@@ -1704,12 +1796,12 @@ struct DetailView: View {
             }
             .shadow(color: Color.black.opacity(isCurrent ? 0.32 : 0.16), radius: isCurrent ? 12 : 8, x: 0, y: 6)
 
-            Text("第\(ep.number)集 \(ep.title)")
+            Text("第\(global)集 \(ep.title)")
                 .font(.system(size: 11.5, weight: isCurrent ? .heavy : .bold))
                 .foregroundColor(isCurrent ? RexTheme.accentText : RexTheme.textPrimary)
                 .lineLimit(1)
                 .padding(.top, 8)
-            Text(ep.hasResource ? "\(ep.dateLine) · \(ep.durationMinutes) 分钟 · 在线" : "\(ep.dateLine) · \(ep.durationMinutes) 分钟")
+            Text(playable ? "\(ep.dateLine) · \(ep.durationMinutes) 分钟 · 在线" : "\(ep.dateLine) · \(ep.durationMinutes) 分钟")
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundColor(RexTheme.textSecondary)
                 .lineLimit(1)
@@ -2015,17 +2107,28 @@ private struct EpisodeFinderSheet: View {
     let seasonTitle: String
     let episodes: [MediaEpisode]
     let currentNumber: Int
+    var episodeOffset: Int = 0
+    var hasSource: Bool = false
     let onPick: (Int) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+
+    private func displayNumber(_ ep: MediaEpisode) -> Int {
+        episodeOffset + ep.number
+    }
+
+    private func isPlayable(_ ep: MediaEpisode) -> Bool {
+        ep.hasResource || hasSource
+    }
 
     private var filtered: [MediaEpisode] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return episodes }
         let digits = q.filter { $0.isNumber }
         return episodes.filter { ep in
-            if String(ep.number).contains(q) || ep.title.localizedCaseInsensitiveContains(q) { return true }
-            if !digits.isEmpty && String(ep.number).contains(digits) { return true }
+            let shown = String(displayNumber(ep))
+            if shown.contains(q) || ep.title.localizedCaseInsensitiveContains(q) { return true }
+            if !digits.isEmpty && shown.contains(digits) { return true }
             return false
         }
     }
@@ -2070,7 +2173,7 @@ private struct EpisodeFinderSheet: View {
                                 onPick(ep.number)
                             } label: {
                                 HStack(spacing: 10) {
-                                    Text("\(ep.number)")
+                                    Text("\(displayNumber(ep))")
                                         .font(.system(size: 13, weight: .bold))
                                         .foregroundColor(ep.number == currentNumber ? RexTheme.accentText : RexTheme.textSecondary)
                                         .frame(width: 34, alignment: .leading)
@@ -2079,9 +2182,9 @@ private struct EpisodeFinderSheet: View {
                                             .font(.system(size: 14, weight: .semibold))
                                             .foregroundColor(RexTheme.textPrimary)
                                             .lineLimit(1)
-                                        Text("\(ep.dateLine) · \(ep.durationMinutes) 分钟 · \(ep.hasResource ? "在线" : "缺少资源")")
+                                        Text("\(ep.dateLine) · \(ep.durationMinutes) 分钟 · \(isPlayable(ep) ? "在线" : "缺少资源")")
                                             .font(.system(size: 11, weight: .medium))
-                                            .foregroundColor(ep.hasResource ? RexTheme.textSecondary : RexTheme.warning)
+                                            .foregroundColor(isPlayable(ep) ? RexTheme.textSecondary : RexTheme.warning)
                                             .lineLimit(1)
                                     }
                                     Spacer()
