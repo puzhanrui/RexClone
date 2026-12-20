@@ -94,6 +94,7 @@ private struct RexHeroDirectTrailerView: UIViewRepresentable {
         private var outputAttachedItem: AVPlayerItem?
         private weak var playerView: PlayerView?
         private var didDetectLetterbox = false
+        private var sampledFrameCount = 0
 
         init(onReady: @escaping () -> Void, onFailure: @escaping () -> Void) {
             self.onReady = onReady
@@ -170,6 +171,7 @@ private struct RexHeroDirectTrailerView: UIViewRepresentable {
             let itemTime = output.itemTime(forHostTime: CACurrentMediaTime())
             guard output.hasNewPixelBuffer(forItemTime: itemTime),
                   let buffer = output.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil) else { return }
+            sampledFrameCount += 1
             if let fractions = Self.letterboxFractions(from: buffer) {
                 finishDetection(fractions)
             }
@@ -177,12 +179,10 @@ private struct RexHeroDirectTrailerView: UIViewRepresentable {
 
         private func finishDetectionWithFallbackIfNeeded() {
             guard !didFinish, !didDetectLetterbox else { return }
-            // 解码帧已成功取到但一直没有对称黑边时不动画面；完全拿不到帧则按 11% 兜底
-            if outputAttachedItem == nil {
+            // 解码帧已成功取到但一直没识别出对称黑边时继续等待到超时；完全拿不到帧则按常见比例兜底
+            if sampledFrameCount == 0 {
                 RexLog.warn(.app, "预告片黑边检测：3 秒内未取到解码帧，按 12% 兜底裁切")
                 finishDetection((0.12, 0.12))
-            } else {
-                finishDetection(nil)
             }
         }
 
