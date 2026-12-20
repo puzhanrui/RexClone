@@ -99,6 +99,7 @@ struct DetailView: View {
     @State private var liveSitesExpanded = false
     @State private var detailSheet: DetailSheetItem?
     @State private var resolvingResourceID: String?
+    @State private var downloadContext: RexDownloadPickerContext?
 
     private var liked: Bool { personalStore.isFavorite(item.id) }
     private var inWatchlist: Bool { personalStore.isWatchlisted(item.id) }
@@ -177,12 +178,29 @@ struct DetailView: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                             router.push(.widgetItem(hit.widgetURL, hit.item))
                         }
+                    },
+                    onDownloadCat: { res in
+                        detailSheet = nil
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            openResource(res, forDownload: true)
+                        }
                     }
                 )
             case .resourceEpisodes(let res, let episodes):
-                CatSourceEpisodeSheet(resource: res, episodes: episodes, resolvingID: resolvingResourceID) { ep in
-                    playEpisode(res, ep)
-                }
+                CatSourceEpisodeSheet(
+                    resource: res,
+                    episodes: episodes,
+                    resolvingID: resolvingResourceID,
+                    onPick: { ep in
+                        playEpisode(res, ep)
+                    },
+                    onDownload: { ep in
+                        downloadEpisodes(res: res, episodes: [ep])
+                    },
+                    onDownloadAll: {
+                        downloadEpisodes(res: res, episodes: episodes)
+                    }
+                )
             case .collectLines(let hits):
                 CatSourceCollectSheet(hits: hits) { hit in
                     detailSheet = nil
@@ -202,6 +220,17 @@ struct DetailView: View {
                 ResourceLinkWebSheet(title: title, url: url)
             case .panOrder:
                 PanOrderSheet()
+            }
+        }
+        .sheet(item: $downloadContext) { ctx in
+            RexDownloadPickerSheet(context: ctx) { added, skipped in
+                if added > 0 && skipped > 0 {
+                    showToast("已加入下载 \(added) 集，\(skipped) 集已在列表中")
+                } else if added > 0 {
+                    showToast("已加入下载 \(added) 集")
+                } else if skipped > 0 {
+                    showToast("所选剧集已在下载列表中")
+                }
             }
         }
     }
@@ -345,7 +374,7 @@ struct DetailView: View {
 
     /// 点击一条网盘分享：先用源自己的 detail 解析出文件 / 剧集列表；
     /// 多集则弹出选集面板，单文件直接播放，解析失败则打开分享页或提示源返回的原因。
-    private func openResource(_ res: CatSourcePlayResource) {
+    private func openResource(_ res: CatSourcePlayResource, forDownload: Bool = false) {
         guard resolvingResourceID == nil else { return }
         resolvingResourceID = res.id
         Task {
@@ -355,6 +384,14 @@ struct DetailView: View {
             let fetched = await CatSourceResourceService.shared.fetchEpisodes(resource: res, catResources: catResources)
             await MainActor.run {
                 resolvingResourceID = nil
+                if forDownload {
+                    if !fetched.episodes.isEmpty {
+                        downloadContext = makeResourceDownloadContext(res, episodes: fetched.episodes)
+                    } else {
+                        showToast(fetched.message ?? "该资源暂无可下载的剧集")
+                    }
+                    return
+                }
                 if fetched.episodes.count > 1 {
                     detailSheet = .resourceEpisodes(res, fetched.episodes)
                 } else if let first = fetched.episodes.first {
@@ -366,6 +403,97 @@ struct DetailView: View {
                     showToast(fetched.message ?? "该资源暂无法播放")
                 }
             }
+        }
+    }
+
+    // MARK: - 下载（详情页入口）
+
+    private func makeResourceDownloadContext(_ res: CatSourcePlayResource, episodes: [CatSourceResourceEpisode]) -> RexDownloadPickerContext {
+        let cover = !res.pic.isEmpty ? res.pic : bestKnownCoverURL
+        let items: [RexDownloadPickerItem] = episodes.map { ep in
+            let label = ep.episodeLabel.isEmpty ? ep.displayName : ep.episodeLabel
+            return RexDownloadPickerItem(
+                id: ep.id,
+                title: label,
+                subtitle: [ep.displayName, ep.sizeText].filter { !$0.isEmpty && $0 != label }.joined(separator: " · "),
+                episodeName: label,
+                episodeIndex: ep.index,
+                replay: .resource(res, ep)
+            )
+        }
+        let title = res.title.isEmpty ? item.title : res.title
+        let sub = [res.panName, res.sourceName, "共 \(episodes.count) 个文件"].filter { !$0.isEmpty }.joined(separator: " · ")
+        return RexDownloadPickerContext(
+            mediaTitle: item.title,
+            mediaID: item.id,
+            mediaKey: "media:\(item.id)",
+            coverURL: cover,
+            headerTitle: title,
+            headerSubtitle: sub,
+            items: items
+        )
+    }
+
+    private func makeVodDownloadContext(_ hit: CatSourceHit) -> RexDownloadPickerContext {
+        let cover = !hit.pic.isEmpty ? hit.pic : bestKnownCoverURL
+        let items: [RexDownloadPickerItem] = hit.episodes.enumerated().map { idx, ep in
+            RexDownloadPickerItem(
+                id: "\(hit.id)-\(ep.id)-\(idx)",
+                title: ep.name.isEmpty ? "第\(idx + 1)集" : ep.name,
+                subtitle: hit.title,
+                episodeName: ep.name.isEmpty ? "第\(idx + 1)集" : ep.name,
+                episodeIndex: idx,
+                replay: .vod(hit: hit, episode: ep)
+            )
+        }
+        return RexDownloadPickerContext(
+            mediaTitle: item.title,
+            mediaID: item.id,
+            mediaKey: "media:\(item.id)",
+            coverURL: cover,
+            headerTitle: hit.title.isEmpty ? item.title : hit.title,
+            headerSubtitle: "\(hit.sourceName) · 共 \(hit.episodes.count) 集",
+            items: items
+        )
+    }
+
+    /// 从剧集弹层里直接下载单集 / 或打开整部下载选集
+    private func downloadEpisodes(res: CatSourcePlayResource, episodes: [CatSourceResourceEpisode]) {
+        guard !episodes.isEmpty else { return }
+        detailSheet = nil
+        let ctx = makeResourceDownloadContext(res, episodes: episodes)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            downloadContext = ctx
+        }
+    }
+
+    /// 详情页操作行的「下载」按钮：优先用当前筛选出的猫源网盘资源，其次采集接口
+    private func startDownloadFlow() {
+        guard resolvingResourceID == nil else { return }
+        if let res = (filteredPanItems.first(where: { $0.kind == .catSource })?.catResource
+                      ?? panItems.first(where: { $0.kind == .catSource })?.catResource) {
+            openResource(res, forDownload: true)
+            return
+        }
+        if let hit = catHits.first(where: { !$0.episodes.isEmpty }) {
+            downloadContext = makeVodDownloadContext(hit)
+            return
+        }
+        if panItems.isEmpty && catHits.isEmpty {
+            showToast((catLoading || widgetLoading || playResLoading) ? "正在加载资源，请稍候" : "暂无可下载的播放资源")
+        } else if panItems.contains(where: { $0.kind == .module }) {
+            showToast("模块资源暂不支持离线下载，请切换猫源资源")
+        } else {
+            showToast("暂无可下载的播放资源")
+        }
+    }
+
+    private func downloadFromCard(_ item: PlayResourceItem) {
+        switch item.kind {
+        case .catSource:
+            if let res = item.catResource { openResource(res, forDownload: true) }
+        case .module:
+            showToast("模块资源暂不支持离线下载，请切换猫源资源")
         }
     }
 
@@ -408,7 +536,8 @@ struct DetailView: View {
                         sourceName: res.sourceName,
                         startPosition: startPosition,
                         isLive: false,
-                        episodes: []
+                        episodes: [],
+                        replay: .resource(res, episode)
                     )
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                         router.push(.playerSpec(spec))
@@ -694,9 +823,10 @@ struct DetailView: View {
                 showToast(added ? "已收藏" : "已取消收藏")
             }
 
-            circleAction(symbol: "ellipsis") {
-                showToast("更多操作")
+            circleAction(symbol: "arrow.down.circle") {
+                startDownloadFlow()
             }
+            .accessibilityLabel("下载")
         }
     }
 
@@ -861,17 +991,17 @@ struct DetailView: View {
             panChipRow
             panSourceFilterRow
             if let first = filteredPanItems.first {
-                Button {
+                playResourceCard(
+                    first,
+                    totalCount: filteredPanItems.count,
+                    sourceCount: filteredSourceBadges.count,
+                    badges: filteredSourceBadges,
+                    onDownload: { downloadFromCard(first) }
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .onTapGesture {
                     detailSheet = .playResources(filteredPanItems, playSourceFilter)
-                } label: {
-                    playResourceCard(
-                        first,
-                        totalCount: filteredPanItems.count,
-                        sourceCount: filteredSourceBadges.count,
-                        badges: filteredSourceBadges
-                    )
                 }
-                .buttonStyle(RexPressStyle())
                 if playResLoading || widgetLoading {
                     Text("仍在继续搜索其他来源…")
                         .font(.system(size: 11.5, weight: .medium))
@@ -980,7 +1110,8 @@ struct DetailView: View {
         _ first: PlayResourceItem,
         totalCount: Int,
         sourceCount: Int,
-        badges: [(text: String, isModule: Bool)]
+        badges: [(text: String, isModule: Bool)],
+        onDownload: @escaping () -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
@@ -1012,6 +1143,22 @@ struct DetailView: View {
                 }
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 6) {
+                    Button {
+                        onDownload()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.down.circle")
+                                .font(.system(size: 12, weight: .bold))
+                            Text("下载")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .foregroundColor(RexTheme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(Capsule().fill(Color.white.opacity(0.55)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("下载该来源")
                     HStack(spacing: 3) {
                         Text("全部 \(totalCount)")
                             .font(.system(size: 11.5, weight: .semibold))

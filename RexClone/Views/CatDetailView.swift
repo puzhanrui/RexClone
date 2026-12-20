@@ -11,6 +11,8 @@ struct CatDetailView: View {
     @State private var detail: CatSourceHit?
     @State private var didLoad = false
     @State private var isResolving = false
+    @State private var downloadContext: RexDownloadPickerContext?
+    @State private var toast: String?
 
     private var current: CatSourceHit { detail ?? hit }
 
@@ -88,6 +90,54 @@ struct CatDetailView: View {
         .task {
             await loadDetailIfNeeded()
         }
+        .sheet(item: $downloadContext) { ctx in
+            RexDownloadPickerSheet(context: ctx) { added, skipped in
+                if added > 0 {
+                    toast = skipped > 0 ? "已加入下载 \(added) 集，\(skipped) 集已在列表中" : "已加入下载 \(added) 集"
+                } else if skipped > 0 {
+                    toast = "所选剧集已在下载列表中"
+                }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let toast = toast {
+                RexToast(text: toast)
+                    .padding(.bottom, 36)
+                    .onAppear {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                            if self.toast == toast { self.toast = nil }
+                        }
+                    }
+            }
+        }
+    }
+
+    private func openDownloadPicker() {
+        let eps = current.episodes
+        guard !eps.isEmpty else {
+            toast = "暂无可下载的剧集"
+            return
+        }
+        let cover = current.pic.isEmpty ? (matchedMediaID.flatMap { coverStore.url(for: $0) } ?? "") : current.pic
+        let items: [RexDownloadPickerItem] = eps.enumerated().map { idx, ep in
+            RexDownloadPickerItem(
+                id: "\(current.vodID)-\(ep.id)-\(idx)",
+                title: ep.name.isEmpty ? "第\(idx + 1)集" : ep.name,
+                subtitle: current.title,
+                episodeName: ep.name.isEmpty ? "第\(idx + 1)集" : ep.name,
+                episodeIndex: idx,
+                replay: .vod(hit: current, episode: ep)
+            )
+        }
+        downloadContext = RexDownloadPickerContext(
+            mediaTitle: current.title,
+            mediaID: matchedMediaID ?? "",
+            mediaKey: matchedMediaID.map { "media:\($0)" } ?? historyKey,
+            coverURL: cover,
+            headerTitle: current.title,
+            headerSubtitle: "\(current.sourceName) · 共 \(eps.count) 集",
+            items: items
+        )
     }
 
     private func loadDetailIfNeeded() async {
@@ -131,7 +181,7 @@ struct CatDetailView: View {
            !rec.isFinished,
            rec.episodeIndex == index,
            rec.streamURL.lowercased().hasPrefix("http") {
-            pushPlayer(url: rec.streamURL, title: title, index: index, ep: ep, startPosition: rec.position)
+            pushPlayer(url: rec.streamURL, title: title, index: index, ep: ep, startPosition: rec.position, headers: rec.headers, replay: rec.replay)
             return
         }
         if ep.url.hasPrefix("catvod|") {
@@ -151,12 +201,12 @@ struct CatDetailView: View {
         }
     }
 
-    private func pushPlayer(url: String, title: String, index: Int?, ep: CatSourceEpisode, startPosition: Double) {
+    private func pushPlayer(url: String, title: String, index: Int?, ep: CatSourceEpisode, startPosition: Double, headers: [String: String] = [:], replay: RexReplayDescriptor? = nil) {
         let spec = RexPlayerSpec(
             url: url,
             title: title,
             mediaTitle: current.title,
-            headers: [:],
+            headers: headers,
             historyKey: historyKey,
             mediaID: matchedMediaID,
             coverURL: current.pic.isEmpty ? (matchedMediaID.flatMap { coverStore.url(for: $0) } ?? "") : current.pic,
@@ -166,16 +216,35 @@ struct CatDetailView: View {
             startPosition: startPosition,
             isLive: false,
             hit: current,
-            episodes: current.episodes
+            episodes: current.episodes,
+            replay: replay ?? .vod(hit: current, episode: ep)
         )
         router.push(.playerSpec(spec))
     }
 
     private var episodeGrid: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(current.episodes.count > 1 ? "选集" : "播放")
-                .font(.rex(19, .bold))
-                .foregroundColor(RexTheme.textPrimary)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(current.episodes.count > 1 ? "选集" : "播放")
+                    .font(.rex(19, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Spacer(minLength: 0)
+                Button {
+                    openDownloadPicker()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 12, weight: .bold))
+                        Text("下载")
+                            .font(.rex(12.5, .semibold))
+                    }
+                    .foregroundColor(RexTheme.textPrimary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(Capsule().fill(Color.white.opacity(0.6)))
+                }
+                .buttonStyle(.plain)
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
                 ForEach(current.episodes) { ep in
                     Button {

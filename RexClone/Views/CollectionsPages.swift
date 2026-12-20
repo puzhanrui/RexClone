@@ -757,7 +757,7 @@ struct DownloadsView: View {
                         RexActionEmptyCard(
                             symbol: "arrow.down.circle",
                             title: "暂无下载任务",
-                            message: "播放影片时点击右上角的下载按钮，\n即可把影片缓存到本地离线观看",
+                            message: "在影片详情页点击「下载」选择集数，\n或在播放器右上角下载当前集，离线观看",
                             actionTitle: "去发现影片"
                         ) {
                             jumpToDiscover()
@@ -865,14 +865,63 @@ struct DownloadsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private struct DownloadGroup {
+        let key: String
+        let title: String
+        let tasks: [RexDownloadTask]
+    }
+
+    private func groupedTasks(_ tasks: [RexDownloadTask]) -> [DownloadGroup] {
+        let sorted = tasks.sorted { a, b in
+            if a.title != b.title { return a.title.localizedCompare(b.title) == .orderedAscending }
+            let ai = a.episodeIndex ?? Int.max
+            let bi = b.episodeIndex ?? Int.max
+            if ai != bi { return ai < bi }
+            return a.createdAt < b.createdAt
+        }
+        var order: [String] = []
+        var buckets: [String: [RexDownloadTask]] = [:]
+        for t in sorted {
+            let key = t.groupKey
+            if buckets[key] == nil {
+                buckets[key] = []
+                order.append(key)
+            }
+            buckets[key]?.append(t)
+        }
+        return order.compactMap { key in
+            guard let list = buckets[key], let first = list.first else { return nil }
+            return DownloadGroup(key: key, title: first.title, tasks: list)
+        }
+    }
+
     private func sectionView(_ title: String, tasks: [RexDownloadTask]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let groups = groupedTasks(tasks)
+        return VStack(alignment: .leading, spacing: 8) {
             Text("\(title) · \(tasks.count)")
                 .font(.rex(15, .bold))
                 .foregroundColor(RexTheme.textPrimary)
                 .padding(.horizontal, 4)
-            ForEach(tasks) { task in
-                downloadRow(task)
+            ForEach(groups, id: \.key) { group in
+                if groups.count > 1 || group.tasks.count > 1 {
+                    HStack(spacing: 6) {
+                        Text(group.title)
+                            .font(.rex(12.5, .semibold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .lineLimit(1)
+                        if group.tasks.count > 1 {
+                            Text("共 \(group.tasks.count) 集")
+                                .font(.rex(11, .medium))
+                                .foregroundColor(RexTheme.textTertiary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.top, 2)
+                }
+                ForEach(group.tasks) { task in
+                    downloadRow(task)
+                }
             }
         }
     }
@@ -907,8 +956,9 @@ struct DownloadsView: View {
                     .font(.rex(14.5, .semibold))
                     .foregroundColor(RexTheme.textPrimary)
                     .lineLimit(1)
-                if !task.subtitle.isEmpty {
-                    Text(task.subtitle)
+                let epText = (task.episodeName ?? task.subtitle).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !epText.isEmpty && epText != task.title {
+                    Text(epText)
                         .font(.rex(11.5, .medium))
                         .foregroundColor(RexTheme.textSecondary)
                         .lineLimit(1)
@@ -1007,8 +1057,8 @@ struct DownloadsView: View {
             historyKey: key,
             mediaID: task.mediaID,
             coverURL: task.coverURL,
-            episodeName: task.subtitle,
-            episodeIndex: nil,
+            episodeName: task.episodeName ?? task.subtitle,
+            episodeIndex: task.episodeIndex,
             sourceName: "离线下载",
             startPosition: 0,
             isLive: false,

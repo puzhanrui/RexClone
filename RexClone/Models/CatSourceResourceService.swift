@@ -7,7 +7,7 @@ import FoundationNetworking
 #endif
 
 /// 播放资源清晰度分组（对应猫源影片详情里的 4K / 1080P / 其他）
-enum CatSourceQuality: String, CaseIterable, Identifiable, Hashable {
+enum CatSourceQuality: String, CaseIterable, Identifiable, Hashable, Codable {
     case uhd4k = "4K"
     case fhd1080 = "1080P"
     case other = "其他"
@@ -92,7 +92,7 @@ final class CatSourcePanOrderStore: ObservableObject {
 }
 
 /// 从猫源内置搜索站点（盘搜 / TG搜 / 迷影 / 盘迷 …）返回的一条播放资源
-struct CatSourcePlayResource: Identifiable, Hashable {
+struct CatSourcePlayResource: Identifiable, Hashable, Codable {
     let id: String
     let sourceKey: String
     let sourceName: String
@@ -160,7 +160,7 @@ enum CatSourcePlayTarget {
 }
 
 /// 猫源分享里的一个文件 / 剧集（由源 detail 返回的 vod_play_url 解析）
-struct CatSourceResourceEpisode: Identifiable, Hashable {
+struct CatSourceResourceEpisode: Identifiable, Hashable, Codable {
     let id: String
     let index: Int
     let rawName: String

@@ -139,6 +139,8 @@ struct RexWatchRecord: Codable, Identifiable, Hashable {
     var episodes: [RexHistoryEpisode]
     var hit: RexHistoryHit?
     var isLive: Bool
+    /// 猫源资源 / 采集接口的重新解析信息（续播与下载时用来刷新临时地址）
+    var replay: RexReplayDescriptor? = nil
 
     var progress: Double {
         guard duration > 1 else { return 0 }
@@ -327,6 +329,8 @@ struct RexPlayerSpec: Equatable {
     var isLocal: Bool = false
     var hit: CatSourceHit? = nil
     var episodes: [CatSourceEpisode] = []
+    /// 猫源资源重新解析信息（地址失效时可自动重新解析）
+    var replay: RexReplayDescriptor? = nil
 
     /// 历史记录主键：显式 key > 目录条目 mediaID > 标题归一化
     var resolvedHistoryKey: String? {
@@ -348,12 +352,17 @@ struct RexPlayerSpec: Equatable {
 // MARK: - 续播入口
 
 enum RexPlaybackLauncher {
-    /// 由观看记录生成续播参数（自动处理「已看完 → 下一集」与猫源 catvod 地址重解析）
+    /// 由观看记录生成续播参数：
+    /// - 已看完自动切下一集；
+    /// - 猫源 catvod 地址重新解析；
+    /// - 猫源网盘/采集资源的本地代理地址（127.0.0.1）失效时自动重新解析，解析不出来返回 nil 由界面提示
     static func resumeSpec(for record: RexWatchRecord, mediaIDFallback: String? = nil) async -> RexPlayerSpec? {
         guard !record.isLive else { return nil }
         var epIndex = record.episodeIndex
         var epName = record.episodeName
         var url = record.streamURL
+        var headers = record.headers
+        var replay = record.replay
         var start = record.isFinished ? 0 : record.position
         let historyEpisodes = record.episodes
         let catEpisodes = historyEpisodes.map { CatSourceEpisode(id: $0.id, name: $0.name, url: $0.url) }
@@ -365,15 +374,37 @@ enum RexPlaybackLauncher {
             epName = next.name
             url = next.url
             start = 0
+            // 切到下一集后，若保存的 replay 还是上一集的，则不再适用
+            replay = nil
         }
-        guard !url.isEmpty else { return nil }
 
+        // 1. catvod 占位地址：解析当前集
         if url.hasPrefix("catvod|") {
             guard let hit = hit, let idx = epIndex, catEpisodes.indices.contains(idx),
                   let resolved = await CatSourceService.shared.resolvePlay(hit: hit, episode: catEpisodes[idx]),
                   !resolved.isEmpty else { return nil }
             url = resolved
         }
+
+        // 2. 猫源资源 / 普通地址：本地代理地址或探测失败时，用 replay 重新解析
+        if let descriptor = replay {
+            let local = RexStreamProbe.isLocalHost(url)
+            let reachable = local ? false : await RexStreamProbe.isReachable(url, headers: headers)
+            if !reachable {
+                if let fresh = await RexPlaybackResolver.resolve(descriptor) {
+                    url = fresh.url
+                    headers = fresh.headers.merging(headers) { new, _ in new }
+                    replay = descriptor
+                    RexLog.info(.app, "续播重新解析地址成功：\(descriptor.displayKey)")
+                } else if local || url.isEmpty {
+                    RexLog.warn(.app, "续播重新解析失败：\(descriptor.displayKey)")
+                    return nil
+                } else {
+                    replay = nil
+                }
+            }
+        }
+
         let lower = url.lowercased()
         guard lower.hasPrefix("http") || url.hasPrefix("file://") else { return nil }
 
@@ -383,7 +414,7 @@ enum RexPlaybackLauncher {
             url: url,
             title: displayTitle,
             mediaTitle: baseTitle,
-            headers: record.headers,
+            headers: headers,
             historyKey: record.id,
             mediaID: record.mediaID ?? mediaIDFallback ?? RexCatalog.matchID(title: baseTitle),
             coverURL: record.coverURL,
@@ -394,11 +425,11 @@ enum RexPlaybackLauncher {
             isLive: false,
             isLocal: lower.hasPrefix("file://"),
             hit: hit,
-            episodes: catEpisodes
+            episodes: catEpisodes,
+            replay: replay
         )
     }
 }
-
 
 // MARK: - 目录条目的真实封面缓存
 

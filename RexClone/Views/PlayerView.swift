@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AVFoundation
 import AVKit
 import UIKit
@@ -318,6 +319,28 @@ private enum PlayerHud {
 
 // MARK: - 播放器
 
+/// 监听 AVPlayerItem 状态：加载失败时主动上报，避免只看到转圈没有任何提示
+private final class RexPlayerItemMonitor: ObservableObject {
+    private var statusObservation: NSKeyValueObservation?
+    private var onFailed: ((String) -> Void)?
+
+    func observe(_ item: AVPlayerItem, onFailed: @escaping (String) -> Void) {
+        statusObservation?.invalidate()
+        self.onFailed = onFailed
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+            guard observed.status == .failed else { return }
+            let message = observed.error?.localizedDescription ?? "视频加载失败"
+            DispatchQueue.main.async { self?.onFailed?(message) }
+        }
+    }
+
+    func clear() {
+        statusObservation?.invalidate()
+        statusObservation = nil
+        onFailed = nil
+    }
+}
+
 struct PlayerView: View {
     let spec: RexPlayerSpec
 
@@ -350,7 +373,7 @@ struct PlayerView: View {
 
     private var urlString: String { spec.url }
     private var title: String { spec.title }
-    private var headers: [String: String] { spec.headers }
+    private var headers: [String: String] { activeHeaders }
     private var hit: CatSourceHit? { spec.hit }
     private var episodes: [CatSourceEpisode] { spec.episodes }
     private var episodeIndex: Int? { spec.episodeIndex }
@@ -359,6 +382,13 @@ struct PlayerView: View {
     @State private var currentIndex: Int?
     @State private var currentTitle: String = ""
     @State private var loadFailed = false
+    @State private var failureMessage: String?
+    @State private var activeHeaders: [String: String] = [:]
+    @State private var activeReplay: RexReplayDescriptor?
+    @State private var isResolvingStream = false
+    @State private var loadToken = UUID()
+    @State private var stallSince: Date?
+    @StateObject private var itemMonitor = RexPlayerItemMonitor()
     @State private var isResolvingEpisode = false
 
     @State private var controlsVisible = true
@@ -441,7 +471,7 @@ struct PlayerView: View {
 
             if loadFailed {
                 failureOverlay
-            } else if player == nil {
+            } else if player == nil || isResolvingStream {
                 loadingOverlay
             }
 
@@ -542,6 +572,9 @@ struct PlayerView: View {
                   item === player?.currentItem else { return }
             showNotice("播放中断，请检查网络")
         }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+            playbackWatchdogTick()
+        }
         .task(id: lastInteraction) {
             guard controlsVisible, isPlaying else { return }
             try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -562,30 +595,75 @@ struct PlayerView: View {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 28))
                 .foregroundColor(.white.opacity(0.75))
-            Text("无法播放该地址")
-                .font(.rex(14, .medium))
-                .foregroundColor(.white.opacity(0.85))
-            Button {
-                router.pop()
-            } label: {
-                Text("返回")
-                    .font(.rex(14, .semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 22)
-                    .frame(height: 36)
-                    .background(Capsule().fill(Color.white.opacity(0.18)))
+            Text(failureMessage ?? "无法播放该地址")
+                .font(.rex(14.5, .semibold))
+                .foregroundColor(.white.opacity(0.92))
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .padding(.horizontal, 30)
+            if canReplayFromSource {
+                Text("片源地址可能已失效，可点「重新解析」刷新地址")
+                    .font(.rex(12, .regular))
+                    .foregroundColor(.white.opacity(0.62))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
             }
-            .buttonStyle(.plain)
+            HStack(spacing: 10) {
+                if canReplayFromSource {
+                    Button {
+                        retryFromReplay()
+                    } label: {
+                        Text("重新解析")
+                            .font(.rex(14, .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 18)
+                            .frame(height: 38)
+                            .background(Capsule().fill(Color.white.opacity(0.26)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    retryLoad()
+                } label: {
+                    Text("重试")
+                        .font(.rex(14, .semibold))
+                        .foregroundColor(.black.opacity(0.86))
+                        .padding(.horizontal, 20)
+                        .frame(height: 38)
+                        .background(Capsule().fill(Color.white.opacity(0.82)))
+                }
+                .buttonStyle(.plain)
+                Button {
+                    router.pop()
+                } label: {
+                    Text("返回")
+                        .font(.rex(14, .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 18)
+                        .frame(height: 38)
+                        .background(Capsule().fill(Color.white.opacity(0.18)))
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
     private var loadingOverlay: some View {
         VStack(spacing: 10) {
             ProgressView().tint(.white)
-            Text("正在加载…")
+            Text(isResolvingStream ? "正在解析播放地址…" : "正在加载…")
                 .font(.rex(13.5, .medium))
                 .foregroundColor(.white.opacity(0.8))
         }
+    }
+
+    private var canReplayFromSource: Bool {
+        guard !spec.isLive else { return false }
+        if activeReplay != nil { return true }
+        if let idx = currentIndex ?? spec.episodeIndex, episodes.indices.contains(idx), episodes[idx].url.hasPrefix("catvod|"), spec.hit != nil {
+            return true
+        }
+        return false
     }
 
     private var lockedOverlay: some View {
@@ -1364,13 +1442,32 @@ struct PlayerView: View {
         currentIndex = episodeIndex
         currentTitle = title
         currentStreamURL = urlString
+        activeHeaders = spec.headers
+        activeReplay = spec.replay
         rate = settings.defaultSpeed
         brightnessBeforePlayer = UIScreen.main.brightness
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
         let start = settings.playFromStart ? 0 : spec.startPosition
-        load(urlString: urlString, title: title, startAt: start)
         surface.updateAutoStart(settings.autoPiP)
+        // 猫源资源的 127.0.0.1 临时地址：起播前先重新解析，避免拿着失效端口一直转圈
+        if let replay = activeReplay, RexStreamProbe.isLocalHost(urlString) {
+            isResolvingStream = true
+            Task {
+                let fresh = await RexPlaybackResolver.resolve(replay)
+                await MainActor.run {
+                    isResolvingStream = false
+                    if let fresh = fresh {
+                        activeHeaders = fresh.headers
+                        load(urlString: fresh.url, title: title, startAt: start)
+                    } else {
+                        failWith("播放地址已失效，无法重新解析")
+                    }
+                }
+            }
+            return
+        }
+        load(urlString: urlString, title: title, startAt: start)
     }
 
     private func load(urlString raw: String, title: String, startAt: Double = 0) {
@@ -1378,11 +1475,13 @@ struct PlayerView: View {
         guard !trimmed.isEmpty, let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" || (scheme == "file" && spec.isLocal) else {
-            loadFailed = true
+            failWith("播放地址无效")
             RexLog.warn(.app, "播放地址无效: \(trimmed.prefix(80))")
             return
         }
         loadFailed = false
+        failureMessage = nil
+        stallSince = nil
 
         let asset: AVAsset
         if preloadedURL == trimmed, let cached = preloadedAsset {
@@ -1409,6 +1508,9 @@ struct PlayerView: View {
             attachTimeObserver(to: p)
         }
         p.replaceCurrentItem(with: item)
+        itemMonitor.observe(item) { message in
+            handlePlaybackFailure(message)
+        }
         currentStreamURL = trimmed
         currentTime = max(0, startAt)
         duration = 0
@@ -1430,6 +1532,21 @@ struct PlayerView: View {
         // 记录当前播放的集数 / 起始进度，保证「在看」「继续播放」立刻能反映
         persistProgress(force: true)
         RexLog.info(.app, "开始播放 \(title) · \(url.host ?? "") \(headers.isEmpty ? "" : "带请求头")")
+        scheduleLoadTimeout(trimmed: trimmed, token: UUID())
+    }
+
+    /// 12 秒内仍未进入可播放状态：判定为加载超时，显示错误面板而不是无限转圈
+    private func scheduleLoadTimeout(trimmed: String, token: UUID) {
+        loadToken = token
+        Task {
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard loadToken == token, !loadFailed else { return }
+                guard let p = player, p.currentItem?.status != .readyToPlay else { return }
+                handlePlaybackFailure(RexStreamProbe.isLocalHost(trimmed) ? "播放地址已失效，加载超时" : "加载超时，请检查网络或重新解析")
+            }
+        }
     }
 
     private func attachTimeObserver(to p: AVPlayer) {
@@ -1609,7 +1726,10 @@ struct PlayerView: View {
                 let resolved = await CatSourceService.shared.resolvePlay(hit: hit, episode: ep)
                 await MainActor.run {
                     isResolvingEpisode = false
-                    guard let resolved = resolved else { return }
+                    guard let resolved = resolved else {
+                        showNotice("分集地址解析失败，请重试")
+                        return
+                    }
                     currentIndex = index
                     currentTitle = nextTitle
                     load(urlString: resolved, title: nextTitle)
@@ -1619,6 +1739,117 @@ struct PlayerView: View {
             currentIndex = index
             currentTitle = nextTitle
             load(urlString: ep.url, title: nextTitle)
+        }
+    }
+
+    // MARK: - 播放失败处理
+
+    private func failWith(_ message: String) {
+        loadFailed = true
+        failureMessage = message
+        isBuffering = false
+        isPlaying = false
+        showControls()
+    }
+
+    private func handlePlaybackFailure(_ message: String) {
+        guard !loadFailed else { return }
+        if spec.isLive {
+            showNotice("播放中断：\(message)")
+            return
+        }
+        let friendly = Self.friendlyFailureMessage(message)
+        player?.pause()
+        itemMonitor.clear()
+        isBuffering = false
+        stallSince = nil
+        persistProgress(force: true)
+        failWith(friendly)
+        RexLog.warn(.app, "播放失败 \(currentTitle)：\(friendly) · \(currentStreamURL)")
+    }
+
+    private static func friendlyFailureMessage(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        if lower.contains("timed out") || lower.contains("timeout") { return "加载超时，请检查网络或重新解析" }
+        if lower.contains("offline") || lower.contains("internet") { return "网络不可用，请检查网络连接" }
+        if lower.contains("cannot connect") || lower.contains("could not connect") || lower.contains("connection refused") { return "连接失败，播放地址可能已失效" }
+        if lower.contains("not found") || lower.contains("404") { return "视频地址不存在（404），可能已失效" }
+        if lower.contains("403") || lower.contains("forbidden") { return "视频地址被拒绝访问（403），可能已过期" }
+        return raw.isEmpty ? "视频加载失败" : raw
+    }
+
+    private func playbackWatchdogTick() {
+        guard !loadFailed, let p = player else { return }
+        if let item = p.currentItem, item.status == .failed {
+            let raw = item.error?.localizedDescription ?? "视频加载失败"
+            handlePlaybackFailure(raw)
+            return
+        }
+        let waiting = p.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        if waiting && isPlaying {
+            if let since = stallSince {
+                if Date().timeIntervalSince(since) > 14, currentTime > 0.5 || duration > 1 {
+                    handlePlaybackFailure("播放卡住了，请重试或重新解析")
+                }
+            } else {
+                stallSince = Date()
+            }
+        } else if !waiting {
+            stallSince = nil
+        }
+    }
+
+    private func retryLoad() {
+        guard !isResolvingStream else { return }
+        if RexStreamProbe.isLocalHost(currentStreamURL), canReplayFromSource {
+            retryFromReplay()
+            return
+        }
+        let start = currentTime > 1 ? currentTime : spec.startPosition
+        let target = currentStreamURL.isEmpty ? urlString : currentStreamURL
+        load(urlString: target, title: currentTitle.isEmpty ? title : currentTitle, startAt: start)
+    }
+
+    private var currentEpisodeURLIsCatVod: Bool {
+        if let idx = currentIndex ?? spec.episodeIndex, episodes.indices.contains(idx) {
+            return episodes[idx].url.hasPrefix("catvod|")
+        }
+        return false
+    }
+
+    private func retryFromReplay() {
+        guard !isResolvingStream else { return }
+        guard canReplayFromSource else {
+            retryLoad()
+            return
+        }
+        isResolvingStream = true
+        loadFailed = false
+        failureMessage = nil
+        stallSince = nil
+        let resumeAt = currentTime > 1 ? currentTime : spec.startPosition
+        let replay = activeReplay
+        let hit = spec.hit
+        let idx = currentIndex ?? spec.episodeIndex
+        let catEp = idx.flatMap { episodes.indices.contains($0) ? episodes[$0] : nil }
+        Task {
+            var fresh: (url: String, headers: [String: String])?
+            if let replay = replay {
+                fresh = await RexPlaybackResolver.resolve(replay)
+            } else if let hit = hit, let ep = catEp, ep.url.hasPrefix("catvod|"),
+                      let resolved = await CatSourceService.shared.resolvePlay(hit: hit, episode: ep) {
+                fresh = (resolved, [:])
+            }
+            await MainActor.run {
+                isResolvingStream = false
+                if let fresh = fresh {
+                    if replay == nil { activeHeaders = fresh.headers }
+                    else { activeHeaders = activeHeaders.merging(fresh.headers) { _, new in new } }
+                    load(urlString: fresh.url, title: currentTitle.isEmpty ? title : currentTitle, startAt: resumeAt)
+                } else {
+                    failWith("重新解析失败，片源可能已不可用")
+                }
+            }
         }
     }
 
@@ -1653,35 +1884,61 @@ struct PlayerView: View {
             episodeIndex: currentIndex ?? spec.episodeIndex,
             coverURL: spec.coverURL ?? "",
             streamURL: currentStreamURL.isEmpty ? urlString : currentStreamURL,
-            headers: spec.headers,
+            headers: activeHeaders,
             position: pos,
             duration: effectiveDuration,
             sourceName: spec.sourceName ?? "",
             updatedAt: Date(),
             episodes: eps,
             hit: spec.hit.map { RexHistoryHit($0) },
-            isLive: false
+            isLive: false,
+            replay: activeReplay
         )
         RexWatchHistoryStore.shared.record(record)
     }
 
     private var canDownloadCurrent: Bool {
         guard !spec.isLive, !spec.isLocal else { return false }
+        if activeReplay != nil { return true }
         let lower = currentStreamURL.lowercased()
         return lower.hasPrefix("http://") || lower.hasPrefix("https://")
     }
 
     private func enqueueDownload() {
         let url = currentStreamURL.isEmpty ? urlString : currentStreamURL
+        let epName = currentEpisodeName
+        let idx = currentIndex ?? spec.episodeIndex
+        let group = spec.mediaID.map { "media:\($0)" } ?? spec.resolvedHistoryKey ?? "title:\(RexTitleMatcher.normalize(spec.resolvedMediaTitle))"
+        let epKey = idx.map { "ep:\($0)|\(epName)" } ?? epName
+        if let existing = RexDownloadManager.shared.task(forGroup: group, episodeKey: epKey) {
+            switch existing.state {
+            case .completed:
+                showNotice("本集已下载完成")
+            case .paused, .failed:
+                RexDownloadManager.shared.resume(existing.id)
+                showNotice("继续下载 \(epName)")
+            default:
+                showNotice("本集下载中 \(Int(existing.progress * 100))%")
+            }
+            return
+        }
         let added = RexDownloadManager.shared.enqueue(
             title: spec.resolvedMediaTitle,
-            subtitle: currentEpisodeName,
+            subtitle: epName,
             coverURL: spec.coverURL ?? "",
             sourceURL: url,
-            headers: spec.headers,
-            mediaID: spec.mediaID
+            headers: activeHeaders,
+            mediaID: spec.mediaID,
+            mediaKey: group,
+            episodeIndex: idx,
+            episodeName: epName,
+            replay: activeReplay
         )
-        showNotice(added ? "已加入下载列表" : "已在下载列表中")
+        if added {
+            showNotice(epName.isEmpty ? "已加入下载" : "\(epName) 已加入下载")
+        } else {
+            showNotice("已在下载列表中")
+        }
     }
 
     private func captureSnapshot() {

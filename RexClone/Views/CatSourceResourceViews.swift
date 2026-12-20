@@ -268,6 +268,8 @@ struct CatSourceEpisodeSheet: View {
     let episodes: [CatSourceResourceEpisode]
     let resolvingID: String?
     let onPick: (CatSourceResourceEpisode) -> Void
+    let onDownload: ((CatSourceResourceEpisode) -> Void)?
+    let onDownloadAll: (() -> Void)?
 
     @Environment(\.presentationMode) private var presentationMode
     @State private var mediaKind: MediaKind = .video
@@ -323,13 +325,29 @@ struct CatSourceEpisodeSheet: View {
                     ScrollView(showsIndicators: false) {
                         LazyVStack(spacing: 10) {
                             ForEach(visibleEpisodes) { ep in
-                                Button {
-                                    onPick(ep)
-                                } label: {
-                                    episodeRow(ep)
+                                HStack(spacing: 8) {
+                                    Button {
+                                        onPick(ep)
+                                    } label: {
+                                        episodeRow(ep)
+                                    }
+                                    .buttonStyle(RexPressStyle())
+                                    .disabled(resolvingID != nil)
+                                    if let onDownload = onDownload {
+                                        Button {
+                                            onDownload(ep)
+                                        } label: {
+                                            Image(systemName: "arrow.down.circle")
+                                                .font(.system(size: 20, weight: .semibold))
+                                                .foregroundColor(RexTheme.textPrimary.opacity(0.82))
+                                                .frame(width: 42, height: 42)
+                                                .background(Circle().fill(Color.white.opacity(0.42)))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(resolvingID != nil)
+                                        .accessibilityLabel("下载本集")
+                                    }
                                 }
-                                .buttonStyle(RexPressStyle())
-                                .disabled(resolvingID != nil)
                             }
                             Spacer(minLength: 12)
                         }
@@ -368,6 +386,24 @@ struct CatSourceEpisodeSheet: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            if let onDownloadAll = onDownloadAll, !visibleEpisodes.isEmpty {
+                Button {
+                    onDownloadAll()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 12, weight: .bold))
+                        Text("下载")
+                            .font(.rex(12.5, .semibold))
+                    }
+                    .foregroundColor(RexTheme.textPrimary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 32)
+                    .background(Capsule().fill(Color.white.opacity(0.46)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("下载本资源剧集")
+            }
             Button {
                 presentationMode.wrappedValue.dismiss()
             } label: {
@@ -738,6 +774,7 @@ struct PlayResourceListSheet: View {
     let resolvingID: String?
     let onPickCat: (CatSourcePlayResource) -> Void
     let onPickModule: (RexWidgetSearchHit) -> Void
+    let onDownloadCat: ((CatSourcePlayResource) -> Void)?
 
     @Environment(\.presentationMode) private var presentationMode
     @State private var sourceFilter: PlayPanSourceFilter
@@ -749,12 +786,14 @@ struct PlayResourceListSheet: View {
         initialSourceFilter: PlayPanSourceFilter = .all,
         resolvingID: String?,
         onPickCat: @escaping (CatSourcePlayResource) -> Void,
-        onPickModule: @escaping (RexWidgetSearchHit) -> Void
+        onPickModule: @escaping (RexWidgetSearchHit) -> Void,
+        onDownloadCat: ((CatSourcePlayResource) -> Void)? = nil
     ) {
         self.items = items
         self.resolvingID = resolvingID
         self.onPickCat = onPickCat
         self.onPickModule = onPickModule
+        self.onDownloadCat = onDownloadCat
         _sourceFilter = State(initialValue: initialSourceFilter)
     }
 
@@ -844,13 +883,29 @@ struct PlayResourceListSheet: View {
                                 .padding(.top, 4)
                                 .padding(.leading, 4)
                                 ForEach(entry.items) { res in
-                                    Button {
-                                        pick(res)
-                                    } label: {
-                                        resourceRow(res)
+                                    HStack(spacing: 8) {
+                                        Button {
+                                            pick(res)
+                                        } label: {
+                                            resourceRow(res)
+                                        }
+                                        .buttonStyle(RexPressStyle())
+                                        .disabled(resolvingID != nil)
+                                        if let cat = res.catResource, let onDownloadCat = onDownloadCat {
+                                            Button {
+                                                onDownloadCat(cat)
+                                            } label: {
+                                                Image(systemName: "arrow.down.circle")
+                                                    .font(.system(size: 21, weight: .semibold))
+                                                    .foregroundColor(RexTheme.textPrimary.opacity(0.82))
+                                                    .frame(width: 42, height: 42)
+                                                    .background(Circle().fill(Color.white.opacity(0.42)))
+                                            }
+                                            .buttonStyle(.plain)
+                                            .disabled(resolvingID != nil)
+                                            .accessibilityLabel("下载该来源")
+                                        }
                                     }
-                                    .buttonStyle(RexPressStyle())
-                                    .disabled(resolvingID != nil)
                                 }
                             }
                             Spacer(minLength: 12)
