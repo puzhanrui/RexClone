@@ -107,11 +107,7 @@ struct RexDockBar: View {
     @State private var suppressDiscoverTap = false
 
     private var selectedFill: Color {
-        dark ? Color.white.opacity(0.16) : Color(hex: 0xDEDDE4)
-    }
-
-    private var capsuleFill: Color {
-        dark ? Color.white.opacity(0.10) : Color.white.opacity(0.86)
+        dark ? Color.white.opacity(0.16) : Color.white.opacity(0.36)
     }
 
     var body: some View {
@@ -132,8 +128,18 @@ struct RexDockBar: View {
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
-        .background(Capsule().fill(capsuleFill))
-        .overlay(Capsule().stroke(Color.white.opacity(dark ? 0.12 : 0.7), lineWidth: 1))
+        .background(
+            RexGlassBackground(
+                dark: dark,
+                cornerRadius: 999,
+                tintOpacity: dark ? 0.11 : 0.14,
+                highlightOpacity: dark ? 0.26 : 0.84,
+                shadowOpacity: dark ? 0.42 : 0.16,
+                shadowRadius: 14,
+                shadowOffsetY: 8
+            )
+        )
+        .overlay(Capsule().stroke(Color.white.opacity(dark ? 0.28 : 0.46), lineWidth: 1))
         .padding(.horizontal, 22)
         .padding(.bottom, 6)
     }
@@ -442,5 +448,123 @@ struct PosterCard: View {
             }
         }
         .frame(width: width, alignment: .leading)
+    }
+}
+
+
+// MARK: - Glass background (real backdrop blur)
+
+/// 真毛玻璃背景：UIVisualEffectView 背景模糊 + 低浓度底色 + 顶部 1px 内高光
+/// 用于底部 Dock 胶囊与长按菜单卡片；浅色 / 深色分别用 ultraThinMaterial 的亮 / 暗变体
+struct RexGlassBackground: UIViewRepresentable {
+    var dark: Bool
+    var cornerRadius: CGFloat = 28
+    var tintOpacity: Double
+    var highlightOpacity: Double = 0.26
+    var shadowOpacity: Double = 0
+    var shadowRadius: CGFloat = 0
+    var shadowOffsetY: CGFloat = 0
+
+    func makeUIView(context: Context) -> RexGlassUIView {
+        let view = RexGlassUIView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: RexGlassUIView, context: Context) {
+        uiView.apply(
+            dark: dark,
+            cornerRadius: cornerRadius,
+            tintOpacity: tintOpacity,
+            highlightOpacity: highlightOpacity,
+            shadowOpacity: shadowOpacity,
+            shadowRadius: shadowRadius,
+            shadowOffsetY: shadowOffsetY
+        )
+    }
+}
+
+final class RexGlassUIView: UIView {
+    private let container = UIView()
+    private let blurView = UIVisualEffectView(effect: nil)
+    private let tintView = UIView()
+    private let sheenView = UIView()
+    private var appliedDark: Bool?
+    private var appliedRadius: CGFloat = -1
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        clipsToBounds = false
+        layer.shadowColor = UIColor.black.cgColor
+
+        container.isUserInteractionEnabled = false
+        container.clipsToBounds = true
+        container.layer.cornerCurve = .continuous
+        addSubview(container)
+
+        blurView.isUserInteractionEnabled = false
+        blurView.clipsToBounds = true
+        container.addSubview(blurView)
+
+        tintView.isUserInteractionEnabled = false
+        tintView.clipsToBounds = true
+        tintView.layer.cornerCurve = .continuous
+        container.addSubview(tintView)
+
+        sheenView.isUserInteractionEnabled = false
+        container.addSubview(sheenView)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func apply(
+        dark: Bool,
+        cornerRadius: CGFloat,
+        tintOpacity: Double,
+        highlightOpacity: Double,
+        shadowOpacity: Double,
+        shadowRadius: CGFloat,
+        shadowOffsetY: CGFloat
+    ) {
+        if appliedDark != dark {
+            appliedDark = dark
+            blurView.effect = UIBlurEffect(style: dark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight)
+        }
+        if appliedRadius != cornerRadius {
+            appliedRadius = cornerRadius
+            container.layer.cornerRadius = cornerRadius
+            blurView.layer.cornerRadius = cornerRadius
+            blurView.layer.cornerCurve = .continuous
+            tintView.layer.cornerRadius = cornerRadius
+        }
+        tintView.backgroundColor = dark
+            ? UIColor(red: 18.0 / 255.0, green: 16.0 / 255.0, blue: 26.0 / 255.0, alpha: CGFloat(tintOpacity))
+            : UIColor.white.withAlphaComponent(CGFloat(tintOpacity))
+        sheenView.backgroundColor = UIColor.white.withAlphaComponent(CGFloat(highlightOpacity))
+        sheenView.isHidden = highlightOpacity <= 0.01
+
+        layer.shadowOpacity = Float(shadowOpacity)
+        layer.shadowRadius = shadowRadius
+        layer.shadowOffset = CGSize(width: 0, height: shadowOffsetY)
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        container.frame = bounds
+        blurView.frame = container.bounds
+        tintView.frame = container.bounds
+        sheenView.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: 1)
+        if layer.shadowOpacity > 0 {
+            let radius = min(appliedRadius, min(bounds.width, bounds.height) / 2)
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: max(0, radius)).cgPath
+        } else {
+            layer.shadowPath = nil
+        }
+        CATransaction.commit()
     }
 }

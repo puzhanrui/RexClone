@@ -12,6 +12,7 @@ struct RexDockMenuOverlay: View {
     @ObservedObject private var personalStore = RexPersonalStore.shared
     @ObservedObject private var downloadManager = RexDownloadManager.shared
     @ObservedObject private var reminderStore = RexCalendarReminderStore.shared
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showManage = false
 
     var body: some View {
@@ -69,14 +70,20 @@ struct RexDockMenuOverlay: View {
         .frame(width: 268, alignment: .leading)
         .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(Material.ultraThinMaterial)
+            RexGlassBackground(
+                dark: colorScheme == .dark,
+                cornerRadius: 28,
+                tintOpacity: colorScheme == .dark ? 0.15 : 0.14,
+                highlightOpacity: colorScheme == .dark ? 0.26 : 0.86,
+                shadowOpacity: 0.30,
+                shadowRadius: 30,
+                shadowOffsetY: 14
+            )
         )
         .overlay(
             RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(Color.primary.opacity(0.10), lineWidth: 0.8)
+                .stroke(Color.white.opacity(colorScheme == .dark ? 0.26 : 0.46), lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.30), radius: 30, x: 0, y: 14)
         .sheet(isPresented: $showManage) {
             RexDockMenuManageSheet()
         }
