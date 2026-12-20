@@ -5,13 +5,15 @@ struct DiscoverView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var discoverStore = RexDiscoverStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
+    @ObservedObject private var heroStore = RexDiscoverHeroStore.shared
     @State private var heroIndex: Int = 0
     @State private var dragOffset: CGFloat = 0
     @State private var toast: String?
-    @State private var didStartRotate = false
     @State private var resuming = false
 
-    private let heroes = RexCatalog.heroItems
+    private var heroes: [RexHeroSlide] {
+        heroStore.slides.isEmpty ? RexHeroSlide.localFallback : heroStore.slides
+    }
     private let treending = RexCatalog.trending
 
     var body: some View {
@@ -36,7 +38,7 @@ struct DiscoverView: View {
                 // Full-bleed hero art with scrim
                 ZStack(alignment: .top) {
                     Color(hex: 0x0D0C14)
-                    RexArt(name: currentHero.art, contentMode: .fill)
+                    RexHeroSlideBackdrop(slide: currentHero)
                         .frame(width: size.width, height: size.height)
                         .clipped()
                         .id(currentHero.id)
@@ -66,14 +68,14 @@ struct DiscoverView: View {
                             .frame(height: size.height * 0.36)
                             .contentShape(Rectangle())
                             .onTapGesture {
-                                router.push(.detail(currentHero.id))
+                                openHero(currentHero)
                             }
 
                         heroInfo
                             .padding(.horizontal, 22)
                             .contentShape(Rectangle())
                             .onTapGesture {
-                                router.push(.detail(currentHero.id))
+                                openHero(currentHero)
                             }
 
                         pageDots
@@ -92,11 +94,13 @@ struct DiscoverView: View {
                     DragGesture(minimumDistance: 30)
                         .onEnded { value in
                             guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                            let count = heroes.count
+                            guard count > 1 else { return }
                             withAnimation(.easeInOut(duration: 0.35)) {
                                 if value.translation.width < -50 {
-                                    heroIndex = (heroIndex + 1) % heroes.count
+                                    heroIndex = (min(max(heroIndex, 0), count - 1) + 1) % count
                                 } else if value.translation.width > 50 {
-                                    heroIndex = (heroIndex - 1 + heroes.count) % heroes.count
+                                    heroIndex = (min(max(heroIndex, 0), count - 1) - 1 + count) % count
                                 }
                             }
                         }
@@ -111,21 +115,58 @@ struct DiscoverView: View {
             .frame(width: size.width, height: size.height)
         }
         .ignoresSafeArea()
-        .onAppear {
-            guard !didStartRotate else { return }
-            didStartRotate = true
-            startAutoRotate()
+        .task {
+            await heroStore.load()
+        }
+        .task(id: heroes.count) {
+            let count = heroes.count
+            guard count > 1 else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                if Task.isCancelled { break }
+                await MainActor.run {
+                    let currentCount = heroes.count
+                    guard currentCount > 1 else { return }
+                    withAnimation(.easeInOut(duration: 0.5)) {
+                        heroIndex = (min(max(heroIndex, 0), currentCount - 1) + 1) % currentCount
+                    }
+                }
+            }
+        }
+        .onChange(of: heroes.count) { newCount in
+            if newCount > 0 && heroIndex >= newCount {
+                heroIndex = 0
+            }
         }
     }
 
-    private var currentHero: MediaItem {
-        heroes[min(max(heroIndex, 0), heroes.count - 1)]
+    private var currentHero: RexHeroSlide {
+        let list = heroes
+        guard !list.isEmpty else { return RexHeroSlide.localFallback[0] }
+        return list[min(max(heroIndex, 0), list.count - 1)]
+    }
+
+    /// TMDB 轮播：本地目录能匹配到就进聚合详情页（可选猫源/网盘来源），否则进 TMDB 详情页
+    private func openHero(_ slide: RexHeroSlide) {
+        if let id = slide.localMediaID {
+            router.push(.detail(id))
+        } else if let item = slide.tmdbItem {
+            router.push(.tmdbDetail(item))
+        }
     }
 
     // MARK: - Hero text block
 
     private var heroInfo: some View {
         VStack(spacing: 14) {
+            if heroStore.isUsingRemote {
+                Text("TMDB 每日热榜")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundColor(.white.opacity(0.92))
+                    .padding(.horizontal, 10)
+                    .frame(height: 22)
+                    .background(Capsule().fill(Color.white.opacity(0.18)))
+            }
             Text(currentHero.title)
                 .font(.system(size: 44, weight: .heavy, design: .rounded))
                 .foregroundColor(.white)
@@ -345,14 +386,16 @@ struct DiscoverView: View {
         }
     }
 
-    // MARK: - Auto rotate
+}
 
-    private func startAutoRotate() {
-        Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { _ in
-            DispatchQueue.main.async {
-                withAnimation(.easeInOut(duration: 0.5)) {
-                    heroIndex = (heroIndex + 1) % heroes.count
-                }
+private struct RexHeroSlideBackdrop: View {
+    let slide: RexHeroSlide
+
+    var body: some View {
+        ZStack {
+            RexArt(name: slide.localArt, contentMode: .fill)
+            if let raw = slide.backdropURL, !raw.isEmpty {
+                RexRemoteImage(urlString: raw)
             }
         }
     }

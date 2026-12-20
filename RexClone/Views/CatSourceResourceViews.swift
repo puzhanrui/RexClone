@@ -268,11 +268,13 @@ struct CatSourceEpisodeSheet: View {
     let episodes: [CatSourceResourceEpisode]
     let resolvingID: String?
     let onPick: (CatSourceResourceEpisode) -> Void
-    let onDownload: ((CatSourceResourceEpisode) -> Void)?
-    let onDownloadAll: (() -> Void)?
+    /// 勾选要下载的集数后回调；返回 (新加入, 已在下载列表) 数量，用于面板内反馈
+    let onDownload: (([CatSourceResourceEpisode]) -> (added: Int, skipped: Int))?
 
     @Environment(\.presentationMode) private var presentationMode
     @State private var mediaKind: MediaKind = .video
+    @State private var selectedIDs: Set<String> = []
+    @State private var toast: String?
 
     enum MediaKind: String, CaseIterable, Identifiable {
         case video = "视频"
@@ -285,6 +287,14 @@ struct CatSourceEpisodeSheet: View {
     private var audioEpisodes: [CatSourceResourceEpisode] { episodes.filter { $0.isAudio } }
     private var visibleEpisodes: [CatSourceResourceEpisode] {
         mediaKind == .video ? videoEpisodes : audioEpisodes
+    }
+
+    private var selectedEpisodes: [CatSourceResourceEpisode] {
+        visibleEpisodes.filter { selectedIDs.contains($0.id) }
+    }
+
+    private var allSelected: Bool {
+        !visibleEpisodes.isEmpty && visibleEpisodes.allSatisfy { selectedIDs.contains($0.id) }
     }
 
     private var subtitleText: String {
@@ -309,6 +319,12 @@ struct CatSourceEpisodeSheet: View {
                     .padding(.top, 14)
                     .padding(.bottom, 10)
 
+                if onDownload != nil && !visibleEpisodes.isEmpty {
+                    selectBar
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 8)
+                }
+
                 if visibleEpisodes.isEmpty {
                     VStack(spacing: 10) {
                         Spacer()
@@ -325,28 +341,29 @@ struct CatSourceEpisodeSheet: View {
                     ScrollView(showsIndicators: false) {
                         LazyVStack(spacing: 10) {
                             ForEach(visibleEpisodes) { ep in
-                                HStack(spacing: 8) {
-                                    Button {
-                                        onPick(ep)
-                                    } label: {
-                                        episodeRow(ep)
-                                    }
-                                    .buttonStyle(RexPressStyle())
-                                    .disabled(resolvingID != nil)
-                                    if let onDownload = onDownload {
+                                let checked = selectedIDs.contains(ep.id)
+                                HStack(spacing: 6) {
+                                    if onDownload != nil {
                                         Button {
-                                            onDownload(ep)
+                                            toggleSelection(ep)
                                         } label: {
-                                            Image(systemName: "arrow.down.circle")
+                                            Image(systemName: checked ? "checkmark.square.fill" : "square")
                                                 .font(.system(size: 20, weight: .semibold))
-                                                .foregroundColor(RexTheme.textPrimary.opacity(0.82))
-                                                .frame(width: 42, height: 42)
-                                                .background(Circle().fill(Color.white.opacity(0.42)))
+                                                .foregroundColor(checked ? RexTheme.accent : RexTheme.textTertiary)
+                                                .frame(width: 36, height: 46)
+                                                .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
                                         .disabled(resolvingID != nil)
-                                        .accessibilityLabel("下载本集")
+                                        .accessibilityLabel(checked ? "取消选择 \(ep.episodeLabel)" : "选择 \(ep.episodeLabel) 下载")
                                     }
+                                    Button {
+                                        onPick(ep)
+                                    } label: {
+                                        episodeRow(ep, checked: checked)
+                                    }
+                                    .buttonStyle(RexPressStyle())
+                                    .disabled(resolvingID != nil)
                                 }
                             }
                             Spacer(minLength: 12)
@@ -360,15 +377,115 @@ struct CatSourceEpisodeSheet: View {
                     mediaSwitcher
                         .padding(.horizontal, 18)
                         .padding(.top, 8)
-                        .padding(.bottom, 16)
-                } else {
+                        .padding(.bottom, onDownload == nil ? 16 : 8)
+                } else if onDownload == nil {
                     Color.clear.frame(height: 12)
                 }
+
+                if onDownload != nil && !visibleEpisodes.isEmpty {
+                    downloadBar
+                        .padding(.horizontal, 18)
+                        .padding(.top, 8)
+                        .padding(.bottom, 16)
+                }
+            }
+
+            if let toast = toast {
+                VStack {
+                    Spacer()
+                    RexToast(text: toast)
+                        .padding(.bottom, 92)
+                }
+                .transition(.opacity)
             }
         }
         .onAppear {
             if videoEpisodes.isEmpty && !audioEpisodes.isEmpty {
                 mediaKind = .audio
+            }
+        }
+    }
+
+    private var selectBar: some View {
+        HStack(spacing: 8) {
+            Text(mediaKind == .video ? "共 \(videoEpisodes.count) 集" : "共 \(audioEpisodes.count) 个音频")
+                .font(.rex(12, .medium))
+                .foregroundColor(RexTheme.textSecondary)
+            if !selectedIDs.isEmpty {
+                Text("· 已选 \(selectedEpisodes.count)")
+                    .font(.rex(12, .medium))
+                    .foregroundColor(RexTheme.accent)
+            }
+            Spacer(minLength: 0)
+            Button {
+                if allSelected {
+                    selectedIDs.removeAll()
+                } else {
+                    selectedIDs = Set(visibleEpisodes.map { $0.id })
+                }
+            } label: {
+                Text(allSelected ? "取消全选" : "全选")
+                    .font(.rex(12.5, .semibold))
+                    .foregroundColor(RexTheme.accent)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var downloadBar: some View {
+        Button {
+            submitDownload()
+        } label: {
+            HStack(spacing: 6) {
+                if !selectedEpisodes.isEmpty {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                Text(selectedEpisodes.isEmpty ? "请选择要下载的集数" : "开始下载（已选 \(selectedEpisodes.count) 集）")
+                    .font(.rex(14.5, .bold))
+            }
+            .foregroundColor(selectedEpisodes.isEmpty ? RexTheme.textTertiary : .white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 46)
+            .background(
+                Capsule().fill(selectedEpisodes.isEmpty ? Color.white.opacity(0.45) : RexTheme.accent)
+            )
+        }
+        .buttonStyle(RexPressStyle())
+        .disabled(selectedEpisodes.isEmpty || resolvingID != nil)
+    }
+
+    private func toggleSelection(_ ep: CatSourceResourceEpisode) {
+        if selectedIDs.contains(ep.id) {
+            selectedIDs.remove(ep.id)
+        } else {
+            selectedIDs.insert(ep.id)
+        }
+    }
+
+    private func submitDownload() {
+        guard let onDownload = onDownload else { return }
+        let chosen = selectedEpisodes
+        guard !chosen.isEmpty else { return }
+        let result = onDownload(chosen)
+        selectedIDs.removeAll()
+        if result.added > 0 && result.skipped > 0 {
+            showToast("已加入下载 \(result.added) 集，\(result.skipped) 集已在列表中")
+        } else if result.added > 0 {
+            showToast("已加入下载 \(result.added) 集")
+        } else if result.skipped > 0 {
+            showToast("所选剧集已在下载列表中")
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation(.easeOut(duration: 0.2)) { toast = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            withAnimation(.easeIn(duration: 0.2)) {
+                if toast == text { toast = nil }
             }
         }
     }
@@ -386,24 +503,6 @@ struct CatSourceEpisodeSheet: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            if let onDownloadAll = onDownloadAll, !visibleEpisodes.isEmpty {
-                Button {
-                    onDownloadAll()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.down.circle")
-                            .font(.system(size: 12, weight: .bold))
-                        Text("下载")
-                            .font(.rex(12.5, .semibold))
-                    }
-                    .foregroundColor(RexTheme.textPrimary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .background(Capsule().fill(Color.white.opacity(0.46)))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("下载本资源剧集")
-            }
             Button {
                 presentationMode.wrappedValue.dismiss()
             } label: {
@@ -417,7 +516,7 @@ struct CatSourceEpisodeSheet: View {
         }
     }
 
-    private func episodeRow(_ ep: CatSourceResourceEpisode) -> some View {
+    private func episodeRow(_ ep: CatSourceResourceEpisode, checked: Bool = false) -> some View {
         HStack(spacing: 12) {
             Text(ep.episodeLabel)
                 .font(.system(size: 14, weight: .bold))
@@ -451,11 +550,11 @@ struct CatSourceEpisodeSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.white.opacity(0.34))
+                .fill(checked ? Color.white.opacity(0.52) : Color.white.opacity(0.34))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                .stroke(checked ? RexTheme.accent.opacity(0.55) : Color.white.opacity(0.45), lineWidth: 1)
         )
     }
 
@@ -464,7 +563,10 @@ struct CatSourceEpisodeSheet: View {
             ForEach(MediaKind.allCases) { kind in
                 let count = kind == .video ? videoEpisodes.count : audioEpisodes.count
                 Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { mediaKind = kind }
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        mediaKind = kind
+                        selectedIDs.removeAll()
+                    }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: kind == .video ? "play.rectangle" : "music.note")
@@ -774,7 +876,6 @@ struct PlayResourceListSheet: View {
     let resolvingID: String?
     let onPickCat: (CatSourcePlayResource) -> Void
     let onPickModule: (RexWidgetSearchHit) -> Void
-    let onDownloadCat: ((CatSourcePlayResource) -> Void)?
 
     @Environment(\.presentationMode) private var presentationMode
     @State private var sourceFilter: PlayPanSourceFilter
@@ -786,14 +887,12 @@ struct PlayResourceListSheet: View {
         initialSourceFilter: PlayPanSourceFilter = .all,
         resolvingID: String?,
         onPickCat: @escaping (CatSourcePlayResource) -> Void,
-        onPickModule: @escaping (RexWidgetSearchHit) -> Void,
-        onDownloadCat: ((CatSourcePlayResource) -> Void)? = nil
+        onPickModule: @escaping (RexWidgetSearchHit) -> Void
     ) {
         self.items = items
         self.resolvingID = resolvingID
         self.onPickCat = onPickCat
         self.onPickModule = onPickModule
-        self.onDownloadCat = onDownloadCat
         _sourceFilter = State(initialValue: initialSourceFilter)
     }
 
@@ -883,29 +982,13 @@ struct PlayResourceListSheet: View {
                                 .padding(.top, 4)
                                 .padding(.leading, 4)
                                 ForEach(entry.items) { res in
-                                    HStack(spacing: 8) {
-                                        Button {
-                                            pick(res)
-                                        } label: {
-                                            resourceRow(res)
-                                        }
-                                        .buttonStyle(RexPressStyle())
-                                        .disabled(resolvingID != nil)
-                                        if let cat = res.catResource, let onDownloadCat = onDownloadCat {
-                                            Button {
-                                                onDownloadCat(cat)
-                                            } label: {
-                                                Image(systemName: "arrow.down.circle")
-                                                    .font(.system(size: 21, weight: .semibold))
-                                                    .foregroundColor(RexTheme.textPrimary.opacity(0.82))
-                                                    .frame(width: 42, height: 42)
-                                                    .background(Circle().fill(Color.white.opacity(0.42)))
-                                            }
-                                            .buttonStyle(.plain)
-                                            .disabled(resolvingID != nil)
-                                            .accessibilityLabel("下载该来源")
-                                        }
+                                    Button {
+                                        pick(res)
+                                    } label: {
+                                        resourceRow(res)
                                     }
+                                    .buttonStyle(RexPressStyle())
+                                    .disabled(resolvingID != nil)
                                 }
                             }
                             Spacer(minLength: 12)

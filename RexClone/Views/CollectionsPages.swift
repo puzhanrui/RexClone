@@ -757,7 +757,7 @@ struct DownloadsView: View {
                         RexActionEmptyCard(
                             symbol: "arrow.down.circle",
                             title: "暂无下载任务",
-                            message: "在影片详情页点击「下载」选择集数，\n或在播放器右上角下载当前集，离线观看",
+                            message: "在影片里点开一个来源，进入选集后勾选要下载的集数，\n或在播放器右上角下载当前集，离线观看",
                             actionTitle: "去发现影片"
                         ) {
                             jumpToDiscover()
@@ -1499,10 +1499,50 @@ struct CalendarView: View {
                 Text("已设置提醒")
                     .font(.rex(17, .bold))
                     .foregroundColor(RexTheme.textPrimary)
-                Text("\(reminderStore.items.count)")
+                Text("\(reminderStore.totalCount)")
                     .font(.rex(12, .semibold))
                     .foregroundColor(RexTheme.textSecondary)
                 Spacer()
+            }
+            ForEach(reminderStore.savedItems) { saved in
+                HStack(spacing: 10) {
+                    if !saved.poster.isEmpty {
+                        RexRemoteImage(urlString: saved.poster)
+                            .frame(width: 38, height: 52)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    } else {
+                        Image(systemName: "calendar.badge.clock")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(RexTheme.accent)
+                            .frame(width: 38, height: 52)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.7)))
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(saved.title)
+                            .font(.rex(13.5, .semibold))
+                            .foregroundColor(RexTheme.textPrimary)
+                            .lineLimit(1)
+                        Text(saved.subtitle.isEmpty ? "已加入追剧日历" : saved.subtitle)
+                            .font(.rex(11, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        withAnimation { reminderStore.remove(saved.id) }
+                        showToast("已移出追剧日历")
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, .bold))
+                            .foregroundColor(RexTheme.textTertiary)
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(Color.white.opacity(0.8)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.55)))
             }
             ForEach(reminderStore.items) { item in
                 HStack(spacing: 10) {

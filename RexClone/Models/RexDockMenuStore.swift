@@ -386,15 +386,29 @@ final class RexDownloadStore: ObservableObject {
 
 // MARK: - 追剧日历提醒
 
+/// 非本地目录影片（搜索 / 猫源详情 / 网盘资源）加入追剧日历后保存的轻量信息
+struct RexCalendarSavedItem: Codable, Hashable, Identifiable {
+    let id: String
+    let title: String
+    let poster: String
+    let subtitle: String
+}
+
 final class RexCalendarReminderStore: ObservableObject {
     static let shared = RexCalendarReminderStore()
 
     @Published private(set) var itemIDs: [String] = []
+    @Published private(set) var savedItems: [RexCalendarSavedItem] = []
 
     private let keyIDs = "rex.calendar.reminders.v1"
+    private let keySaved = "rex.calendar.saved.v1"
 
     private init() {
         itemIDs = UserDefaults.standard.stringArray(forKey: keyIDs) ?? []
+        if let data = UserDefaults.standard.data(forKey: keySaved),
+           let decoded = try? JSONDecoder().decode([RexCalendarSavedItem].self, from: data) {
+            savedItems = decoded
+        }
     }
 
     func isReminded(_ id: String) -> Bool {
@@ -405,10 +419,32 @@ final class RexCalendarReminderStore: ObservableObject {
     func toggle(_ id: String) -> Bool {
         if let idx = itemIDs.firstIndex(of: id) {
             itemIDs.remove(at: idx)
+            savedItems.removeAll { $0.id == id }
             persist()
             return false
         }
         itemIDs.insert(id, at: 0)
+        persist()
+        return true
+    }
+
+    /// 加入 / 移出追剧日历；不在本地目录里的影片会同时保存标题、封面与副标题，日历页可直接展示
+    @discardableResult
+    func toggleSaved(id: String, title: String, poster: String = "", subtitle: String = "") -> Bool {
+        if let idx = itemIDs.firstIndex(of: id) {
+            itemIDs.remove(at: idx)
+            savedItems.removeAll { $0.id == id }
+            persist()
+            return false
+        }
+        itemIDs.insert(id, at: 0)
+        if !RexCatalog.all.contains(where: { $0.id == id }) {
+            savedItems.removeAll { $0.id == id }
+            savedItems.insert(
+                RexCalendarSavedItem(id: id, title: title, poster: poster, subtitle: subtitle),
+                at: 0
+            )
+        }
         persist()
         return true
     }
@@ -421,6 +457,7 @@ final class RexCalendarReminderStore: ObservableObject {
 
     func remove(_ id: String) {
         itemIDs.removeAll { $0 == id }
+        savedItems.removeAll { $0.id == id }
         persist()
     }
 
@@ -428,7 +465,12 @@ final class RexCalendarReminderStore: ObservableObject {
         itemIDs.compactMap { id in RexCatalog.all.first(where: { $0.id == id }) }
     }
 
+    var totalCount: Int { itemIDs.count }
+
     private func persist() {
         UserDefaults.standard.set(itemIDs, forKey: keyIDs)
+        if let data = try? JSONEncoder().encode(savedItems) {
+            UserDefaults.standard.set(data, forKey: keySaved)
+        }
     }
 }

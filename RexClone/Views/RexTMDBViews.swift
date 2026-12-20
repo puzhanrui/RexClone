@@ -51,6 +51,7 @@ struct RexTMDBCard: View {
 
 struct RexTMDBSettingsView: View {
     @EnvironmentObject private var router: RexRouter
+    @ObservedObject private var heroStore = RexDiscoverHeroStore.shared
     @State private var host: String = RexTMDBConfig.host
     @State private var apiKey: String = RexTMDBConfig.apiKey
     @State private var imageProxy: Bool = RexTMDBConfig.imageProxyEnabled
@@ -112,6 +113,8 @@ struct RexTMDBSettingsView: View {
                             isOn: $imageProxy
                         )
                     }
+
+                    heroSourceCard
 
                     if let statusText = statusText {
                         HStack(alignment: .top, spacing: 8) {
@@ -183,6 +186,60 @@ struct RexTMDBSettingsView: View {
         }
     }
 
+    private var heroSourceCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text("发现页轮播")
+                    .font(.rex(13, .semibold))
+                    .foregroundColor(RexTheme.textSecondary)
+                Spacer()
+                if heroStore.isLoading {
+                    ProgressView().scaleEffect(0.7)
+                }
+                Text(heroStore.isUsingRemote ? "正在使用 TMDB 每日热榜" : "正在使用本地精选")
+                    .font(.rex(11, .medium))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+            HStack(spacing: 6) {
+                ForEach(RexDiscoverHeroSource.allCases) { option in
+                    let active = heroStore.source == option
+                    Button {
+                        heroStore.selectSource(option)
+                    } label: {
+                        Text(option.shortTitle)
+                            .font(.rex(12.5, active ? .bold : .medium))
+                            .foregroundColor(active ? RexTheme.textPrimary : RexTheme.textSecondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 34)
+                            .background(Capsule().fill(active ? Color.white.opacity(0.86) : Color.white.opacity(0.3)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text(heroStore.source.detail)
+                .font(.rex(11, .regular))
+                .foregroundColor(RexTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                Task { await heroStore.refresh() }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .bold))
+                    Text("刷新轮播缓存")
+                        .font(.rex(12.5, .semibold))
+                }
+                .foregroundColor(RexTheme.textPrimary)
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .background(Capsule().fill(Color.white.opacity(0.62)))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.7)))
+    }
+
     private func testAndSave() {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else {
@@ -199,6 +256,7 @@ struct RexTMDBSettingsView: View {
                 try await RexTMDBService.testConnection(key: key, host: hostValue)
                 RexTMDBConfig.save(key: key, host: hostValue, imageProxy: imageProxy)
                 RexSearchStore.shared.invalidateTMDB()
+                heroStore.selectSource(heroStore.source)
                 testing = false
                 statusIsError = false
                 statusText = "配置已保存"
@@ -217,6 +275,7 @@ struct RexTMDBSettingsView: View {
         RexTMDBConfig.clear()
         Task { @MainActor in
             RexSearchStore.shared.invalidateTMDB()
+            heroStore.selectSource(heroStore.source)
         }
         host = RexTMDBConfig.defaultHost
         apiKey = ""

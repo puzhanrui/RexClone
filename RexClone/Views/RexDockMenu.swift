@@ -133,7 +133,7 @@ struct RexDockMenuOverlay: View {
         case .downloads:
             count = downloadManager.tasks.count
         case .calendar:
-            count = reminderStore.items.count
+            count = reminderStore.totalCount
         }
         return count > 0 ? "\(count)" : nil
     }

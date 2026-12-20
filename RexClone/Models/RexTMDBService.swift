@@ -339,6 +339,15 @@ enum RexTMDBService {
         return decoded.results.compactMap { $0.asItem }
     }
 
+    /// 发现页顶部轮播的每日热榜（电影 + 剧集），由 RexDiscoverHeroStore 按天缓存
+    static func heroTrending() async throws -> [RexTMDBItem] {
+        let data = try await request(path: "/3/trending/all/day", query: [
+            URLQueryItem(name: "language", value: language)
+        ])
+        let decoded = try decode(RexTMDBRawList.self, from: data)
+        return decoded.results.compactMap { $0.asItem }
+    }
+
     static func popularMovies() async throws -> [RexTMDBItem] {
         let data = try await request(path: "/3/movie/popular", query: [
             URLQueryItem(name: "language", value: language),
