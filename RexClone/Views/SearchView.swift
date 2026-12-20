@@ -240,8 +240,9 @@ struct SearchView: View {
     @State private var genreFilter = "不限"
     @State private var yearFilter = "不限"
     @State private var expandedSections: Set<String> = []
+    /// 默认页各分区的折叠状态（人物 / 电影 / 电视剧 / 最近打开），默认展开
+    @State private var collapsedSections: Set<String> = []
     @State private var showSourcePicker = false
-    @State private var showSearchSettings = false
     @State private var toast: String?
     @FocusState private var searchFocused: Bool
 
@@ -435,9 +436,6 @@ struct SearchView: View {
         }
         .onChange(of: trimmedQuery) { _ in
             expandedSections = []
-        }
-        .sheet(isPresented: $showSearchSettings) {
-            searchSettingsSheet
         }
     }
 
@@ -862,28 +860,15 @@ struct SearchView: View {
     // MARK: - Filters
 
     private var filterRow: some View {
-        HStack(spacing: 8) {
-            Button {
-                router.pop()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(RexTheme.surfaceStyle(0.55)))
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                filterMenu(title: "类型", value: $typeFilter, options: typeOptions)
+                filterMenu(title: "分类", value: $genreFilter, options: ["不限"] + allGenres)
+                filterMenu(title: "年份", value: $yearFilter, options: ["不限"] + allYears)
             }
-            .buttonStyle(.plain)
-            .padding(.leading, 14)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    filterMenu(title: "类型", value: $typeFilter, options: typeOptions)
-                    filterMenu(title: "分类", value: $genreFilter, options: ["不限"] + allGenres)
-                    filterMenu(title: "年份", value: $yearFilter, options: ["不限"] + allYears)
-                }
-                .padding(.trailing, 16)
-                .padding(.vertical, 8)
-            }
+            .padding(.leading, 16)
+            .padding(.trailing, 16)
+            .padding(.vertical, 8)
         }
     }
 
@@ -912,57 +897,77 @@ struct SearchView: View {
 
     // MARK: - People (default page, empty store.query)
 
-    /// 分区标题：标题 + 可选「换一批」按钮（TMDB 热门榜切下一页）
-    private func sectionTitle(_ title: String, onShuffle: (() -> Void)? = nil) -> some View {
-        HStack(spacing: 6) {
+    /// 分区标题：标题 + 折叠/展开按钮（Rex 同款 rectangle.compress/expand.vertical）
+    private func sectionTitle(_ title: String, key: String, trailingTitle: String? = nil, onTrailing: (() -> Void)? = nil) -> some View {
+        let collapsed = collapsedSections.contains(key)
+        return HStack(spacing: 4) {
             Text(title)
                 .font(.system(size: 19, weight: .bold))
                 .foregroundColor(RexTheme.textPrimary)
-            if let onShuffle = onShuffle {
-                Button(action: onShuffle) {
-                    Image(systemName: "arrow.2.squarepath")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(RexTheme.textPrimary.opacity(0.78))
-                        .frame(width: 30, height: 30)
-                        .contentShape(Rectangle())
+            Button {
+                toggleCollapsed(key)
+            } label: {
+                Image(systemName: collapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(RexTheme.textPrimary.opacity(0.82))
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 0)
+            if let trailingTitle, let onTrailing {
+                Button(action: onTrailing) {
+                    Text(trailingTitle)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(RexTheme.textSecondary)
                 }
                 .buttonStyle(.plain)
             }
-            Spacer(minLength: 0)
         }
         .padding(.horizontal, 18)
+    }
+
+    private func toggleCollapsed(_ key: String) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if collapsedSections.contains(key) {
+                collapsedSections.remove(key)
+            } else {
+                collapsedSections.insert(key)
+            }
+        }
     }
 
     @ViewBuilder
     private var peopleSection: some View {
         if !tmdbBrowsePeople.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                sectionTitle("人物", onShuffle: { browseStore.refreshPeople() })
+                sectionTitle("人物", key: "people")
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 20) {
-                        ForEach(tmdbBrowsePeople.prefix(12)) { person in
-                            tmdbPersonCell(person)
+                if !collapsedSections.contains("people") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 20) {
+                            ForEach(tmdbBrowsePeople.prefix(12)) { person in
+                                tmdbPersonCell(person)
+                            }
                         }
+                        .padding(.horizontal, 18)
                     }
-                    .padding(.horizontal, 18)
                 }
             }
         } else {
             let people = matchedPeople
             VStack(alignment: .leading, spacing: 12) {
-                Text("人物")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .padding(.horizontal, 18)
+                sectionTitle("人物", key: "people")
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 22) {
-                        ForEach(people) { person in
-                            personCell(person)
+                if !collapsedSections.contains("people") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 22) {
+                            ForEach(people) { person in
+                                personCell(person)
+                            }
                         }
+                        .padding(.horizontal, 18)
                     }
-                    .padding(.horizontal, 18)
                 }
             }
         }
@@ -1015,10 +1020,10 @@ struct SearchView: View {
     private var movieSection: some View {
         if !browseStore.movies.isEmpty {
             if !tmdbBrowseMovies.isEmpty {
-                tmdbBrowseSection(title: "电影", items: tmdbBrowseMovies, onShuffle: { browseStore.refreshMovies() })
+                tmdbBrowseSection(title: "电影", key: "movies", items: tmdbBrowseMovies)
             }
         } else if !movies.isEmpty {
-            mediaSection(title: "电影", items: movies)
+            mediaSection(title: "电影", key: "movies", items: movies)
         }
     }
 
@@ -1026,109 +1031,94 @@ struct SearchView: View {
     private var tvSection: some View {
         if !browseStore.series.isEmpty {
             if !tmdbBrowseSeries.isEmpty {
-                tmdbBrowseSection(title: "电视剧", items: tmdbBrowseSeries, onShuffle: { browseStore.refreshSeries() })
+                tmdbBrowseSection(title: "电视剧", key: "series", items: tmdbBrowseSeries)
             }
         } else if !series.isEmpty {
-            mediaSection(title: "电视剧", items: series)
+            mediaSection(title: "电视剧", key: "series", items: series)
         }
     }
 
-    private func tmdbBrowseSection(title: String, items: [RexTMDBItem], onShuffle: @escaping () -> Void) -> some View {
+    private func tmdbBrowseSection(title: String, key: String, items: [RexTMDBItem]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle(title, onShuffle: onShuffle)
+            sectionTitle(title, key: key)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(items) { item in
-                        Button {
-                            openDetail(title: item.title, seed: RexDetailSeed(tmdb: item))
-                        } label: {
-                            SearchBrowseCard(
-                                title: item.title,
-                                posterURL: item.posterURL,
-                                kindText: item.isSeries ? "剧集" : "电影",
-                                yearText: item.yearText,
-                                genreText: item.genreNames.first ?? "暂无分类",
-                                rating: item.voteAverage,
-                                overview: item.overview
-                            )
+            if !collapsedSections.contains(key) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(items) { item in
+                            Button {
+                                openDetail(title: item.title, seed: RexDetailSeed(tmdb: item))
+                            } label: {
+                                SearchBrowseCard(
+                                    title: item.title,
+                                    posterURL: item.posterURL,
+                                    kindText: item.isSeries ? "剧集" : "电影",
+                                    yearText: item.yearText,
+                                    genreText: item.genreNames.first ?? "暂无分类",
+                                    rating: item.voteAverage,
+                                    overview: item.overview
+                                )
+                            }
+                            .buttonStyle(RexPressStyle())
                         }
-                        .buttonStyle(RexPressStyle())
                     }
+                    .padding(.horizontal, 18)
                 }
-                .padding(.horizontal, 18)
             }
         }
     }
 
-    private func mediaSection(title: String, items: [MediaItem]) -> some View {
+    private func mediaSection(title: String, key: String, items: [MediaItem]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle(title)
+            sectionTitle(title, key: key)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 14) {
-                    ForEach(items) { item in
-                        Button {
-                            router.push(.detail(item.id))
-                        } label: {
-                            SearchResultCard(item: item)
+            if !collapsedSections.contains(key) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 14) {
+                        ForEach(items) { item in
+                            Button {
+                                router.push(.detail(item.id))
+                            } label: {
+                                SearchResultCard(item: item)
+                            }
+                            .buttonStyle(RexPressStyle())
                         }
-                        .buttonStyle(RexPressStyle())
                     }
+                    .padding(.horizontal, 18)
                 }
-                .padding(.horizontal, 18)
             }
         }
     }
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
-                Text("最近打开")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                Button {
-                    showToast("最近打开已是最新")
-                } label: {
-                    Image(systemName: "arrow.2.squarepath")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(RexTheme.textPrimary.opacity(0.78))
-                        .frame(width: 30, height: 30)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                if !recentEntries.isEmpty {
-                    Button {
-                        recentStore.clear()
-                    } label: {
-                        Text("清空")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(RexTheme.textSecondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 18)
+            sectionTitle(
+                "最近打开",
+                key: "recent",
+                trailingTitle: recentEntries.isEmpty ? nil : "清空",
+                onTrailing: { recentStore.clear() }
+            )
 
-            if recentEntries.isEmpty {
-                Text("暂无记录")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(RexTheme.textSecondary)
-                    .padding(.horizontal, 18)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 14) {
-                        ForEach(recentEntries) { entry in
-                            Button {
-                                openRecent(entry)
-                            } label: {
-                                SearchResultCard(item: entry.mediaItem)
+            if !collapsedSections.contains("recent") {
+                if recentEntries.isEmpty {
+                    Text("暂无记录")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .padding(.horizontal, 18)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 14) {
+                            ForEach(recentEntries) { entry in
+                                Button {
+                                    openRecent(entry)
+                                } label: {
+                                    SearchResultCard(item: entry.mediaItem)
+                                }
+                                .buttonStyle(RexPressStyle())
                             }
-                            .buttonStyle(RexPressStyle())
                         }
+                        .padding(.horizontal, 18)
                     }
-                    .padding(.horizontal, 18)
                 }
             }
         }
@@ -1140,15 +1130,18 @@ struct SearchView: View {
         HStack(spacing: 10) {
             if !searchFocused {
                 Button {
-                    showSearchSettings = true
+                    searchFocused = false
+                    withAnimation(.easeInOut(duration: 0.16)) { showSourcePicker = false }
+                    router.popToRoot()
                 } label: {
-                    Image(systemName: "gearshape.fill")
-                        .font(.system(size: 20, weight: .semibold))
+                    Image(systemName: "house.fill")
+                        .font(.system(size: 19, weight: .semibold))
                         .foregroundColor(RexTheme.textPrimary)
                         .frame(width: 52, height: 52)
                         .background(Circle().fill(RexTheme.surfaceStyle(0.82)))
                 }
                 .buttonStyle(RexPressStyle())
+                .accessibilityLabel("返回主页")
             }
 
             HStack(spacing: 10) {
@@ -1229,6 +1222,19 @@ struct SearchView: View {
                     }
                     .buttonStyle(RexPressStyle())
                 }
+                // 滑到最右端是清空历史的 X 按钮
+                Button {
+                    historyStore.clear()
+                    showToast("搜索历史已清空")
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(Color(hex: 0x8E8E93)))
+                }
+                .buttonStyle(RexPressStyle())
+                .accessibilityLabel("清空搜索历史")
             }
             .padding(.horizontal, 16)
         }
@@ -1410,128 +1416,6 @@ struct SearchView: View {
         }
     }
 
-    // MARK: - 搜索设置（左下角齿轮）
-
-    private var searchSettingsSheet: some View {
-        ZStack {
-            RexPageBackground()
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack {
-                        Text("搜索设置")
-                            .font(.rex(22, .bold))
-                            .foregroundColor(RexTheme.textPrimary)
-                        Spacer()
-                        Button {
-                            showSearchSettings = false
-                        } label: {
-                            Text("完成")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundColor(RexTheme.accentText)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.top, 20)
-
-                    Text("搜索来源")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(RexTheme.textSecondary)
-
-                    VStack(spacing: 0) {
-                        ForEach(Array(RexSearchSourceStore.Source.allCases.enumerated()), id: \.element.id) { idx, source in
-                            Button {
-                                toggleSource(source)
-                            } label: {
-                                sourceRow(source)
-                            }
-                            .buttonStyle(.plain)
-                            if idx < RexSearchSourceStore.Source.allCases.count - 1 {
-                                Rectangle()
-                                    .fill(RexTheme.hairline(0.55))
-                                    .frame(height: 1)
-                                    .padding(.leading, 66)
-                            }
-                        }
-                    }
-                    .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(RexTheme.surfaceStyle(0.7))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(RexTheme.stroke, lineWidth: 1)
-                    )
-
-                    Text("搜索历史")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(RexTheme.textSecondary)
-                        .padding(.top, 4)
-
-                    if historyStore.words.isEmpty {
-                        Text("暂无搜索历史")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(RexTheme.textSecondary)
-                    } else {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ForEach(historyStore.words, id: \.self) { word in
-                                HStack(spacing: 10) {
-                                    Image(systemName: "clock")
-                                        .font(.system(size: 13, weight: .medium))
-                                        .foregroundColor(RexTheme.textTertiary)
-                                    Text(word)
-                                        .font(.system(size: 14.5, weight: .medium))
-                                        .foregroundColor(RexTheme.textPrimary)
-                                    Spacer()
-                                    Button {
-                                        historyStore.remove(word)
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 11, weight: .bold))
-                                            .foregroundColor(RexTheme.textTertiary)
-                                            .frame(width: 28, height: 28)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(RexTheme.surfaceStyle(0.7))
-                        )
-
-                        Button {
-                            historyStore.clear()
-                            showToast("搜索历史已清空")
-                        } label: {
-                            Text("清空搜索历史")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(Color(hex: 0xE5484D))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 44)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .fill(RexTheme.surfaceStyle(0.7))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Spacer(minLength: 40)
-                }
-                .padding(.horizontal, 18)
-            }
-
-            if let toast = toast {
-                VStack {
-                    Spacer()
-                    RexToast(text: toast).padding(.bottom, 48)
-                }
-            }
-        }
-    }
 }
 
 /// 选择搜索源浮层底部的三角箭头（指向搜索栏左侧图标）
