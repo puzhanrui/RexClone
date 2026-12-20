@@ -764,7 +764,7 @@ struct SearchView: View {
         if entry.isSeed || !RexCatalog.all.contains(where: { $0.id == entry.id }) {
             router.push(.detailSeed(entry.seed))
         } else {
-            router.push(.detail(id: entry.id))
+            router.push(.detail(entry.id))
         }
     }
 
