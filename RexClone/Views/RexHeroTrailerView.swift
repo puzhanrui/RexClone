@@ -60,7 +60,7 @@ private struct RexHeroDirectTrailerView: UIViewRepresentable {
         player.preventsDisplaySleepDuringVideoPlayback = false
         let looper = AVPlayerLooper(player: player, templateItem: template)
         view.playerLayer.player = player
-        context.coordinator.attach(player: player, template: template, looper: looper, view: view)
+        context.coordinator.attach(player: player, template: template, looper: looper, view: view, url: url)
         player.play()
         return view
     }
@@ -80,7 +80,7 @@ private struct RexHeroDirectTrailerView: UIViewRepresentable {
     final class Coordinator: NSObject {
         private let onReady: () -> Void
         private let onFailure: () -> Void
-        private weak var view: UIView?
+        private weak var view: PlayerView?
         private var player: AVQueuePlayer?
         private var looper: AVPlayerLooper?
         private var observations: [NSKeyValueObservation] = []
@@ -93,7 +93,7 @@ private struct RexHeroDirectTrailerView: UIViewRepresentable {
             self.onFailure = onFailure
         }
 
-        func attach(player: AVQueuePlayer, template: AVPlayerItem, looper: AVPlayerLooper, view: UIView) {
+        func attach(player: AVQueuePlayer, template: AVPlayerItem, looper: AVPlayerLooper, view: PlayerView, url: URL) {
             self.player = player
             self.looper = looper
             self.view = view
@@ -113,6 +113,103 @@ private struct RexHeroDirectTrailerView: UIViewRepresentable {
             ) { [weak self] _ in
                 self?.markFailure()
             }
+            detectAndCropLetterbox(url: url)
+        }
+
+        // MARK: 去除视频内置上下黑边
+
+        /// 部分 IMDb 预告片在画面里烘焙了上下黑边（宽银幕影片放进 16:9 画幅）。
+        /// 抽一帧分析上下黑行占比，按比例放大播放层把黑边裁掉，避免竖屏铺满时顶部出现黑条。
+        private func detectAndCropLetterbox(url: URL) {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let asset = AVURLAsset(url: url)
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 240, height: 240)
+                generator.requestedTimeToleranceBefore = CMTime(seconds: 1, preferredTimescale: 600)
+                generator.requestedTimeToleranceAfter = CMTime(seconds: 1, preferredTimescale: 600)
+                var fractions: (top: CGFloat, bottom: CGFloat)?
+                for seconds in [1.5, 4.0, 8.0] {
+                    let time = CMTime(seconds: seconds, preferredTimescale: 600)
+                    guard let image = try? generator.copyCGImage(at: time, actualTime: nil) else { continue }
+                    if let detected = Self.letterboxFractions(from: image) {
+                        fractions = detected
+                        break
+                    }
+                }
+                DispatchQueue.main.async { [weak self] in
+                    self?.applyLetterbox(fractions)
+                }
+            }
+        }
+
+        private func applyLetterbox(_ fractions: (top: CGFloat, bottom: CGFloat)?) {
+            guard !didFinish, let fractions = fractions, let view = view else { return }
+            let visible = 1 - fractions.top - fractions.bottom
+            guard visible > 0.4 else { return }
+            let zoom = 1 / visible
+            guard zoom > 1.03 else { return }
+            let layer = view.playerLayer
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.25)
+            layer.setAffineTransform(CGAffineTransform(scaleX: zoom, y: zoom))
+            CATransaction.commit()
+        }
+
+        /// 从单帧图片采样上下边缘的连续近黑行，返回上下黑边占画面高度的比例；不是对称黑边则返回 nil
+        private static func letterboxFractions(from image: CGImage) -> (top: CGFloat, bottom: CGFloat)? {
+            let sampleWidth = 48
+            let ratio = CGFloat(image.height) / max(1, CGFloat(image.width))
+            let sampleHeight = max(12, Int((CGFloat(sampleWidth) * ratio).rounded()))
+            var pixels = [UInt8](repeating: 0, count: sampleWidth * sampleHeight * 4)
+            guard let context = CGContext(
+                data: &pixels,
+                width: sampleWidth,
+                height: sampleHeight,
+                bitsPerComponent: 8,
+                bytesPerRow: sampleWidth * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            context.interpolationQuality = .low
+            context.draw(image, in: CGRect(x: 0, y: 0, width: sampleWidth, height: sampleHeight))
+
+            func rowStats(_ row: Int) -> (avg: Int, maxValue: Int) {
+                var sum = 0
+                var maxValue = 0
+                let x0 = sampleWidth / 4
+                let x1 = sampleWidth - x0
+                for x in x0..<x1 {
+                    let idx = (row * sampleWidth + x) * 4
+                    let r = Int(pixels[idx])
+                    let g = Int(pixels[idx + 1])
+                    let b = Int(pixels[idx + 2])
+                    sum += r + g + b
+                    maxValue = max(maxValue, max(r, max(g, b)))
+                }
+                return (sum / max(1, (x1 - x0) * 3), maxValue)
+            }
+            func isBlack(_ row: Int) -> Bool {
+                let stats = rowStats(row)
+                return stats.avg < 12 && stats.maxValue < 34
+            }
+
+            var top = 0
+            while top < sampleHeight && isBlack(top) { top += 1 }
+            var bottom = 0
+            while bottom < sampleHeight - top && isBlack(sampleHeight - 1 - bottom) { bottom += 1 }
+            let topFraction = CGFloat(top) / CGFloat(sampleHeight)
+            let bottomFraction = CGFloat(bottom) / CGFloat(sampleHeight)
+            // 只处理上下都存在的宽银幕黑边，且两边大致对称、总占比合理
+            guard top >= 2, bottom >= 2 else { return nil }
+            guard abs(topFraction - bottomFraction) <= 0.04 else { return nil }
+            guard topFraction + bottomFraction <= 0.56 else { return nil }
+            // 黑边内侧第一行必须有实际画面内容，避免把暗场景误判成黑边
+            if top + 1 < sampleHeight {
+                let inside = rowStats(top + 1)
+                guard inside.avg >= 16 || inside.maxValue >= 42 else { return nil }
+            }
+            return (topFraction, bottomFraction)
         }
 
         private func markReady() {

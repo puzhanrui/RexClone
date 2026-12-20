@@ -662,12 +662,43 @@ enum RexTMDBService {
                     guard let u = URL(string: raw) else { return false }
                     return u.pathExtension.lowercased() == "mp4"
                 }
-            // 同一预告片有低/高清多个 MP4，列表顺序由低到高，取最后一个
-            if let raw = mp4s.last, let url = URL(string: raw) {
+            guard !mp4s.isEmpty else { continue }
+            let urls = mp4s.compactMap { URL(string: $0) }
+            guard !urls.isEmpty else { continue }
+            if let url = await bestMP4URL(from: urls) {
                 return (url, node.name?.value)
             }
         }
         return nil
+    }
+
+    /// 同一预告片有多个清晰度 MP4，用 HEAD 的 Content-Length 挑最大的那个
+    private static func bestMP4URL(from urls: [URL]) async -> URL? {
+        guard urls.count > 1 else { return urls.first }
+        var bestURL: URL?
+        var bestSize: Int64 = -1
+        await withTaskGroup(of: (URL, Int64)?.self) { group in
+            for url in urls {
+                group.addTask {
+                    var req = URLRequest(url: url)
+                    req.httpMethod = "HEAD"
+                    req.timeoutInterval = 5
+                    guard let (_, response) = try? await URLSession.shared.data(for: req),
+                          let http = response as? HTTPURLResponse,
+                          (200..<400).contains(http.statusCode),
+                          http.expectedContentLength > 0 else { return nil }
+                    return (url, http.expectedContentLength)
+                }
+            }
+            for await item in group {
+                guard let item = item else { continue }
+                if item.1 > bestSize {
+                    bestSize = item.1
+                    bestURL = item.0
+                }
+            }
+        }
+        return bestURL ?? urls.last
     }
 
     // MARK: 图片
