@@ -240,8 +240,8 @@ struct SearchView: View {
     @State private var genreFilter = "不限"
     @State private var yearFilter = "不限"
     @State private var expandedSections: Set<String> = []
-    /// 默认页各分区的折叠状态（人物 / 电影 / 电视剧 / 最近打开），默认展开
-    @State private var collapsedSections: Set<String> = []
+    /// 默认页各分区的展开状态：默认空 = 收起（横向小卡片），展开后变为纵向大卡片列表
+    @State private var expandedBrowseSections: Set<String> = []
     @State private var showSourcePicker = false
     @State private var toast: String?
     @FocusState private var searchFocused: Bool
@@ -897,23 +897,26 @@ struct SearchView: View {
 
     // MARK: - People (default page, empty store.query)
 
-    /// 分区标题：标题 + 折叠/展开按钮（Rex 同款 rectangle.compress/expand.vertical）
-    private func sectionTitle(_ title: String, key: String, trailingTitle: String? = nil, onTrailing: (() -> Void)? = nil) -> some View {
-        let collapsed = collapsedSections.contains(key)
+    /// 分区标题：标题 + 展开/收起按钮（收起显示 rectangle.expand.vertical，展开显示 rectangle.compress.vertical）
+    private func sectionTitle(_ title: String, key: String? = nil, trailingTitle: String? = nil, onTrailing: (() -> Void)? = nil) -> some View {
+        let expanded = key.map { expandedBrowseSections.contains($0) } ?? false
         return HStack(spacing: 4) {
             Text(title)
                 .font(.system(size: 19, weight: .bold))
                 .foregroundColor(RexTheme.textPrimary)
-            Button {
-                toggleCollapsed(key)
-            } label: {
-                Image(systemName: collapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(RexTheme.textPrimary.opacity(0.82))
-                    .frame(width: 32, height: 32)
-                    .contentShape(Rectangle())
+            if let key {
+                Button {
+                    toggleBrowseSection(key)
+                } label: {
+                    Image(systemName: expanded ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(RexTheme.textPrimary.opacity(0.82))
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? "收起" : "展开")
             }
-            .buttonStyle(.plain)
             Spacer(minLength: 0)
             if let trailingTitle, let onTrailing {
                 Button(action: onTrailing) {
@@ -927,12 +930,12 @@ struct SearchView: View {
         .padding(.horizontal, 18)
     }
 
-    private func toggleCollapsed(_ key: String) {
+    private func toggleBrowseSection(_ key: String) {
         withAnimation(.easeInOut(duration: 0.2)) {
-            if collapsedSections.contains(key) {
-                collapsedSections.remove(key)
+            if expandedBrowseSections.contains(key) {
+                expandedBrowseSections.remove(key)
             } else {
-                collapsedSections.insert(key)
+                expandedBrowseSections.insert(key)
             }
         }
     }
@@ -941,33 +944,29 @@ struct SearchView: View {
     private var peopleSection: some View {
         if !tmdbBrowsePeople.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                sectionTitle("人物", key: "people")
+                sectionTitle("人物")
 
-                if !collapsedSections.contains("people") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 20) {
-                            ForEach(tmdbBrowsePeople.prefix(12)) { person in
-                                tmdbPersonCell(person)
-                            }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 20) {
+                        ForEach(tmdbBrowsePeople.prefix(12)) { person in
+                            tmdbPersonCell(person)
                         }
-                        .padding(.horizontal, 18)
                     }
+                    .padding(.horizontal, 18)
                 }
             }
         } else {
             let people = matchedPeople
             VStack(alignment: .leading, spacing: 12) {
-                sectionTitle("人物", key: "people")
+                sectionTitle("人物")
 
-                if !collapsedSections.contains("people") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 22) {
-                            ForEach(people) { person in
-                                personCell(person)
-                            }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 22) {
+                        ForEach(people) { person in
+                            personCell(person)
                         }
-                        .padding(.horizontal, 18)
                     }
+                    .padding(.horizontal, 18)
                 }
             }
         }
@@ -1039,10 +1038,34 @@ struct SearchView: View {
     }
 
     private func tmdbBrowseSection(title: String, key: String, items: [RexTMDBItem]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let expanded = expandedBrowseSections.contains(key)
+        return VStack(alignment: .leading, spacing: 12) {
             sectionTitle(title, key: key)
 
-            if !collapsedSections.contains(key) {
+            if expanded {
+                // 展开：纵向全宽大卡片列表，展示该分区全部条目
+                VStack(spacing: 12) {
+                    ForEach(items) { item in
+                        Button {
+                            openDetail(title: item.title, seed: RexDetailSeed(tmdb: item))
+                        } label: {
+                            SearchBrowseCard(
+                                title: item.title,
+                                posterURL: item.posterURL,
+                                kindText: item.isSeries ? "剧集" : "电影",
+                                yearText: item.yearText,
+                                genreText: item.genreNames.first ?? "暂无分类",
+                                rating: item.voteAverage,
+                                overview: item.overview,
+                                fullWidth: true
+                            )
+                        }
+                        .buttonStyle(RexPressStyle())
+                    }
+                }
+                .padding(.horizontal, 16)
+            } else {
+                // 收起：横向滚动小卡片
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(items) { item in
@@ -1069,10 +1092,23 @@ struct SearchView: View {
     }
 
     private func mediaSection(title: String, key: String, items: [MediaItem]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let expanded = expandedBrowseSections.contains(key)
+        return VStack(alignment: .leading, spacing: 12) {
             sectionTitle(title, key: key)
 
-            if !collapsedSections.contains(key) {
+            if expanded {
+                VStack(spacing: 12) {
+                    ForEach(items) { item in
+                        Button {
+                            router.push(.detail(item.id))
+                        } label: {
+                            SearchResultCard(item: item, fullWidth: true)
+                        }
+                        .buttonStyle(RexPressStyle())
+                    }
+                }
+                .padding(.horizontal, 16)
+            } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 14) {
                         ForEach(items) { item in
@@ -1091,7 +1127,8 @@ struct SearchView: View {
     }
 
     private var recentSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let expanded = expandedBrowseSections.contains("recent")
+        return VStack(alignment: .leading, spacing: 12) {
             sectionTitle(
                 "最近打开",
                 key: "recent",
@@ -1099,26 +1136,36 @@ struct SearchView: View {
                 onTrailing: { recentStore.clear() }
             )
 
-            if !collapsedSections.contains("recent") {
-                if recentEntries.isEmpty {
-                    Text("暂无记录")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(RexTheme.textSecondary)
-                        .padding(.horizontal, 18)
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 14) {
-                            ForEach(recentEntries) { entry in
-                                Button {
-                                    openRecent(entry)
-                                } label: {
-                                    SearchResultCard(item: entry.mediaItem)
-                                }
-                                .buttonStyle(RexPressStyle())
-                            }
+            if recentEntries.isEmpty {
+                Text("暂无记录")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .padding(.horizontal, 18)
+            } else if expanded {
+                VStack(spacing: 12) {
+                    ForEach(recentEntries) { entry in
+                        Button {
+                            openRecent(entry)
+                        } label: {
+                            SearchResultCard(item: entry.mediaItem, fullWidth: true)
                         }
-                        .padding(.horizontal, 18)
+                        .buttonStyle(RexPressStyle())
                     }
+                }
+                .padding(.horizontal, 16)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        ForEach(recentEntries) { entry in
+                            Button {
+                                openRecent(entry)
+                            } label: {
+                                SearchResultCard(item: entry.mediaItem)
+                            }
+                            .buttonStyle(RexPressStyle())
+                        }
+                    }
+                    .padding(.horizontal, 18)
                 }
             }
         }
@@ -1589,6 +1636,8 @@ struct SearchBrowseCard: View {
     let genreText: String
     let rating: Double
     let overview: String
+    /// 展开列表时撑满整行宽度（收起状态固定 292 宽、横向滚动）
+    var fullWidth: Bool = false
 
     private var starCount: Int {
         guard rating > 0 else { return 0 }
@@ -1619,13 +1668,14 @@ struct SearchBrowseCard: View {
                 Text(overview.isEmpty ? "暂无简介" : overview)
                     .font(.system(size: 11.5))
                     .foregroundColor(RexTheme.textSecondary)
-                    .lineLimit(2)
+                    .lineLimit(fullWidth ? 3 : 2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
         .padding(11)
-        .frame(width: 292, alignment: .leading)
+        .frame(width: fullWidth ? nil : 292, alignment: .leading)
+        .frame(maxWidth: fullWidth ? .infinity : nil, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.66)))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(RexTheme.stroke, lineWidth: 1))
     }
@@ -1654,6 +1704,7 @@ struct SearchBrowseCard: View {
 
 struct SearchResultCard: View {
     let item: MediaItem
+    var fullWidth: Bool = false
 
     private var starCount: Int {
         guard let raw = item.ratings.first?.value, let v = Double(raw) else { return 0 }
@@ -1686,13 +1737,14 @@ struct SearchResultCard: View {
                 Text(item.overview)
                     .font(.system(size: 11.5))
                     .foregroundColor(RexTheme.textSecondary)
-                    .lineLimit(2)
+                    .lineLimit(fullWidth ? 3 : 2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
         .padding(11)
-        .frame(width: 292, alignment: .leading)
+        .frame(width: fullWidth ? nil : 292, alignment: .leading)
+        .frame(maxWidth: fullWidth ? .infinity : nil, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.66)))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(RexTheme.stroke, lineWidth: 1))
     }
