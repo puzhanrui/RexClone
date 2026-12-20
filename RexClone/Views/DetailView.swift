@@ -116,8 +116,9 @@ struct DetailView: View {
     @State private var pendingScrollEpisode: Int?
     @State private var tmdbCast: [RexTMDBCast] = []
     @State private var tmdbTVId: Int?
-    @State private var seasonStillKey = ""
-    @State private var seasonStills: [Int: String] = [:]
+    @State private var episodeInfoKey = ""
+    @State private var episodeInfo: [Int: RexTMDBEpisodeInfo] = [:]
+    @State private var tmdbSeasonNumbers: [Int] = []
     @ObservedObject private var personalStore = RexPersonalStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @ObservedObject private var coverStore = RexCoverOverrideStore.shared
@@ -250,7 +251,8 @@ struct DetailView: View {
                     episodes: episodes,
                     currentNumber: highlightedEpisodeNumber,
                     episodeOffset: currentSeasonOffset,
-                    hasSource: resumeRecord != nil
+                    hasSource: resumeRecord != nil,
+                    episodeInfo: episodeInfo
                 ) { number in
                     detailSheet = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
@@ -267,8 +269,9 @@ struct DetailView: View {
         await MainActor.run {
             tmdbCast = []
             tmdbTVId = nil
-            seasonStillKey = ""
-            seasonStills = [:]
+            tmdbSeasonNumbers = []
+            episodeInfoKey = ""
+            episodeInfo = [:]
         }
         guard RexTMDBConfig.isConfigured else {
             if !isSeedPage {
@@ -305,25 +308,78 @@ struct DetailView: View {
                 let cast = Array((detail.credits?.cast ?? []).prefix(16)).filter {
                     !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 }
-                await MainActor.run { tmdbCast = cast }
+                let seasonNumbers = (detail.seasons ?? [])
+                    .compactMap { $0.seasonNumber }
+                    .filter { $0 > 0 }
+                    .sorted()
+                await MainActor.run {
+                    tmdbCast = cast
+                    if lookup.mediaType == "tv" {
+                        tmdbSeasonNumbers = seasonNumbers
+                    }
+                }
             }
             if lookup.mediaType == "tv" {
-                await loadSeasonStillsIfNeeded()
+                await loadEpisodeInfoIfNeeded()
             }
         }
     }
 
-    /// 当前季的分集剧照：TMDB tv/{id}/season/{n} 的 still_path，按「剧集-季」缓存；切季时重新拉取
+    /// 当前季每一集的 TMDB 信息（剧照 / 集名 / 日期 / 时长）。
+    /// TMDB 上不少动画只有一季（例如《凡人修仙传》211 集全在第 1 季），
+    /// 而本地目录把总集数拆成「第 1/2/3…季」展示，所以按 TMDB 各季顺序展平后，
+    /// 用全剧连续集号对齐，再折算成本季内的集号。
     @MainActor
-    private func loadSeasonStillsIfNeeded() async {
+    private func loadEpisodeInfoIfNeeded() async {
         guard item.isSeries, let tvID = tmdbTVId, tvID > 0 else { return }
-        let seasonNumber = max(1, selectedSeasonIndex + 1)
-        let key = "\(tvID)-\(seasonNumber)"
-        if seasonStillKey == key { return }
-        let stills = await RexTMDBService.seasonStills(tvID: tvID, seasonNumber: seasonNumber)
-        if Task.isCancelled { return }
-        seasonStillKey = key
-        seasonStills = stills
+        let index = selectedSeasonIndex
+        let seasonNumbers = tmdbSeasonNumbers.isEmpty ? [1] : tmdbSeasonNumbers
+        let offset = seasonOffset(index)
+        let localCount = max(1, seasons.indices.contains(index) ? seasons[index].episodes.count : 0)
+        let needTo = offset + localCount
+        let key = "\(tvID)-\(index)-\(seasonNumbers.count)"
+        if episodeInfoKey == key { return }
+
+        var flat: [Int: RexTMDBEpisodeInfo] = [:]
+        var global = 0
+        for seasonNumber in seasonNumbers {
+            let eps = await RexTMDBService.seasonEpisodes(tvID: tvID, seasonNumber: seasonNumber)
+            if Task.isCancelled { return }
+            guard !eps.isEmpty else { continue }
+            for ep in eps {
+                global += 1
+                if global > offset && global <= needTo {
+                    flat[global - offset] = ep
+                }
+            }
+            if global >= needTo { break }
+        }
+        guard !Task.isCancelled, selectedSeasonIndex == index else { return }
+        episodeInfoKey = key
+        episodeInfo = flat
+    }
+
+    /// 本季某一集对应的 TMDB 信息
+    private func tmdbInfo(for ep: MediaEpisode) -> RexTMDBEpisodeInfo? {
+        episodeInfo[ep.number]
+    }
+
+    /// 界面显示的集名：优先 TMDB 官方分集名，缺失时回退本地标题
+    private func episodeTitle(_ ep: MediaEpisode) -> String {
+        if let name = tmdbInfo(for: ep)?.name.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        return ep.title
+    }
+
+    private func episodeDateLine(_ ep: MediaEpisode) -> String {
+        if let date = tmdbInfo(for: ep)?.airDate, !date.isEmpty { return date }
+        return ep.dateLine
+    }
+
+    private func episodeRuntime(_ ep: MediaEpisode) -> Int {
+        if let r = tmdbInfo(for: ep)?.runtime, r > 0 { return r }
+        return ep.durationMinutes
     }
 
     @MainActor
@@ -1616,9 +1672,9 @@ struct DetailView: View {
                         selectedSeasonIndex = idx
                         focusedEpisodeNumber = nil
                         pendingScrollEpisode = nil
-                        seasonStills = [:]
-                        seasonStillKey = ""
-                        Task { await loadSeasonStillsIfNeeded() }
+                        episodeInfo = [:]
+                        episodeInfoKey = ""
+                        Task { await loadEpisodeInfoIfNeeded() }
                     } label: {
                         HStack {
                             if idx == selectedSeasonIndex {
@@ -1745,7 +1801,7 @@ struct DetailView: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                DetailEpisodeStill(art: ep.art, url: seasonStills[ep.number])
+                DetailEpisodeStill(art: ep.art, url: tmdbInfo(for: ep)?.stillURL)
                     .frame(width: width, height: height)
                     .clipped()
                     .opacity(playable ? 1 : 0.72)
@@ -1796,12 +1852,12 @@ struct DetailView: View {
             }
             .shadow(color: Color.black.opacity(isCurrent ? 0.32 : 0.16), radius: isCurrent ? 12 : 8, x: 0, y: 6)
 
-            Text("第\(global)集 \(ep.title)")
+            Text("第\(global)集 \(episodeTitle(ep))")
                 .font(.system(size: 11.5, weight: isCurrent ? .heavy : .bold))
                 .foregroundColor(isCurrent ? RexTheme.accentText : RexTheme.textPrimary)
                 .lineLimit(1)
                 .padding(.top, 8)
-            Text(playable ? "\(ep.dateLine) · \(ep.durationMinutes) 分钟 · 在线" : "\(ep.dateLine) · \(ep.durationMinutes) 分钟")
+            Text(playable ? "\(episodeDateLine(ep)) · \(episodeRuntime(ep)) 分钟 · 在线" : "\(episodeDateLine(ep)) · \(episodeRuntime(ep)) 分钟")
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundColor(RexTheme.textSecondary)
                 .lineLimit(1)
@@ -2109,6 +2165,7 @@ private struct EpisodeFinderSheet: View {
     let currentNumber: Int
     var episodeOffset: Int = 0
     var hasSource: Bool = false
+    var episodeInfo: [Int: RexTMDBEpisodeInfo] = [:]
     let onPick: (Int) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -2121,13 +2178,29 @@ private struct EpisodeFinderSheet: View {
         ep.hasResource || hasSource
     }
 
+    private func title(_ ep: MediaEpisode) -> String {
+        if let name = episodeInfo[ep.number]?.name.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        return ep.title
+    }
+
+    private func dateLine(_ ep: MediaEpisode) -> String {
+        episodeInfo[ep.number]?.airDate ?? ep.dateLine
+    }
+
+    private func runtime(_ ep: MediaEpisode) -> Int {
+        if let r = episodeInfo[ep.number]?.runtime, r > 0 { return r }
+        return ep.durationMinutes
+    }
+
     private var filtered: [MediaEpisode] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return episodes }
         let digits = q.filter { $0.isNumber }
         return episodes.filter { ep in
             let shown = String(displayNumber(ep))
-            if shown.contains(q) || ep.title.localizedCaseInsensitiveContains(q) { return true }
+            if shown.contains(q) || title(ep).localizedCaseInsensitiveContains(q) { return true }
             if !digits.isEmpty && shown.contains(digits) { return true }
             return false
         }
@@ -2178,11 +2251,11 @@ private struct EpisodeFinderSheet: View {
                                         .foregroundColor(ep.number == currentNumber ? RexTheme.accentText : RexTheme.textSecondary)
                                         .frame(width: 34, alignment: .leading)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(ep.title)
+                                        Text(title(ep))
                                             .font(.system(size: 14, weight: .semibold))
                                             .foregroundColor(RexTheme.textPrimary)
                                             .lineLimit(1)
-                                        Text("\(ep.dateLine) · \(ep.durationMinutes) 分钟 · \(isPlayable(ep) ? "在线" : "缺少资源")")
+                                        Text("\(dateLine(ep)) · \(runtime(ep)) 分钟 · \(isPlayable(ep) ? "在线" : "缺少资源")")
                                             .font(.system(size: 11, weight: .medium))
                                             .foregroundColor(isPlayable(ep) ? RexTheme.textSecondary : RexTheme.warning)
                                             .lineLimit(1)

@@ -250,11 +250,28 @@ struct RexTMDBRecommendations: Decodable {
 
 struct RexTMDBSeasonEpisode: Decodable {
     let episodeNumber: Int?
+    let name: String?
     let stillPath: String?
+    let airDate: String?
+    let runtime: Int?
 }
 
 struct RexTMDBSeasonDetail: Decodable {
     let episodes: [RexTMDBSeasonEpisode]?
+}
+
+struct RexTMDBSeasonSummary: Decodable {
+    let seasonNumber: Int?
+    let episodeCount: Int?
+}
+
+/// 已解析的 TMDB 分集信息：集名、剧照、播出日期、时长
+struct RexTMDBEpisodeInfo: Hashable {
+    let number: Int
+    let name: String
+    let stillURL: String?
+    let airDate: String?
+    let runtime: Int?
 }
 
 struct RexTMDBDetail: Decodable {
@@ -272,6 +289,7 @@ struct RexTMDBDetail: Decodable {
     let episodeRunTime: [Int]?
     let numberOfSeasons: Int?
     let numberOfEpisodes: Int?
+    let seasons: [RexTMDBSeasonSummary]?
     let voteAverage: Double?
     let genres: [RexTMDBGenre]?
     let credits: RexTMDBCredits?
@@ -439,39 +457,47 @@ enum RexTMDBService {
         return try decode(RexTMDBDetail.self, from: data)
     }
 
-    // MARK: 分集剧照
+    // MARK: 分集信息（剧照 / 集名 / 日期 / 时长）
 
     private static let seasonStillLock = NSLock()
-    private static var seasonStillCache: [String: [Int: String]] = [:]
+    private static var seasonEpisodeCache: [String: [RexTMDBEpisodeInfo]] = [:]
 
-    /// 拉取某一季每集的 still_path，拼成 w780 的剧照地址（集数 → URL）。
-    /// 按 host|key|tvID|season 缓存，失败或该季没有剧照时返回空字典，由调用方回退主图。
-    static func seasonStills(tvID: Int, seasonNumber: Int) async -> [Int: String] {
-        guard RexTMDBConfig.isConfigured, tvID > 0, seasonNumber > 0 else { return [:] }
+    /// 拉取 TMDB 某一季的全部分集（集名、still_path 剧照 w780、播出日期、时长）。
+    /// 按 host|key|tvID|season 缓存，失败时返回空数组。
+    static func seasonEpisodes(tvID: Int, seasonNumber: Int) async -> [RexTMDBEpisodeInfo] {
+        guard RexTMDBConfig.isConfigured, tvID > 0, seasonNumber > 0 else { return [] }
         let cacheKey = "\(RexTMDBConfig.host)|\(RexTMDBConfig.maskedKey)|\(tvID)|\(seasonNumber)"
         seasonStillLock.lock()
-        let cached = seasonStillCache[cacheKey]
+        let cached = seasonEpisodeCache[cacheKey]
         seasonStillLock.unlock()
         if let cached = cached { return cached }
 
         guard let data = try? await request(path: "/3/tv/\(tvID)/season/\(seasonNumber)", query: [
             URLQueryItem(name: "language", value: language)
         ]),
-        let decoded = try? decode(RexTMDBSeasonDetail.self, from: data) else { return [:] }
+        let decoded = try? decode(RexTMDBSeasonDetail.self, from: data),
+        let rawEpisodes = decoded.episodes else { return [] }
 
-        var map: [Int: String] = [:]
-        for ep in decoded.episodes ?? [] {
-            guard let number = ep.episodeNumber,
-                  let path = ep.stillPath,
-                  let url = imageURL(path: path, size: "w780") else { continue }
-            map[number] = url
+        var list: [RexTMDBEpisodeInfo] = []
+        for ep in rawEpisodes {
+            guard let number = ep.episodeNumber, number > 0 else { continue }
+            let name = (ep.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let still = imageURL(path: ep.stillPath, size: "w780")
+            let air = (ep.airDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            list.append(RexTMDBEpisodeInfo(
+                number: number,
+                name: name,
+                stillURL: still,
+                airDate: air.isEmpty ? nil : air,
+                runtime: (ep.runtime ?? 0) > 0 ? ep.runtime : nil
+            ))
         }
-        if !map.isEmpty {
+        if !list.isEmpty {
             seasonStillLock.lock()
-            seasonStillCache[cacheKey] = map
+            seasonEpisodeCache[cacheKey] = list
             seasonStillLock.unlock()
         }
-        return map
+        return list
     }
 
     // MARK: 目录条目的封面 / 背景查找
