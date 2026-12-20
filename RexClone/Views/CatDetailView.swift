@@ -413,7 +413,11 @@ struct CatDetailView: View {
     }
 
     private func absorbCover() {
-        guard let id = matchedMediaID else { return }
+        guard let id = matchedMediaID else {
+            // 未命中内置目录的猫源条目也记入「最近打开」，重开回到聚合详情页
+            RexRecentOpenedStore.shared.record(seed: RexDetailSeed(cat: current))
+            return
+        }
         RexRecentOpenedStore.shared.record(id)
         Task { await RexMediaPosterStore.shared.resolve(id: id, title: current.title) }
         guard !current.pic.isEmpty else { return }

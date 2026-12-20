@@ -828,6 +828,8 @@ struct RexTMDBDetailView: View {
                        let poster = RexTMDBService.imageURL(path: path, size: "w500") {
                         RexMediaPosterStore.shared.set(poster, for: mediaID)
                     }
+                } else {
+                    RexRecentOpenedStore.shared.record(seed: RexDetailSeed(tmdb: item))
                 }
                 RexLog.info(.app, "TMDB 详情加载完成：\(value.displayTitle)")
             } catch {

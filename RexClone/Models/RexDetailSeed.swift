@@ -138,7 +138,8 @@ struct RexDetailSeed: Hashable {
             director: director,
             region: region,
             mediaType: mediaType,
-            tmdbID: tmdbID
+            tmdbID: tmdbID,
+            posterURL: posterURL
         )
     }
 

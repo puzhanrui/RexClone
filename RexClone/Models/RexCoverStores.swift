@@ -4,52 +4,180 @@ import SwiftUI
 
 // MARK: - 最近打开
 
-/// 搜索页底部「最近打开」：真实记录用户打开过的内置目录条目，按最近一次打开排序并持久化。
+/// 最近打开的一条记录：同时支持内置目录条目和搜索页外部种子（猫源 / 豆瓣 / TMDB），
+/// 持久化完整字段，返回搜索页时能直接还原卡片并重新进入同一个详情页。
+struct RexRecentOpenedEntry: Codable, Hashable, Identifiable {
+    var id: String
+    var title: String
+    var originalTitle: String
+    var year: String
+    var overview: String
+    var posterURL: String
+    var backdropURL: String
+    var genres: [String]
+    var region: String
+    var episodeCount: Int
+    var director: String
+    var cast: [String]
+    var mediaType: String
+    var tmdbID: Int
+    /// 来自搜索页外部种子时为 true，重开走聚合详情页（`.detailSeed`）
+    var isSeed: Bool
+
+    init(seed: RexDetailSeed) {
+        id = seed.id
+        title = seed.title
+        originalTitle = seed.originalTitle
+        year = seed.year
+        overview = seed.overview
+        posterURL = seed.posterURL
+        backdropURL = seed.backdropURL
+        genres = seed.genres
+        region = seed.region
+        episodeCount = seed.episodeCount
+        director = seed.director
+        cast = seed.cast
+        mediaType = seed.mediaType
+        tmdbID = seed.tmdbID
+        isSeed = true
+    }
+
+    init(item: MediaItem) {
+        id = item.id
+        title = item.title
+        originalTitle = item.originalTitle
+        year = item.year > 0 ? String(item.year) : ""
+        overview = item.overview
+        posterURL = item.posterURL
+        backdropURL = ""
+        genres = item.genres
+        region = item.region
+        episodeCount = item.episodeCount
+        director = item.director
+        cast = item.cast
+        mediaType = item.mediaType
+        tmdbID = item.tmdbID
+        isSeed = false
+    }
+
+    var seed: RexDetailSeed {
+        RexDetailSeed(
+            id: id,
+            title: title,
+            originalTitle: originalTitle,
+            year: year,
+            overview: overview,
+            posterURL: posterURL,
+            backdropURL: backdropURL,
+            genres: genres,
+            region: region,
+            episodeCount: episodeCount,
+            director: director,
+            cast: cast,
+            mediaType: mediaType,
+            tmdbID: tmdbID
+        )
+    }
+
+    var mediaItem: MediaItem {
+        MediaItem(
+            id: id,
+            title: title,
+            originalTitle: originalTitle,
+            year: Int(year.prefix(4)) ?? 0,
+            dateLine: year.isEmpty ? "" : "\(year)年",
+            genres: genres,
+            overview: overview,
+            art: "",
+            poster: "",
+            ratings: [],
+            episodeCount: episodeCount,
+            runtimeMinutes: 0,
+            progress: nil,
+            progressText: nil,
+            cast: cast,
+            director: director,
+            region: region,
+            mediaType: mediaType,
+            tmdbID: tmdbID,
+            posterURL: posterURL
+        )
+    }
+}
+
+/// 搜索页底部「最近打开」：记录用户打开过的详情页（内置目录 + 搜索页外部剧集 / 电影），
+/// 按最近一次打开排序并持久化。
 final class RexRecentOpenedStore: ObservableObject {
     static let shared = RexRecentOpenedStore()
 
-    @Published private(set) var ids: [String] = []
+    @Published private(set) var entries: [RexRecentOpenedEntry] = []
 
-    private let key = "rex.recentOpened.v1"
+    private let key = "rex.recentOpened.v2"
+    private let legacyKey = "rex.recentOpened.v1"
     private let maxCount = 12
 
     private init() {
-        if let saved = UserDefaults.standard.stringArray(forKey: key) {
-            ids = saved.filter { id in RexCatalog.all.contains(where: { $0.id == id }) }
+        if let data = UserDefaults.standard.data(forKey: key),
+           let saved = try? JSONDecoder().decode([RexRecentOpenedEntry].self, from: data) {
+            entries = Array(saved.prefix(maxCount))
+            return
+        }
+        var seedEntries: [RexRecentOpenedEntry] = []
+        func appendCatalog(_ id: String) {
+            guard !seedEntries.contains(where: { $0.id == id }) else { return }
+            if let item = RexCatalog.all.first(where: { $0.id == id }) {
+                seedEntries.append(RexRecentOpenedEntry(item: item))
+            }
+        }
+        if let savedIDs = UserDefaults.standard.stringArray(forKey: legacyKey) {
+            // 旧版只存了内置目录 id，迁移为完整条目
+            savedIDs.forEach(appendCatalog)
         } else {
             // 首次升级：用观看历史里的目录条目做初始记录，避免「最近打开」一片空白
-            let historyIDs = RexWatchHistoryStore.shared.records.compactMap { $0.mediaID }
-            var seed: [String] = []
-            for id in historyIDs where RexCatalog.all.contains(where: { $0.id == id }) && !seed.contains(id) {
-                seed.append(id)
-            }
-            ids = Array(seed.prefix(maxCount))
-            if !ids.isEmpty { persist() }
+            RexWatchHistoryStore.shared.records.compactMap { $0.mediaID }.forEach(appendCatalog)
         }
+        entries = Array(seedEntries.prefix(maxCount))
+        if !entries.isEmpty { persist() }
     }
 
+    /// 兼容旧调用：内置目录 id 仍可记录；外部条目请用 record(seed:) / record(item:)
     func record(_ id: String) {
-        guard RexCatalog.all.contains(where: { $0.id == id }) else { return }
-        var next = ids.filter { $0 != id }
-        next.insert(id, at: 0)
+        guard let item = RexCatalog.all.first(where: { $0.id == id }) else { return }
+        insert(RexRecentOpenedEntry(item: item))
+    }
+
+    func record(item: MediaItem) {
+        insert(RexRecentOpenedEntry(item: item))
+    }
+
+    func record(seed: RexDetailSeed) {
+        insert(RexRecentOpenedEntry(seed: seed))
+    }
+
+    private func insert(_ entry: RexRecentOpenedEntry) {
+        guard !entry.id.isEmpty else { return }
+        var next = entries.filter { $0.id != entry.id }
+        next.insert(entry, at: 0)
         if next.count > maxCount { next = Array(next.prefix(maxCount)) }
-        guard next != ids else { return }
-        ids = next
+        guard next != entries else { return }
+        entries = next
         persist()
     }
 
     func clear() {
-        guard !ids.isEmpty else { return }
-        ids = []
-        UserDefaults.standard.set([String](), forKey: key)
+        guard !entries.isEmpty else { return }
+        entries = []
+        UserDefaults.standard.removeObject(forKey: key)
     }
 
     var items: [MediaItem] {
-        ids.compactMap { id in RexCatalog.all.first(where: { $0.id == id }) }
+        entries.map(\.mediaItem)
     }
 
     private func persist() {
-        UserDefaults.standard.set(ids, forKey: key)
+        if let data = try? JSONEncoder().encode(entries) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
     }
 }
 
@@ -118,7 +246,9 @@ struct RexMediaCover: View {
     @ObservedObject private var coverStore = RexCoverOverrideStore.shared
 
     private var remoteURL: String? {
-        posterStore.url(for: item.id) ?? coverStore.url(for: item.id)
+        if let url = posterStore.url(for: item.id) ?? coverStore.url(for: item.id) { return url }
+        let direct = item.posterURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return direct.isEmpty ? nil : direct
     }
 
     var body: some View {

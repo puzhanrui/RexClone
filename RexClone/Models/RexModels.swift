@@ -70,6 +70,8 @@ struct MediaItem: Identifiable {
     var mediaType: String = ""
     /// TMDB 搜索带入的条目 ID，> 0 时详情页直接按 ID 拉取分集，不再靠片名重新搜索
     var tmdbID: Int = 0
+    /// 外部条目（搜索页种子 / 最近打开）自带的远程海报地址，本地目录条目为空
+    var posterURL: String = ""
 
     var isSeries: Bool { episodeCount > 1 }
 

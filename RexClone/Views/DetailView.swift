@@ -77,11 +77,14 @@ struct DetailView: View {
     let item: MediaItem
     /// 由搜索页的外部影片（猫源 / 豆瓣 / TMDB）带入，未内置在目录中时隐藏目录专属的假选集 / 相关推荐等区块
     private let isSeedPage: Bool
+    /// 搜索页外部种子：用于「最近打开」完整保存并可重新进入同一详情页
+    private let seed: RexDetailSeed?
     @EnvironmentObject private var router: RexRouter
 
     init(item: MediaItem) {
         self.item = item
         self.isSeedPage = false
+        self.seed = nil
         _tmdbBackdropURL = State(initialValue: nil)
         _tmdbPosterURL = State(initialValue: nil)
     }
@@ -89,6 +92,7 @@ struct DetailView: View {
     init(seed: RexDetailSeed) {
         self.item = seed.mediaItem
         self.isSeedPage = true
+        self.seed = seed
         _tmdbBackdropURL = State(initialValue: seed.backdropURL.isEmpty ? nil : seed.backdropURL)
         _tmdbPosterURL = State(initialValue: seed.posterURL.isEmpty ? nil : seed.posterURL)
     }
@@ -259,7 +263,11 @@ struct DetailView: View {
             }
         }
         .task(id: item.id) {
-            RexRecentOpenedStore.shared.record(item.id)
+            if let seed = seed {
+                RexRecentOpenedStore.shared.record(seed: seed)
+            } else {
+                RexRecentOpenedStore.shared.record(item: item)
+            }
             await loadCatResources()
         }
         .task(id: item.id) {

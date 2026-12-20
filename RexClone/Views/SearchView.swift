@@ -318,8 +318,8 @@ struct SearchView: View {
         store.remoteHits.filter { $0.isCelebrity }
     }
 
-    private var recentItems: [MediaItem] {
-        recentStore.items
+    private var recentEntries: [RexRecentOpenedEntry] {
+        recentStore.entries
     }
 
     private var showsRecent: Bool {
@@ -759,6 +759,15 @@ struct SearchView: View {
         }
     }
 
+    /// 最近打开：外部种子回到聚合详情页，内置目录条目回到目录详情页
+    private func openRecent(_ entry: RexRecentOpenedEntry) {
+        if entry.isSeed || !RexCatalog.all.contains(where: { $0.id == entry.id }) {
+            router.push(.detailSeed(entry.seed))
+        } else {
+            router.push(.detail(id: entry.id))
+        }
+    }
+
     private func openDouban(_ hit: DoubanHit) {
         guard let urlString = hit.url, let url = URL(string: urlString) else { return }
         UIApplication.shared.open(url)
@@ -893,7 +902,7 @@ struct SearchView: View {
                     .font(.system(size: 19, weight: .bold))
                     .foregroundColor(RexTheme.textPrimary)
                 Spacer()
-                if !recentStore.ids.isEmpty {
+                if !recentEntries.isEmpty {
                     Button {
                         recentStore.clear()
                     } label: {
@@ -906,7 +915,7 @@ struct SearchView: View {
             }
             .padding(.horizontal, 18)
 
-            if recentItems.isEmpty {
+            if recentEntries.isEmpty {
                 Text("暂无记录")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(RexTheme.textSecondary)
@@ -914,11 +923,11 @@ struct SearchView: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {
-                        ForEach(recentItems) { item in
+                        ForEach(recentEntries) { entry in
                             Button {
-                                router.push(.detail(item.id))
+                                openRecent(entry)
                             } label: {
-                                SearchResultCard(item: item)
+                                SearchResultCard(item: entry.mediaItem)
                             }
                             .buttonStyle(RexPressStyle())
                         }
@@ -1146,7 +1155,7 @@ struct SearchResultCard: View {
     }
 
     private var subtitle: String {
-        let kind = item.isSeries ? "剧集" : "电影"
+        let kind = (item.isSeries || item.mediaType == "tv") ? "剧集" : "电影"
         let genre = item.genres.prefix(2).joined(separator: " / ")
         return [kind, String(item.year), genre.isEmpty ? item.region : genre].joined(separator: " · ")
     }
