@@ -97,6 +97,9 @@ struct DetailView: View {
     @State private var focusedEpisodeNumber: Int?
     @State private var pendingScrollEpisode: Int?
     @State private var tmdbCast: [RexTMDBCast] = []
+    @State private var tmdbTVId: Int?
+    @State private var seasonStillKey = ""
+    @State private var seasonStills: [Int: String] = [:]
     @ObservedObject private var personalStore = RexPersonalStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @ObservedObject private var coverStore = RexCoverOverrideStore.shared
@@ -241,7 +244,12 @@ struct DetailView: View {
 
     /// 用 TMDB 的 backdrop_path（w1280）做背景、poster_path（w500）做封面；未配置时走本地图
     private func loadTMDBArtwork() async {
-        await MainActor.run { tmdbCast = [] }
+        await MainActor.run {
+            tmdbCast = []
+            tmdbTVId = nil
+            seasonStillKey = ""
+            seasonStills = [:]
+        }
         guard RexTMDBConfig.isConfigured else {
             if !isSeedPage {
                 tmdbBackdropURL = nil
@@ -269,6 +277,9 @@ struct DetailView: View {
         }
         // 演职人员头像：用 TMDB credits 的 profile_path，失败时保留首字母占位
         if let lookup = lookup {
+            if lookup.mediaType == "tv" {
+                await MainActor.run { tmdbTVId = lookup.tmdbID }
+            }
             if let detail = try? await RexTMDBService.detail(mediaType: lookup.mediaType, id: lookup.tmdbID) {
                 guard !Task.isCancelled else { return }
                 let cast = Array((detail.credits?.cast ?? []).prefix(16)).filter {
@@ -276,7 +287,23 @@ struct DetailView: View {
                 }
                 await MainActor.run { tmdbCast = cast }
             }
+            if lookup.mediaType == "tv" {
+                await loadSeasonStillsIfNeeded()
+            }
         }
+    }
+
+    /// 当前季的分集剧照：TMDB tv/{id}/season/{n} 的 still_path，按「剧集-季」缓存；切季时重新拉取
+    @MainActor
+    private func loadSeasonStillsIfNeeded() async {
+        guard item.isSeries, let tvID = tmdbTVId, tvID > 0 else { return }
+        let seasonNumber = max(1, selectedSeasonIndex + 1)
+        let key = "\(tvID)-\(seasonNumber)"
+        if seasonStillKey == key { return }
+        let stills = await RexTMDBService.seasonStills(tvID: tvID, seasonNumber: seasonNumber)
+        if Task.isCancelled { return }
+        seasonStillKey = key
+        seasonStills = stills
     }
 
     @MainActor
@@ -687,19 +714,20 @@ struct DetailView: View {
                 ratingsRow
             }
 
-            playResourcesSection
-
             if isSeedPage {
+                playResourcesSection
                 if !hasPlaySectionContent && !isAnyResourceLoading {
                     emptyState
                 }
             } else if item.isSeries {
                 seasonSection
+                playResourcesSection
                 if !hasPlaySectionContent && !isAnyResourceLoading {
                     emptyState
                 }
                 providerRow
             } else {
+                playResourcesSection
                 relatedSection
                 if !hasPlaySectionContent && !isAnyResourceLoading {
                     emptyState
@@ -1465,7 +1493,7 @@ struct DetailView: View {
                                 .onTapGesture {
                                     focusedEpisodeNumber = ep.number
                                     if ep.hasResource {
-                                        showToast("第\(ep.number)集 · 请从上方「播放资源」选择片源播放")
+                                        showToast("第\(ep.number)集 · 请从下方「播放资源」选择片源播放")
                                     } else {
                                         showToast("第\(ep.number)集缺少资源")
                                     }
@@ -1498,6 +1526,9 @@ struct DetailView: View {
                         selectedSeasonIndex = idx
                         focusedEpisodeNumber = nil
                         pendingScrollEpisode = nil
+                        seasonStills = [:]
+                        seasonStillKey = ""
+                        Task { await loadSeasonStillsIfNeeded() }
                     } label: {
                         HStack {
                             if idx == selectedSeasonIndex {
@@ -1622,7 +1653,7 @@ struct DetailView: View {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
-                RexArt(name: ep.art, contentMode: .fill)
+                DetailEpisodeStill(art: ep.art, url: seasonStills[ep.number])
                     .frame(width: width, height: height)
                     .clipped()
                     .opacity(ep.hasResource ? 1 : 0.72)
@@ -2076,6 +2107,35 @@ private struct EpisodeFinderSheet: View {
                     .padding(.horizontal, 18)
                     .padding(.bottom, 24)
                 }
+            }
+        }
+    }
+}
+
+/// 选集卡片封面：优先 TMDB 分集剧照（still_path），没有 / 加载中 / 失败时显示主图
+private struct DetailEpisodeStill: View {
+    let art: String
+    let url: String?
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            RexArt(name: art, contentMode: .fill)
+            if let img = image {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+            }
+        }
+        .task(id: url) {
+            image = nil
+            guard let raw = url?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return }
+            if let cached = RexRemoteImageCache.shared.image(for: raw, maxPixel: 780) {
+                image = cached
+                return
+            }
+            if let loaded = await RexRemoteImageCache.shared.load(raw, maxPixel: 780), !Task.isCancelled {
+                image = loaded
             }
         }
     }

@@ -118,6 +118,13 @@ struct RootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if router.route == nil {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    RexDockBottomFade(dark: isDarkAppearance)
+                }
+                .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
+
                 RexDockBar(
                     tab: $router.tab,
                     dark: isDarkAppearance,

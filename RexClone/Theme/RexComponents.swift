@@ -452,6 +452,36 @@ struct PosterCard: View {
 }
 
 
+// MARK: - Dock bottom fade
+
+/// 底部 Dock 后方的渐隐遮罩（方案 B）：Dock 保持 B++ 通透玻璃，
+/// 只在页面底部把滚动内容淡出到页面底色，避免卡片和文字从玻璃后面透出来显得杂乱。
+struct RexDockBottomFade: View {
+    var dark: Bool
+
+    private var base: Color {
+        dark ? Color(hex: 0x0B0A10) : Color(hex: 0xEAE6F5)
+    }
+
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: base, location: 0.0),
+                .init(color: base, location: 0.50),
+                .init(color: base.opacity(0.86), location: 0.62),
+                .init(color: base.opacity(0.50), location: 0.76),
+                .init(color: base.opacity(0.16), location: 0.90),
+                .init(color: base.opacity(0.0), location: 1.0)
+            ],
+            startPoint: .bottom,
+            endPoint: .top
+        )
+        .frame(height: 196)
+        .frame(maxWidth: .infinity)
+        .allowsHitTesting(false)
+    }
+}
+
 // MARK: - Glass background (real backdrop blur)
 
 /// 真毛玻璃背景：UIVisualEffectView 背景模糊 + 低浓度底色 + 顶部 1px 内高光

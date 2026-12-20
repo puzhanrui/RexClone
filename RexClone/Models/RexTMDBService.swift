@@ -248,6 +248,15 @@ struct RexTMDBRecommendations: Decodable {
     let results: [RexTMDBRawItem]?
 }
 
+struct RexTMDBSeasonEpisode: Decodable {
+    let episodeNumber: Int?
+    let stillPath: String?
+}
+
+struct RexTMDBSeasonDetail: Decodable {
+    let episodes: [RexTMDBSeasonEpisode]?
+}
+
 struct RexTMDBDetail: Decodable {
     let id: Int
     let title: String?
@@ -428,6 +437,41 @@ enum RexTMDBService {
             URLQueryItem(name: "append_to_response", value: "credits,recommendations")
         ])
         return try decode(RexTMDBDetail.self, from: data)
+    }
+
+    // MARK: 分集剧照
+
+    private static let seasonStillLock = NSLock()
+    private static var seasonStillCache: [String: [Int: String]] = [:]
+
+    /// 拉取某一季每集的 still_path，拼成 w780 的剧照地址（集数 → URL）。
+    /// 按 host|key|tvID|season 缓存，失败或该季没有剧照时返回空字典，由调用方回退主图。
+    static func seasonStills(tvID: Int, seasonNumber: Int) async -> [Int: String] {
+        guard RexTMDBConfig.isConfigured, tvID > 0, seasonNumber > 0 else { return [:] }
+        let cacheKey = "\(RexTMDBConfig.host)|\(RexTMDBConfig.maskedKey)|\(tvID)|\(seasonNumber)"
+        seasonStillLock.lock()
+        let cached = seasonStillCache[cacheKey]
+        seasonStillLock.unlock()
+        if let cached = cached { return cached }
+
+        guard let data = try? await request(path: "/3/tv/\(tvID)/season/\(seasonNumber)", query: [
+            URLQueryItem(name: "language", value: language)
+        ]),
+        let decoded = try? decode(RexTMDBSeasonDetail.self, from: data) else { return [:] }
+
+        var map: [Int: String] = [:]
+        for ep in decoded.episodes ?? [] {
+            guard let number = ep.episodeNumber,
+                  let path = ep.stillPath,
+                  let url = imageURL(path: path, size: "w780") else { continue }
+            map[number] = url
+        }
+        if !map.isEmpty {
+            seasonStillLock.lock()
+            seasonStillCache[cacheKey] = map
+            seasonStillLock.unlock()
+        }
+        return map
     }
 
     // MARK: 目录条目的封面 / 背景查找
