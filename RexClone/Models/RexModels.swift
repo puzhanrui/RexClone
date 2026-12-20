@@ -88,8 +88,13 @@ struct MediaItem: Identifiable {
     }
 
     var detailMetaLine: String {
-        let tail = isSeries ? "\(episodeCount)集" : runtimeLabel
-        return "\(chineseDateText) · \(region) · \(tail)"
+        let tail: String
+        if isSeries {
+            tail = episodeCount > 0 ? "\(episodeCount)集" : ""
+        } else {
+            tail = runtimeMinutes > 0 ? runtimeLabel : ""
+        }
+        return [chineseDateText, region, tail].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     var genreLine: String {

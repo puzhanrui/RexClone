@@ -3,6 +3,7 @@ import UIKit
 
 enum RexRoute: Equatable {
     case detail(String)
+    case detailSeed(RexDetailSeed)
     case search
     case module(String)
     case stats
@@ -174,6 +175,8 @@ struct RootView: View {
         switch route {
         case .detail(let id):
             DetailView(item: RexCatalog.item(id: id))
+        case .detailSeed(let seed):
+            DetailView(seed: seed)
         case .search:
             SearchView()
         case .module(let id):

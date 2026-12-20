@@ -273,6 +273,7 @@ struct CatSourceEpisodeSheet: View {
 
     @Environment(\.presentationMode) private var presentationMode
     @State private var mediaKind: MediaKind = .video
+    @State private var isSelecting = false
     @State private var selectedIDs: Set<String> = []
     @State private var toast: String?
 
@@ -281,7 +282,14 @@ struct CatSourceEpisodeSheet: View {
         case audio = "音频"
 
         var id: String { rawValue }
+        var symbol: String { self == .video ? "film" : "music.note" }
+        var emptyText: String { self == .video ? "该分享暂无视频文件" : "该分享暂无音频文件" }
     }
+
+    private static let sizeSuffixRegex = try? NSRegularExpression(
+        pattern: "\\s*[\\[【(（]\\s*\\d+(?:\\.\\d+)?\\s*[KMGT]?B\\s*[\\]】)）]\\s*$",
+        options: [.caseInsensitive]
+    )
 
     private var videoEpisodes: [CatSourceResourceEpisode] { episodes.filter { !$0.isAudio } }
     private var audioEpisodes: [CatSourceResourceEpisode] { episodes.filter { $0.isAudio } }
@@ -295,6 +303,10 @@ struct CatSourceEpisodeSheet: View {
 
     private var allSelected: Bool {
         !visibleEpisodes.isEmpty && visibleEpisodes.allSatisfy { selectedIDs.contains($0.id) }
+    }
+
+    private var canDownload: Bool {
+        onDownload != nil && !visibleEpisodes.isEmpty
     }
 
     private var subtitleText: String {
@@ -316,77 +328,35 @@ struct CatSourceEpisodeSheet: View {
             VStack(spacing: 0) {
                 header
                     .padding(.horizontal, 18)
-                    .padding(.top, 14)
+                    .padding(.top, 16)
                     .padding(.bottom, 10)
 
-                if onDownload != nil && !visibleEpisodes.isEmpty {
-                    selectBar
+                if isSelecting && canDownload {
+                    selectionHint
                         .padding(.horizontal, 18)
                         .padding(.bottom, 8)
+                        .transition(.opacity)
                 }
 
                 if visibleEpisodes.isEmpty {
-                    VStack(spacing: 10) {
-                        Spacer()
-                        Image(systemName: mediaKind == .video ? "film" : "music.note")
-                            .font(.system(size: 26, weight: .medium))
-                            .foregroundColor(RexTheme.textTertiary)
-                        Text(mediaKind == .video ? "该分享暂无视频文件" : "该分享暂无音频文件")
-                            .font(.rex(14, .medium))
-                            .foregroundColor(RexTheme.textSecondary)
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity)
+                    emptyView
                 } else {
-                    ScrollView(showsIndicators: false) {
-                        LazyVStack(spacing: 10) {
-                            ForEach(visibleEpisodes) { ep in
-                                let checked = selectedIDs.contains(ep.id)
-                                HStack(spacing: 6) {
-                                    if onDownload != nil {
-                                        Button {
-                                            toggleSelection(ep)
-                                        } label: {
-                                            Image(systemName: checked ? "checkmark.square.fill" : "square")
-                                                .font(.system(size: 20, weight: .semibold))
-                                                .foregroundColor(checked ? RexTheme.accent : RexTheme.textTertiary)
-                                                .frame(width: 36, height: 46)
-                                                .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .disabled(resolvingID != nil)
-                                        .accessibilityLabel(checked ? "取消选择 \(ep.episodeLabel)" : "选择 \(ep.episodeLabel) 下载")
-                                    }
-                                    Button {
-                                        onPick(ep)
-                                    } label: {
-                                        episodeRow(ep, checked: checked)
-                                    }
-                                    .buttonStyle(RexPressStyle())
-                                    .disabled(resolvingID != nil)
-                                }
-                            }
-                            Spacer(minLength: 12)
-                        }
-                        .padding(.horizontal, 18)
-                        .padding(.top, 2)
-                    }
+                    episodeList
                 }
 
                 if !videoEpisodes.isEmpty && !audioEpisodes.isEmpty {
                     mediaSwitcher
                         .padding(.horizontal, 18)
                         .padding(.top, 8)
-                        .padding(.bottom, onDownload == nil ? 16 : 8)
-                } else if onDownload == nil {
-                    Color.clear.frame(height: 12)
+                        .padding(.bottom, isSelecting ? 10 : 16)
                 }
 
-                if onDownload != nil && !visibleEpisodes.isEmpty {
+                if isSelecting && canDownload {
                     downloadBar
                         .padding(.horizontal, 18)
-                        .padding(.top, 8)
+                        .padding(.top, 4)
                         .padding(.bottom, 16)
+                        .transition(.opacity)
                 }
             }
 
@@ -399,6 +369,7 @@ struct CatSourceEpisodeSheet: View {
                 .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.2), value: isSelecting)
         .onAppear {
             if videoEpisodes.isEmpty && !audioEpisodes.isEmpty {
                 mediaKind = .audio
@@ -406,63 +377,310 @@ struct CatSourceEpisodeSheet: View {
         }
     }
 
-    private var selectBar: some View {
-        HStack(spacing: 8) {
-            Text(mediaKind == .video ? "共 \(videoEpisodes.count) 集" : "共 \(audioEpisodes.count) 个音频")
-                .font(.rex(12, .medium))
-                .foregroundColor(RexTheme.textSecondary)
-            if !selectedIDs.isEmpty {
-                Text("· 已选 \(selectedEpisodes.count)")
+    // MARK: - 顶部
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(resource.title)
+                    .font(.rex(19, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(2)
+                Text(subtitleText)
                     .font(.rex(12, .medium))
-                    .foregroundColor(RexTheme.accent)
+                    .foregroundColor(RexTheme.textSecondary)
+                    .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button {
-                if allSelected {
-                    selectedIDs.removeAll()
-                } else {
-                    selectedIDs = Set(visibleEpisodes.map { $0.id })
-                }
-            } label: {
-                Text(allSelected ? "取消全选" : "全选")
-                    .font(.rex(12.5, .semibold))
-                    .foregroundColor(RexTheme.accent)
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
-                    .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
-            }
-            .buttonStyle(.plain)
+            headerActions
         }
     }
 
-    private var downloadBar: some View {
+    @ViewBuilder
+    private var headerActions: some View {
+        if canDownload && isSelecting {
+            selectAllButton
+            cancelSelectButton
+        } else if canDownload {
+            downloadEntryButton
+            closeButton
+        } else {
+            closeButton
+        }
+    }
+
+    private var downloadEntryButton: some View {
         Button {
+            enterSelection()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                Text("下载")
+                    .font(.rex(12.5, .semibold))
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(Capsule().fill(RexTheme.accent))
+        }
+        .buttonStyle(.plain)
+        .disabled(resolvingID != nil)
+        .accessibilityLabel("选择下载剧集")
+    }
+
+    private var selectAllButton: some View {
+        Button {
+            toggleSelectAll()
+        } label: {
+            Text(allSelected ? "取消全选" : "全选")
+                .font(.rex(12, .semibold))
+                .foregroundColor(RexTheme.accent)
+                .padding(.horizontal, 11)
+                .frame(height: 32)
+                .background(Capsule().fill(RexTheme.accent.opacity(0.14)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var cancelSelectButton: some View {
+        Button {
+            exitSelection()
+        } label: {
+            Text("取消")
+                .font(.rex(12.5, .semibold))
+                .foregroundColor(RexTheme.textSecondary)
+                .padding(.horizontal, 11)
+                .frame(height: 32)
+                .background(Capsule().fill(Color.white.opacity(0.5)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var closeButton: some View {
+        Button {
+            presentationMode.wrappedValue.dismiss()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundColor(RexTheme.textSecondary)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(Color.white.opacity(0.42)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 列表
+
+    private var episodeList: some View {
+        ScrollView(showsIndicators: false) {
+            LazyVStack(spacing: 10) {
+                ForEach(visibleEpisodes) { ep in
+                    Button {
+                        handleTap(ep)
+                    } label: {
+                        episodeRow(ep)
+                    }
+                    .buttonStyle(RexPressStyle())
+                    .disabled(resolvingID != nil)
+                }
+                Spacer(minLength: 10)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 2)
+        }
+    }
+
+    private var emptyView: some View {
+        VStack(spacing: 10) {
+            Spacer()
+            Image(systemName: mediaKind.symbol)
+                .font(.system(size: 26, weight: .medium))
+                .foregroundColor(RexTheme.textTertiary)
+            Text(mediaKind.emptyText)
+                .font(.rex(14, .medium))
+                .foregroundColor(RexTheme.textSecondary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var selectionHint: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(RexTheme.accent)
+            Text(selectedIDs.isEmpty ? "点击剧集勾选要下载的内容" : "已选 \(selectedEpisodes.count) / \(visibleEpisodes.count) 集")
+                .font(.rex(12, .medium))
+                .foregroundColor(selectedIDs.isEmpty ? RexTheme.textSecondary : RexTheme.accent)
+            Spacer(minLength: 0)
+            if !selectedIDs.isEmpty {
+                Button {
+                    selectedIDs.removeAll()
+                } label: {
+                    Text("清空")
+                        .font(.rex(11.5, .semibold))
+                        .foregroundColor(RexTheme.textSecondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 34)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.36)))
+    }
+
+    private func handleTap(_ ep: CatSourceResourceEpisode) {
+        if isSelecting && onDownload != nil {
+            toggleSelection(ep)
+        } else {
+            onPick(ep)
+        }
+    }
+
+    private func episodeRow(_ ep: CatSourceResourceEpisode) -> some View {
+        let checked = isSelecting && selectedIDs.contains(ep.id)
+        return HStack(spacing: 11) {
+            if isSelecting && onDownload != nil {
+                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundColor(checked ? RexTheme.accent : RexTheme.textTertiary.opacity(0.8))
+                    .frame(width: 24, height: 24)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(primaryTitle(ep))
+                    .font(.rex(14.5, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                secondaryLine(ep)
+            }
+            Spacer(minLength: 0)
+            if resolvingID == ep.id {
+                ProgressView().scaleEffect(0.75)
+            } else if !isSelecting {
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 22, weight: .regular))
+                    .foregroundColor(RexTheme.accent.opacity(0.85))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(checked ? RexTheme.accent.opacity(0.10) : Color.white.opacity(0.42))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(checked ? RexTheme.accent.opacity(0.6) : Color.white.opacity(0.5), lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private func secondaryLine(_ ep: CatSourceResourceEpisode) -> some View {
+        let title = primaryTitle(ep)
+        let label = ep.episodeLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        HStack(spacing: 6) {
+            if !label.isEmpty && label != title {
+                Text(label)
+                    .font(.rex(10.5, .semibold))
+                    .foregroundColor(RexTheme.accent)
+                    .padding(.horizontal, 6)
+                    .frame(height: 18)
+                    .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
+            }
+            if !ep.sizeText.isEmpty {
+                Text(ep.sizeText)
+                    .font(.rex(11.5, .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+            }
+        }
+    }
+
+    private func primaryTitle(_ ep: CatSourceResourceEpisode) -> String {
+        var text = ep.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty {
+            text = ep.rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if !ep.sizeText.isEmpty {
+            let tokens = [
+                "[\(ep.sizeText)]", "【\(ep.sizeText)】",
+                "(\(ep.sizeText))", "（\(ep.sizeText)）"
+            ]
+            for token in tokens {
+                text = text.replacingOccurrences(of: token, with: "")
+            }
+        }
+        if let regex = CatSourceEpisodeSheet.sizeSuffixRegex {
+            let range = NSRange(location: 0, length: (text as NSString).length)
+            text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty {
+            return ep.episodeLabel.isEmpty ? "未命名" : ep.episodeLabel
+        }
+        return text
+    }
+
+    // MARK: - 下载
+
+    private var downloadBar: some View {
+        let count = selectedEpisodes.count
+        return Button {
             submitDownload()
         } label: {
             HStack(spacing: 6) {
-                if !selectedEpisodes.isEmpty {
-                    Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                }
-                Text(selectedEpisodes.isEmpty ? "请选择要下载的集数" : "开始下载（已选 \(selectedEpisodes.count) 集）")
-                    .font(.rex(14.5, .bold))
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                Text(count == 0 ? "请选择要下载的剧集" : "下载已选 \(count) 集")
+                    .font(.rex(15, .bold))
             }
-            .foregroundColor(selectedEpisodes.isEmpty ? RexTheme.textTertiary : .white)
+            .foregroundColor(count == 0 ? RexTheme.textTertiary : .white)
             .frame(maxWidth: .infinity)
-            .frame(height: 46)
+            .frame(height: 48)
             .background(
-                Capsule().fill(selectedEpisodes.isEmpty ? Color.white.opacity(0.45) : RexTheme.accent)
+                Capsule().fill(count == 0 ? Color.white.opacity(0.5) : RexTheme.accent)
             )
+            .shadow(color: count == 0 ? Color.clear : RexTheme.accent.opacity(0.26), radius: 10, x: 0, y: 5)
         }
         .buttonStyle(RexPressStyle())
-        .disabled(selectedEpisodes.isEmpty || resolvingID != nil)
+        .disabled(count == 0 || resolvingID != nil)
+    }
+
+    private func enterSelection() {
+        guard canDownload else { return }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            selectedIDs.removeAll()
+            isSelecting = true
+        }
+    }
+
+    private func exitSelection() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isSelecting = false
+            selectedIDs.removeAll()
+        }
     }
 
     private func toggleSelection(_ ep: CatSourceResourceEpisode) {
-        if selectedIDs.contains(ep.id) {
-            selectedIDs.remove(ep.id)
-        } else {
-            selectedIDs.insert(ep.id)
+        withAnimation(.easeInOut(duration: 0.14)) {
+            if selectedIDs.contains(ep.id) {
+                selectedIDs.remove(ep.id)
+            } else {
+                selectedIDs.insert(ep.id)
+            }
+        }
+    }
+
+    private func toggleSelectAll() {
+        withAnimation(.easeInOut(duration: 0.14)) {
+            if allSelected {
+                selectedIDs.removeAll()
+            } else {
+                selectedIDs = Set(visibleEpisodes.map { $0.id })
+            }
         }
     }
 
@@ -471,7 +689,10 @@ struct CatSourceEpisodeSheet: View {
         let chosen = selectedEpisodes
         guard !chosen.isEmpty else { return }
         let result = onDownload(chosen)
-        selectedIDs.removeAll()
+        withAnimation(.easeInOut(duration: 0.2)) {
+            isSelecting = false
+            selectedIDs.removeAll()
+        }
         if result.added > 0 && result.skipped > 0 {
             showToast("已加入下载 \(result.added) 集，\(result.skipped) 集已在列表中")
         } else if result.added > 0 {
@@ -488,74 +709,6 @@ struct CatSourceEpisodeSheet: View {
                 if toast == text { toast = nil }
             }
         }
-    }
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(resource.title)
-                    .font(.rex(18, .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .lineLimit(2)
-                Text(subtitleText)
-                    .font(.rex(12, .medium))
-                    .foregroundColor(RexTheme.textSecondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            Button {
-                presentationMode.wrappedValue.dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(RexTheme.textSecondary)
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(Color.white.opacity(0.42)))
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private func episodeRow(_ ep: CatSourceResourceEpisode, checked: Bool = false) -> some View {
-        HStack(spacing: 12) {
-            Text(ep.episodeLabel)
-                .font(.system(size: 14, weight: .bold))
-                .foregroundColor(RexTheme.textPrimary)
-                .lineLimit(1)
-                .frame(minWidth: 62, alignment: .leading)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(ep.displayName)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundColor(RexTheme.textPrimary.opacity(0.86))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !ep.sizeText.isEmpty {
-                    Text(ep.sizeText)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(RexTheme.textSecondary)
-                }
-            }
-            Spacer(minLength: 0)
-            if resolvingID == ep.id {
-                ProgressView().scaleEffect(0.7)
-            } else {
-                Image(systemName: "play.circle")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundColor(RexTheme.textSecondary)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(checked ? Color.white.opacity(0.52) : Color.white.opacity(0.34))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(checked ? RexTheme.accent.opacity(0.55) : Color.white.opacity(0.45), lineWidth: 1)
-        )
     }
 
     private var mediaSwitcher: some View {

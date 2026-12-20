@@ -72,7 +72,23 @@ private enum PlayResourceTab: String, CaseIterable, Identifiable {
 
 struct DetailView: View {
     let item: MediaItem
+    /// 由搜索页的外部影片（猫源 / 豆瓣 / TMDB）带入，未内置在目录中时隐藏目录专属的假选集 / 相关推荐等区块
+    private let isSeedPage: Bool
     @EnvironmentObject private var router: RexRouter
+
+    init(item: MediaItem) {
+        self.item = item
+        self.isSeedPage = false
+        _tmdbBackdropURL = State(initialValue: nil)
+        _tmdbPosterURL = State(initialValue: nil)
+    }
+
+    init(seed: RexDetailSeed) {
+        self.item = seed.mediaItem
+        self.isSeedPage = true
+        _tmdbBackdropURL = State(initialValue: seed.backdropURL.isEmpty ? nil : seed.backdropURL)
+        _tmdbPosterURL = State(initialValue: seed.posterURL.isEmpty ? nil : seed.posterURL)
+    }
 
     @State private var selectedSeasonIndex = 0
     @State private var episodePage = 0
@@ -217,16 +233,26 @@ struct DetailView: View {
 
     /// 用 TMDB 的 backdrop_path（w1280）做背景、poster_path（w500）做封面；未配置时走本地图
     private func loadTMDBArtwork() async {
-        tmdbBackdropURL = nil
-        tmdbPosterURL = nil
-        guard RexTMDBConfig.isConfigured else { return }
+        guard RexTMDBConfig.isConfigured else {
+            if !isSeedPage {
+                tmdbBackdropURL = nil
+                tmdbPosterURL = nil
+            }
+            return
+        }
         let lookup = await RexTMDBService.lookupArtwork(title: item.title, originalTitle: item.originalTitle)
         guard !Task.isCancelled else { return }
         await MainActor.run {
-            tmdbBackdropURL = lookup?.backdropURL
-            tmdbPosterURL = lookup?.posterURL
+            if let backdrop = lookup?.backdropURL, !backdrop.isEmpty {
+                tmdbBackdropURL = backdrop
+            } else if !isSeedPage {
+                tmdbBackdropURL = nil
+            }
             if let poster = lookup?.posterURL, !poster.isEmpty {
+                tmdbPosterURL = poster
                 RexMediaPosterStore.shared.set(poster, for: item.id)
+            } else if !isSeedPage {
+                tmdbPosterURL = nil
             }
         }
     }
@@ -385,10 +411,11 @@ struct DetailView: View {
     private var inCalendar: Bool { reminderStore.isReminded(calendarEntryID) }
 
     private func toggleCalendar() {
+        let cover = bestKnownCoverURL.isEmpty ? item.poster : bestKnownCoverURL
         let on = reminderStore.toggleSaved(
             id: calendarEntryID,
             title: item.title,
-            poster: item.poster,
+            poster: cover,
             subtitle: item.genreLine.isEmpty ? "已加入追剧日历" : item.genreLine
         )
         showToast(on ? "已加入追剧日历" : "已移出追剧日历")
@@ -626,33 +653,45 @@ struct DetailView: View {
         VStack(alignment: .leading, spacing: 14) {
             actionRow
 
-            Text(item.overview)
-                .font(.system(size: 13.5, weight: .regular))
-                .foregroundColor(RexTheme.textPrimary.opacity(0.86))
-                .lineSpacing(5)
-                .fixedSize(horizontal: false, vertical: true)
+            if !item.overview.isEmpty {
+                Text(item.overview)
+                    .font(.system(size: 13.5, weight: .regular))
+                    .foregroundColor(RexTheme.textPrimary.opacity(0.86))
+                    .lineSpacing(5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-            ratingsRow
+            if !item.ratings.isEmpty {
+                ratingsRow
+            }
 
             playResourcesSection
 
-            if item.isSeries {
+            if isSeedPage {
+                if !hasPlaySectionContent && !isAnyResourceLoading {
+                    emptyState
+                }
+            } else if item.isSeries {
                 seasonSection
                 episodeSection
-                if !hasPlaySectionContent && !catLoading && !widgetLoading && !playResLoading && !liveLoading {
+                if !hasPlaySectionContent && !isAnyResourceLoading {
                     emptyState
                 }
                 providerRow
             } else {
                 relatedSection
-                if !hasPlaySectionContent && !catLoading && !widgetLoading && !playResLoading && !liveLoading {
+                if !hasPlaySectionContent && !isAnyResourceLoading {
                     emptyState
                 }
                 providerRow
             }
 
-            castSection
-            categorySection
+            if !isSeedPage || !item.cast.isEmpty || !item.director.isEmpty {
+                castSection
+            }
+            if !item.genres.isEmpty {
+                categorySection
+            }
 
             Spacer(minLength: 40)
         }

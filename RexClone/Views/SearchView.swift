@@ -559,7 +559,7 @@ struct SearchView: View {
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(visibleTMDbHits) { item in
                         Button {
-                            router.push(.tmdbDetail(item))
+                            openDetail(title: item.title, seed: RexDetailSeed(tmdb: item))
                         } label: {
                             RexTMDBCard(item: item)
                         }
@@ -686,7 +686,7 @@ struct SearchView: View {
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(shown) { hit in
                         Button {
-                            router.push(.remoteDetail(hit))
+                            openDetail(title: hit.title, seed: RexDetailSeed(douban: hit))
                         } label: {
                             DoubanResultCard(hit: hit)
                         }
@@ -725,7 +725,7 @@ struct SearchView: View {
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(visibleCatHits) { hit in
                         Button {
-                            router.push(.catDetail(hit))
+                            openDetail(title: hit.title, seed: RexDetailSeed(cat: hit))
                         } label: {
                             CatSourceCard(hit: hit)
                         }
@@ -738,6 +738,15 @@ struct SearchView: View {
             if store.catHits.count > 6 {
                 expandButton("cat", total: store.catHits.count)
             }
+        }
+    }
+
+    /// 搜索结果统一进入聚合详情页：能匹配内置目录的走目录详情，其余带上搜索结果作为种子
+    private func openDetail(title: String, seed: RexDetailSeed) {
+        if let id = RexCatalog.matchID(title: title) {
+            router.push(.detail(id))
+        } else {
+            router.push(.detailSeed(seed))
         }
     }
 
