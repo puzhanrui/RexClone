@@ -418,7 +418,7 @@ struct DetailView: View {
                 subtitle: [ep.displayName, ep.sizeText].filter { !$0.isEmpty && $0 != label }.joined(separator: " · "),
                 episodeName: label,
                 episodeIndex: ep.index,
-                replay: .resource(res, ep)
+                replay: .resource(res, episode: ep)
             )
         }
         let title = res.title.isEmpty ? item.title : res.title
@@ -537,7 +537,7 @@ struct DetailView: View {
                         startPosition: startPosition,
                         isLive: false,
                         episodes: [],
-                        replay: .resource(res, episode)
+                        replay: .resource(res, episode: episode)
                     )
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                         router.push(.playerSpec(spec))
