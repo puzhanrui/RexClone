@@ -6,10 +6,13 @@ struct DiscoverView: View {
     @ObservedObject private var discoverStore = RexDiscoverStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @ObservedObject private var heroStore = RexDiscoverHeroStore.shared
+    @AppStorage("rex.discover.hero.trailerAutoplay.v1") private var trailerAutoplay: Bool = true
     @State private var heroIndex: Int = 0
     @State private var dragOffset: CGFloat = 0
     @State private var toast: String?
     @State private var resuming = false
+    @State private var activeTrailer: RexHeroTrailer?
+    @State private var trailerReady = false
 
     private var heroes: [RexHeroSlide] {
         heroStore.slides.isEmpty ? RexHeroSlide.localFallback : heroStore.slides
@@ -43,6 +46,17 @@ struct DiscoverView: View {
                         .clipped()
                         .id(currentHero.id)
                         .transition(.opacity)
+                    if let trailer = activeTrailer {
+                        RexHeroTrailerView(
+                            trailer: trailer,
+                            onReady: { trailerReady = true },
+                            onFailure: { dismissTrailer(trailer) }
+                        )
+                        .frame(width: size.width, height: size.height)
+                        .clipped()
+                        .id(trailer.id)
+                        .transition(.opacity)
+                    }
                     LinearGradient(
                         colors: [
                             Color.black.opacity(0.35),
@@ -118,11 +132,12 @@ struct DiscoverView: View {
         .task {
             await heroStore.load()
         }
-        .task(id: heroes.count) {
+        .task(id: rotationTaskKey) {
             let count = heroes.count
             guard count > 1 else { return }
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                let interval: UInt64 = trailerAutoplay ? 10_000_000_000 : 6_000_000_000
+                try? await Task.sleep(nanoseconds: interval)
                 if Task.isCancelled { break }
                 await MainActor.run {
                     let currentCount = heroes.count
@@ -132,6 +147,9 @@ struct DiscoverView: View {
                     }
                 }
             }
+        }
+        .task(id: trailerTaskKey) {
+            await loadTrailerForCurrentSlide()
         }
         .onChange(of: heroes.count) { newCount in
             if newCount > 0 && heroIndex >= newCount {
@@ -144,6 +162,48 @@ struct DiscoverView: View {
         let list = heroes
         guard !list.isEmpty else { return RexHeroSlide.localFallback[0] }
         return list[min(max(heroIndex, 0), list.count - 1)]
+    }
+
+    private var rotationTaskKey: String {
+        "\(heroes.count)|\(trailerAutoplay)"
+    }
+
+    private var trailerTaskKey: String {
+        "\(currentHero.id)|\(trailerAutoplay)"
+    }
+
+    /// 当前轮播图停留约 2 秒后拉取 TMDB 预告片并静音循环播放；切图 / 关闭开关时自动取消
+    @MainActor
+    private func loadTrailerForCurrentSlide() async {
+        withAnimation(.easeInOut(duration: 0.35)) {
+            activeTrailer = nil
+            trailerReady = false
+        }
+        guard trailerAutoplay else { return }
+        guard let item = currentHero.tmdbItem else { return }
+        let slideID = currentHero.id
+        try? await Task.sleep(nanoseconds: 2_200_000_000)
+        if Task.isCancelled { return }
+        guard let trailer = await RexTMDBService.bestTrailer(mediaType: item.mediaType, id: item.tmdbID) else { return }
+        if Task.isCancelled { return }
+        guard currentHero.id == slideID, trailerAutoplay else { return }
+        withAnimation(.easeInOut(duration: 0.55)) {
+            trailerReady = false
+            activeTrailer = trailer
+        }
+        // 兜底：12 秒内没有真正开始播放就撤掉，避免网络不通时挡住背景图
+        try? await Task.sleep(nanoseconds: 12_000_000_000)
+        if Task.isCancelled { return }
+        if activeTrailer?.id == trailer.id && !trailerReady {
+            withAnimation(.easeInOut(duration: 0.4)) { activeTrailer = nil }
+        }
+    }
+
+    private func dismissTrailer(_ trailer: RexHeroTrailer) {
+        guard activeTrailer?.id == trailer.id else { return }
+        withAnimation(.easeInOut(duration: 0.35)) {
+            activeTrailer = nil
+        }
     }
 
     /// TMDB 轮播：本地目录能匹配到就进聚合详情页（可选猫源/网盘来源），否则进 TMDB 详情页
@@ -159,14 +219,6 @@ struct DiscoverView: View {
 
     private var heroInfo: some View {
         VStack(spacing: 14) {
-            if heroStore.isUsingRemote {
-                Text("TMDB 每日热榜")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundColor(.white.opacity(0.92))
-                    .padding(.horizontal, 10)
-                    .frame(height: 22)
-                    .background(Capsule().fill(Color.white.opacity(0.18)))
-            }
             Text(currentHero.title)
                 .font(.system(size: 44, weight: .heavy, design: .rounded))
                 .foregroundColor(.white)
@@ -395,7 +447,8 @@ private struct RexHeroSlideBackdrop: View {
         ZStack {
             RexArt(name: slide.localArt, contentMode: .fill)
             if let raw = slide.backdropURL, !raw.isEmpty {
-                RexRemoteImage(urlString: raw)
+                // 全屏竖屏裁切需要较高像素，避免 3x 屏幕发虚
+                RexRemoteImage(urlString: raw, maxPixel: 4096)
             }
         }
     }

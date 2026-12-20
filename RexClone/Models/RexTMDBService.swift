@@ -113,10 +113,48 @@ struct RexTMDBItem: Identifiable, Hashable {
     var id: String { "\(mediaType):\(tmdbID)" }
     var isSeries: Bool { mediaType == "tv" }
     var posterURL: String? { RexTMDBService.imageURL(path: posterPath, size: "w500") }
+    /// 详情页大封面使用 original，避免 3x 屏幕上发虚
+    var posterLargeURL: String? { RexTMDBService.imageURL(path: posterPath, size: "original") ?? posterURL }
     var backdropURL: String? { RexTMDBService.imageURL(path: backdropPath, size: "w1280") }
+    /// 全屏轮播 / 详情页背景使用 original，竖屏裁切后仍然清晰
+    var backdropLargeURL: String? { RexTMDBService.imageURL(path: backdropPath, size: "original") ?? backdropURL }
     var scoreText: String? { voteAverage > 0 ? String(format: "%.1f", voteAverage) : nil }
     var yearText: String { year.isEmpty ? "—" : year }
     var metaLine: String { [isSeries ? "剧集" : "电影", yearText].joined(separator: " · ") }
+}
+
+// MARK: - 预告片（/movie/{id}/videos、/tv/{id}/videos）
+
+struct RexTMDBVideo: Decodable, Hashable {
+    let key: String
+    let site: String
+    let type: String?
+    let name: String?
+    let official: Bool?
+}
+
+struct RexTMDBVideoList: Decodable {
+    let results: [RexTMDBVideo]
+}
+
+/// 发现页轮播停留后静音自动播放的预告片
+struct RexHeroTrailer: Hashable {
+    let site: String
+    let key: String
+
+    var id: String { "\(site.lowercased()):\(key)" }
+
+    var embedURL: URL? {
+        switch site.lowercased() {
+        case "youtube":
+            let encoded = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key
+            return URL(string: "https://www.youtube.com/embed/\(encoded)?autoplay=1&mute=1&controls=0&loop=1&playlist=\(encoded)&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3&disablekb=1&fs=0&enablejsapi=1")
+        case "vimeo":
+            return URL(string: "https://player.vimeo.com/video/\(key)?autoplay=1&muted=1&loop=1&background=1")
+        default:
+            return nil
+        }
+    }
 }
 
 struct RexTMDBRawItem: Decodable {
@@ -381,6 +419,7 @@ enum RexTMDBService {
         let mediaType: String
         let title: String
         let posterURL: String?
+        let posterLargeURL: String?
         let backdropURL: String?
     }
 
@@ -420,7 +459,8 @@ enum RexTMDBService {
                 mediaType: item.mediaType,
                 title: item.title,
                 posterURL: item.posterURL,
-                backdropURL: item.backdropURL
+                posterLargeURL: item.posterLargeURL,
+                backdropURL: item.backdropLargeURL ?? item.backdropURL
             )
             lookupLock.lock()
             if lookupCache.count > 120 { lookupCache.removeAll() }
@@ -429,6 +469,68 @@ enum RexTMDBService {
             return result
         }
         return nil
+    }
+
+    // MARK: 预告片
+
+    private static let trailerCacheLock = NSLock()
+    private static var trailerCache: [String: RexHeroTrailer] = [:]
+
+    /// 取当前影片最合适的预告片（优先官方 Trailer、YouTube）：先查中文视频，没有再用 en-US 兜底
+    static func bestTrailer(mediaType: String, id: Int) async -> RexHeroTrailer? {
+        guard RexTMDBConfig.isConfigured else { return nil }
+        let cacheKey = "\(RexTMDBConfig.host)|\(RexTMDBConfig.maskedKey)|\(mediaType):\(id)"
+        trailerCacheLock.lock()
+        let cached = trailerCache[cacheKey]
+        trailerCacheLock.unlock()
+        if let cached = cached { return cached }
+
+        var languages = [language, "en-US"]
+        if language == "en-US" { languages = ["en-US"] }
+        for lang in languages {
+            guard let data = try? await request(path: "/3/\(mediaType)/\(id)/videos", query: [
+                URLQueryItem(name: "language", value: lang)
+            ]) else { continue }
+            guard let decoded = try? decode(RexTMDBVideoList.self, from: data) else { continue }
+            guard let picked = pickTrailer(from: decoded.results) else { continue }
+            trailerCacheLock.lock()
+            if trailerCache.count > 200 { trailerCache.removeAll() }
+            trailerCache[cacheKey] = picked
+            trailerCacheLock.unlock()
+            return picked
+        }
+        return nil
+    }
+
+    private static func pickTrailer(from videos: [RexTMDBVideo]) -> RexHeroTrailer? {
+        let playable = videos.filter { video in
+            let site = video.site.lowercased()
+            return (site == "youtube" || site == "vimeo") && !video.key.isEmpty
+        }
+        guard !playable.isEmpty else { return nil }
+        func rank(_ video: RexTMDBVideo) -> Int {
+            switch (video.type ?? "").lowercased() {
+            case "trailer": return 0
+            case "teaser": return 1
+            case "clip": return 2
+            case "featurette": return 3
+            default: return 4
+            }
+        }
+        let sorted = playable.sorted { a, b in
+            let ra = rank(a)
+            let rb = rank(b)
+            if ra != rb { return ra < rb }
+            let oa = a.official ?? false
+            let ob = b.official ?? false
+            if oa != ob { return oa }
+            if a.site.lowercased() != b.site.lowercased() {
+                return a.site.lowercased() == "youtube"
+            }
+            return false
+        }
+        guard let best = sorted.first else { return nil }
+        return RexHeroTrailer(site: best.site, key: best.key)
     }
 
     // MARK: 图片

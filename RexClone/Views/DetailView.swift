@@ -22,11 +22,11 @@ private struct RexHeroBackdrop: View {
                 remoteImage = nil
                 return
             }
-            if let cached = RexRemoteImageCache.shared.image(for: raw) {
+            if let cached = RexRemoteImageCache.shared.image(for: raw, maxPixel: 2200) {
                 remoteImage = cached
                 return
             }
-            if let loaded = await RexRemoteImageCache.shared.load(raw), !Task.isCancelled {
+            if let loaded = await RexRemoteImageCache.shared.load(raw, maxPixel: 2200), !Task.isCancelled {
                 remoteImage = loaded
             }
         }
@@ -248,11 +248,14 @@ struct DetailView: View {
             } else if !isSeedPage {
                 tmdbBackdropURL = nil
             }
-            if let poster = lookup?.posterURL, !poster.isEmpty {
-                tmdbPosterURL = poster
-                RexMediaPosterStore.shared.set(poster, for: item.id)
+            let largePoster = lookup?.posterLargeURL ?? lookup?.posterURL
+            if let largePoster = largePoster, !largePoster.isEmpty {
+                tmdbPosterURL = largePoster
             } else if !isSeedPage {
                 tmdbPosterURL = nil
+            }
+            if let poster = lookup?.posterURL, !poster.isEmpty {
+                RexMediaPosterStore.shared.set(poster, for: item.id)
             }
         }
     }

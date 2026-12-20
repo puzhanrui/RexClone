@@ -45,39 +45,45 @@ final class RexRemoteImageCache {
     private let cache = NSCache<NSString, UIImage>()
 
     private init() {
-        cache.totalCostLimit = 80 * 1024 * 1024
+        cache.totalCostLimit = 180 * 1024 * 1024
     }
 
-    func image(for key: String) -> UIImage? {
-        cache.object(forKey: key as NSString)
+    /// 内存缓存键带上解码尺寸：同一张图按列表缩略图 / 全屏背景分别缓存，避免互相覆盖
+    private func memoryKey(_ key: String, maxPixel: CGFloat) -> String {
+        "\(key)#\(Int(maxPixel.rounded()))"
     }
 
-    func store(_ image: UIImage, for key: String) {
+    func image(for key: String, maxPixel: CGFloat = 1200) -> UIImage? {
+        cache.object(forKey: memoryKey(key, maxPixel: maxPixel) as NSString)
+    }
+
+    func store(_ image: UIImage, for key: String, maxPixel: CGFloat = 1200) {
         let pixels = image.size.width * image.size.height * image.scale * image.scale
-        cache.setObject(image, forKey: key as NSString, cost: max(1, Int(pixels * 4)))
+        cache.setObject(image, forKey: memoryKey(key, maxPixel: maxPixel) as NSString, cost: max(1, Int(pixels * 4)))
     }
 
-    /// 后台线程读取磁盘缓存 / 下载 + 下采样解码，完成后写入内存与磁盘缓存；视图层只在主线程接收结果
-    func load(_ raw: String) async -> UIImage? {
+    /// 后台线程读取磁盘缓存 / 下载 + 下采样解码，完成后写入内存与磁盘缓存；视图层只在主线程接收结果。
+    /// 默认 1200px 足够列表封面使用；全屏背景等大图传入更大的 maxPixel 以保持清晰度。
+    func load(_ raw: String, maxPixel: CGFloat = 1200) async -> UIImage? {
         let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return nil }
-        if let cached = image(for: key) { return cached }
+        if let cached = image(for: key, maxPixel: maxPixel) { return cached }
         let decoded: UIImage? = await Task.detached(priority: .utility) { () -> UIImage? in
             // 1. 先读磁盘缓存，秒出封面、离线也能显示
             if let diskData = Self.readDisk(key: key) {
-                let img = Self.downsample(data: diskData, maxPixel: 520) ?? UIImage(data: diskData)
+                let img = Self.downsample(data: diskData, maxPixel: maxPixel) ?? UIImage(data: diskData)
                 if let img = img { return img }
             }
             // 2. 再走网络
             guard let url = URL(string: key) else { return nil }
             let data = await Self.fetchImageData(url: url)
             guard let payload = data, !payload.isEmpty else { return nil }
-            guard let img = Self.downsample(data: payload, maxPixel: 520) else { return nil }
+            guard let img = Self.downsample(data: payload, maxPixel: maxPixel) else { return nil }
             Self.writeDisk(key: key, data: payload)
             return img
         }.value
         if let decoded = decoded {
-            store(decoded, for: key)
+            store(decoded, for: key, maxPixel: maxPixel)
         }
         return decoded
     }
@@ -178,13 +184,16 @@ final class RexRemoteImageCache {
 
 struct RexRemoteImage: View {
     let urlString: String?
+    /// 解码后的最长边像素；列表封面默认 1200 已足够清晰，全屏大图可传 4096
+    let maxPixel: CGFloat
     @State private var image: UIImage?
 
-    init(urlString: String?) {
+    init(urlString: String?, maxPixel: CGFloat = 1200) {
         self.urlString = urlString
+        self.maxPixel = maxPixel
         if let key = urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
            !key.isEmpty,
-           let cached = RexRemoteImageCache.shared.image(for: key) {
+           let cached = RexRemoteImageCache.shared.image(for: key, maxPixel: maxPixel) {
             _image = State(initialValue: cached)
         } else {
             _image = State(initialValue: nil)
@@ -212,7 +221,7 @@ struct RexRemoteImage: View {
     private func load() async {
         guard let raw = urlString?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return }
         // 下载 + 下采样解码全部放到后台线程，避免滚动/刷新时在主线程序列化解码图片造成掉帧
-        guard let decoded = await RexRemoteImageCache.shared.load(raw), !Task.isCancelled else { return }
+        guard let decoded = await RexRemoteImageCache.shared.load(raw, maxPixel: maxPixel), !Task.isCancelled else { return }
         image = decoded
     }
 }

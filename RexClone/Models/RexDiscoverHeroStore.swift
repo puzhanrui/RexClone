@@ -31,7 +31,7 @@ enum RexDiscoverHeroSource: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .auto: return "已配置 TMDB 时拉取每日热榜，否则使用本地精选"
-        case .tmdb: return "拉取 TMDB /trending/all/day，取前 8 部拼 backdrop（w1280）"
+        case .tmdb: return "拉取 TMDB /trending/all/day，取前 8 部拼 backdrop（original 高清）"
         case .local: return "使用内置的本地横版图，不发起网络请求"
         }
     }
@@ -264,11 +264,11 @@ final class RexDiscoverHeroStore: ObservableObject {
                 id: "tmdb:\(item.mediaType):\(item.tmdbID):\(idx)",
                 title: item.title,
                 metaLine: item.metaLine,
-                overview: overview.isEmpty ? "TMDB 每日热榜 · 点击查看详情与播放来源" : overview,
+                overview: overview.isEmpty ? "点击查看详情与播放来源" : overview,
                 ratings: ratings,
                 localArt: "",
-                backdropURL: item.backdropURL ?? item.posterURL,
-                posterURL: item.posterURL,
+                backdropURL: item.backdropLargeURL ?? item.posterLargeURL ?? item.posterURL,
+                posterURL: item.posterLargeURL ?? item.posterURL,
                 localMediaID: RexCatalog.matchID(title: item.title),
                 tmdbItem: item
             )

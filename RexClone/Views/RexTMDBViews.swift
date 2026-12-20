@@ -52,6 +52,7 @@ struct RexTMDBCard: View {
 struct RexTMDBSettingsView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var heroStore = RexDiscoverHeroStore.shared
+    @AppStorage("rex.discover.hero.trailerAutoplay.v1") private var trailerAutoplay: Bool = true
     @State private var host: String = RexTMDBConfig.host
     @State private var apiKey: String = RexTMDBConfig.apiKey
     @State private var imageProxy: Bool = RexTMDBConfig.imageProxyEnabled
@@ -220,6 +221,22 @@ struct RexTMDBSettingsView: View {
                 .font(.rex(11, .regular))
                 .foregroundColor(RexTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Divider().background(Color.black.opacity(0.06))
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("自动播放预告片")
+                        .font(.rex(13.5, .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                    Text("轮播停留约 2 秒后静音循环播放 TMDB 预告片；关闭后只显示静态大图。")
+                        .font(.rex(11, .regular))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Toggle("", isOn: $trailerAutoplay)
+                    .labelsHidden()
+                    .toggleStyle(SwitchToggleStyle(tint: RexTheme.accent))
+            }
             Button {
                 Task { await heroStore.refresh() }
             } label: {
@@ -621,7 +638,7 @@ struct RexTMDBDetailView: View {
     private var heroCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottomLeading) {
-                RexRemoteImage(urlString: backdropURL)
+                RexRemoteImage(urlString: backdropURL, maxPixel: 2200)
                 LinearGradient(
                     colors: [Color.clear, Color.black.opacity(0.78)],
                     startPoint: .center,
@@ -687,16 +704,16 @@ struct RexTMDBDetailView: View {
 
     private var backdropURL: String? {
         if let path = detail?.backdropPath, !path.isEmpty {
-            return RexTMDBService.imageURL(path: path, size: "w1280")
+            return RexTMDBService.imageURL(path: path, size: "original")
         }
-        return item.backdropURL
+        return item.backdropLargeURL ?? item.backdropURL
     }
 
     private var posterURL: String? {
         if let path = detail?.posterPath, !path.isEmpty {
-            return RexTMDBService.imageURL(path: path, size: "w500")
+            return RexTMDBService.imageURL(path: path, size: "original")
         }
-        return item.posterURL
+        return item.posterLargeURL ?? item.posterURL
     }
 
     // MARK: 区块
