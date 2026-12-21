@@ -1535,7 +1535,10 @@ struct RexEnvironmentSheet: View {
                             .contextMenu {
                                 if envStore.canDelete(env.id) {
                                     Button(role: .destructive) {
-                                        pendingDelete = env
+                                        // 等长按菜单完全收起后再弹确认框，避免确认框被菜单动画吞掉
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                            pendingDelete = env
+                                        }
                                     } label: {
                                         Label("删除环境", systemImage: "trash")
                                     }
@@ -1602,22 +1605,21 @@ struct RexEnvironmentSheet: View {
             }
         }
         .alert(
-            "删除「\(pendingDelete?.name ?? "")」？",
+            "删除观影环境？",
             isPresented: Binding(
                 get: { pendingDelete != nil },
                 set: { if !$0 { pendingDelete = nil } }
-            )
-        ) {
+            ),
+            presenting: pendingDelete
+        ) { env in
             Button("取消", role: .cancel) { pendingDelete = nil }
             Button("删除", role: .destructive) {
-                if let env = pendingDelete {
-                    envStore.remove(env.id)
-                    withAnimation { toast = "已删除「\(env.name)」" }
-                }
+                envStore.remove(env.id)
                 pendingDelete = nil
+                withAnimation { toast = "已删除「\(env.name)」" }
             }
-        } message: {
-            Text("会清空该环境的发现页、观看记录、待看、收藏、资源库、模块订阅、播出提醒和下载记录，删除后无法恢复。")
+        } message: { env in
+            Text("会清空「\(env.name)」的发现页、观看记录、待看、收藏、资源库、模块订阅、播出提醒和下载记录，删除后无法恢复。")
         }
     }
 
