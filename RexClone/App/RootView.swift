@@ -109,18 +109,19 @@ struct RootView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Group {
-                if let route = router.route {
+            // 父页面层：始终渲染，作为右滑返回时从左侧露出的底层页面
+            tabView(router.tab)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // 路由页面层：覆盖在父页面之上，支持系统式交互式右滑返回（跟手移动）
+            if let route = router.route {
+                RexSwipeBackContainer(enabled: canSwipeBack, onPop: { router.pop() }) {
                     routeView(route)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                        .gesture(swipeBackGesture)
-                } else {
-                    tabView(router.tab)
-                        .transition(.opacity)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+                .animation(.easeInOut(duration: 0.2), value: router.stack)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(.easeInOut(duration: 0.2), value: router.stack)
 
             if router.route == nil {
                 VStack(spacing: 0) {
@@ -182,19 +183,6 @@ struct RootView: View {
         case .player, .playerWithHeaders, .playerSeries, .playerSpec: return false
         default: return true
         }
-    }
-
-    private var swipeBackGesture: some Gesture {
-        DragGesture(minimumDistance: 24, coordinateSpace: .local)
-            .onEnded { value in
-                guard canSwipeBack,
-                      value.startLocation.x < 90,
-                      value.translation.width > 64,
-                      value.translation.width > abs(value.translation.height) * 1.2 else { return }
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    router.pop()
-                }
-            }
     }
 
     private var accessorySymbol: String {
@@ -324,6 +312,64 @@ struct RootView: View {
             RexHomeContinuePage()
         case .homePerson(let person):
             RexHomePersonPage(person: person)
+        }
+    }
+}
+
+/// 系统式交互式右滑返回容器。
+/// 拖拽状态保存在本容器内部，content 在 init 时求值一次并作为存储属性保留，
+/// 因此每帧拖动只会重建这个轻量容器，不会触发详情页/资源库等复杂页面整页重绘。
+struct RexSwipeBackContainer<Content: View>: View {
+    let enabled: Bool
+    let onPop: () -> Void
+    let content: Content
+
+    @State private var offset: CGFloat = 0
+    @State private var dragging = false
+
+    init(enabled: Bool, onPop: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+        self.enabled = enabled
+        self.onPop = onPop
+        self.content = content()
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            content
+                .offset(x: offset)
+                .gesture(
+                    DragGesture(minimumDistance: 16, coordinateSpace: .local)
+                        .onChanged { value in
+                            guard enabled else { return }
+                            // 只接受左边缘起手、向右、且以水平为主的手势
+                            guard value.startLocation.x < 110,
+                                  value.translation.width > 0,
+                                  value.translation.width > abs(value.translation.height) * 1.1 else { return }
+                            dragging = true
+                            offset = min(value.translation.width, geo.size.width)
+                        }
+                        .onEnded { value in
+                            guard dragging else { return }
+                            let w = value.translation.width
+                            let predicted = value.predictedEndTranslation.width
+                            let threshold = geo.size.width * 0.35
+                            let shouldPop = w > threshold || (predicted > geo.size.width * 0.5 && w > 40)
+                            if shouldPop {
+                                // 先顺势滑出屏幕，再执行返回，避免回跳
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    offset = geo.size.width
+                                }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) {
+                                    onPop()
+                                }
+                            } else {
+                                withAnimation(.easeOut(duration: 0.22)) {
+                                    offset = 0
+                                }
+                            }
+                            dragging = false
+                        }
+                )
         }
     }
 }
