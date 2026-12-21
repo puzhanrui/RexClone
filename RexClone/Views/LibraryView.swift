@@ -262,7 +262,8 @@ struct LibraryView: View {
 // MARK: - 资源库模块分区
 
 /// 资源库「模块」分区：单独观察订阅 store，模块元数据批量加载时不会重绘整个资源库页面；
-/// 标题旁的折叠按钮与搜索页一致，收起后收拢为一行横向滚动小卡片（模块排序入口已移到「管理」页）。
+/// 标题旁的折叠按钮收起后只保留第一行的完整大卡片（其余淡出隐藏），与 Rex 视频里的收拢效果一致
+/// （模块排序入口已移到「管理」页）。
 private struct RexLibraryModulesSection: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var store = RexSubscriptionStore.shared
@@ -320,55 +321,23 @@ private struct RexLibraryModulesSection: View {
                 }
                 .padding(.top, 4)
 
-                if collapsed {
-                    // 收拢：横向滚动小卡片（与搜索页收起效果一致）
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 10) {
-                            ForEach(widgets) { widget in
-                                Button {
-                                    openModuleEntry(widget)
-                                } label: {
-                                    compactModuleChip(widget)
-                                }
-                                .buttonStyle(RexPressStyle())
-                            }
-                        }
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 2)
-                    }
-                    .padding(.horizontal, -18)
-                } else {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        ForEach(Array(widgets.enumerated()), id: \.element.id) { index, widget in
+                // 收拢时只保留第一行的完整大卡片（两列即前 2 个），其余卡片淡出隐藏；
+                // 展开时显示全部。与视频里 Rex 的收拢效果一致。
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(Array(widgets.enumerated()), id: \.element.id) { index, widget in
+                        if !collapsed || index < 2 {
                             Button {
                                 openModuleEntry(widget)
                             } label: {
                                 moduleCard(widget, index: index)
                             }
                             .buttonStyle(RexPressStyle())
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         }
                     }
                 }
             }
         }
-    }
-
-    /// 收拢状态下的模块小卡片（图标 + 名称）。
-    private func compactModuleChip(_ widget: RexSubscriptionWidget) -> some View {
-        HStack(spacing: 7) {
-            RexWidgetIcon(widget: widget)
-                .frame(width: 24, height: 24)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            Text(widget.title.isEmpty ? widget.id : widget.title)
-                .font(.rex(12.5, .semibold))
-                .foregroundColor(RexTheme.textPrimary)
-                .lineLimit(1)
-        }
-        .padding(.leading, 6)
-        .padding(.trailing, 11)
-        .frame(height: 36)
-        .background(Capsule().fill(RexTheme.surfaceStyle(0.88)))
-        .overlay(Capsule().stroke(RexTheme.hairline(0.45), lineWidth: 0.8))
     }
 
     /// 模块卡片：按 Rex 资源库的纵向卡片样式（左上图标、右上角标、标题、副标题、版本号）。
