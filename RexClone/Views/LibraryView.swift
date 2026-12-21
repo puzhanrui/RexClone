@@ -64,25 +64,39 @@ struct LibraryView: View {
                 Button {
                     showSortSheet = true
                 } label: {
-                    Text("排序")
-                        .font(.rex(13, .semibold))
-                        .foregroundColor(RexTheme.accent)
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("排序")
+                            .font(.rex(12.5, .semibold))
+                    }
+                    .foregroundColor(RexTheme.accent)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
                 }
                 .buttonStyle(.plain)
                 Button {
                     router.push(.subscriptions)
                 } label: {
-                    Text("管理")
-                        .font(.rex(13, .semibold))
-                        .foregroundColor(RexTheme.accent)
+                    HStack(spacing: 4) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("管理")
+                            .font(.rex(12.5, .semibold))
+                    }
+                    .foregroundColor(RexTheme.accent)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
                 }
                 .buttonStyle(.plain)
-                .padding(.leading, 16)
+                .padding(.leading, 8)
             }
             .padding(.top, 4)
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(enabledWidgets) { widget in
+                ForEach(Array(enabledWidgets.enumerated()), id: \.element.id) { index, widget in
                     Button {
                         openModuleEntry(widget)
                     } label: {
@@ -102,10 +116,20 @@ struct LibraryView: View {
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 0)
+                            Text("\(index + 1)")
+                                .font(.rex(10.5, .semibold))
+                                .foregroundColor(RexTheme.textTertiary)
+                                .padding(.horizontal, 6)
+                                .frame(height: 20)
+                                .background(Capsule().fill(RexTheme.surface(0.3)))
                         }
                         .padding(10)
                         .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
+                        )
                     }
                     .buttonStyle(RexPressStyle())
                 }

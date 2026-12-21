@@ -30,34 +30,44 @@ struct AddResourceView: View {
                                 .foregroundColor(RexTheme.textSecondary)
                                 .padding(.leading, 4)
 
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            LazyVGrid(columns: [
+                                GridItem(.flexible(), spacing: 10),
+                                GridItem(.flexible(), spacing: 10),
+                                GridItem(.flexible(), spacing: 10)
+                            ], spacing: 10) {
                                 ForEach(category.kinds) { kind in
                                     Button {
                                         selectedKind = kind
                                         address = kind.placeholder
                                         name = ""
                                     } label: {
-                                        HStack(spacing: 10) {
+                                        VStack(spacing: 8) {
                                             ZStack {
-                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                    .fill(RexTheme.field)
+                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                    .fill(Color(hex: kind.tintHex).opacity(0.14))
                                                 Image(systemName: kind.symbol)
-                                                    .font(.system(size: 16, weight: .semibold))
+                                                    .font(.system(size: 20, weight: .semibold))
                                                     .foregroundColor(Color(hex: kind.tintHex))
                                             }
-                                            .frame(width: 38, height: 38)
+                                            .frame(width: 44, height: 44)
                                             Text(kind.rawValue)
-                                                .font(.rex(14.5, .semibold))
+                                                .font(.rex(12.5, .semibold))
                                                 .foregroundColor(RexTheme.textPrimary)
-                                                .lineLimit(1)
+                                                .lineLimit(2)
+                                                .multilineTextAlignment(.center)
                                                 .minimumScaleFactor(0.75)
-                                            Spacer(minLength: 0)
+                                                .frame(maxWidth: .infinity)
                                         }
-                                        .padding(12)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.vertical, 12)
+                                        .padding(.horizontal, 6)
+                                        .frame(maxWidth: .infinity, minHeight: 96)
                                         .background(
                                             RoundedRectangle(cornerRadius: 16, style: .continuous)
                                                 .fill(RexTheme.surfaceStyle(0.7))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                                .stroke(RexTheme.hairline(0.5), lineWidth: 0.8)
                                         )
                                     }
                                     .buttonStyle(RexPressStyle())
