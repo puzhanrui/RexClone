@@ -45,6 +45,8 @@ struct RexDownloadTask: Codable, Identifiable, Equatable {
     var createdAt: Date
     var isHLS: Bool
     var mediaID: String?
+    /// 所属观影环境（旧任务为 nil，视为默认环境）
+    var environmentID: String? = nil
     // 以下为 v2.24 新增字段（全部可选，兼容旧版已持久化的任务）
     /// 同一部影片 / 同一集的分组与去重信息
     var mediaKey: String? = nil
@@ -100,6 +102,15 @@ final class RexDownloadManager: NSObject, ObservableObject {
     static let shared = RexDownloadManager()
 
     @Published private(set) var tasks: [RexDownloadTask] = []
+    /// 当前环境，切换环境后界面只展示该环境的下载任务
+    @Published private(set) var activeEnvironmentID: String = RexEnvironmentScope.currentID
+
+    private var envObserver: NSObjectProtocol?
+
+    /// 当前观影环境下的下载任务
+    var visibleTasks: [RexDownloadTask] {
+        tasks.filter { ($0.environmentID ?? "default") == activeEnvironmentID }
+    }
 
     private final class DirectContext {
         let id: String
@@ -137,6 +148,13 @@ final class RexDownloadManager: NSObject, ObservableObject {
         config.httpMaximumConnectionsPerHost = 4
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
         load()
+        envObserver = NotificationCenter.default.addObserver(
+            forName: RexEnvironmentScope.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.activeEnvironmentID = RexEnvironmentScope.currentID
+        }
         // 重启后自动继续上次未完成的任务（先让 shared 初始化完成）
         DispatchQueue.main.async { [weak self] in
             self?.startNextIfNeeded()
@@ -176,15 +194,15 @@ final class RexDownloadManager: NSObject, ObservableObject {
     // MARK: - 按影片 / 集的查询（详情页回显下载状态）
 
     func tasks(forGroup groupKey: String) -> [RexDownloadTask] {
-        tasks.filter { $0.groupKey == groupKey }
+        visibleTasks.filter { $0.groupKey == groupKey }
     }
 
     func task(forGroup groupKey: String, episodeKey: String) -> RexDownloadTask? {
-        tasks.first { $0.groupKey == groupKey && $0.episodeKey == episodeKey && $0.state != .failed }
+        visibleTasks.first { $0.groupKey == groupKey && $0.episodeKey == episodeKey && $0.state != .failed }
     }
 
     func hasCompleted(forGroup groupKey: String, episodeKey: String) -> Bool {
-        tasks.contains { $0.groupKey == groupKey && $0.episodeKey == episodeKey && $0.state == .completed }
+        visibleTasks.contains { $0.groupKey == groupKey && $0.episodeKey == episodeKey && $0.state == .completed }
     }
 
     // MARK: - 队列操作（主线程调用）
@@ -217,11 +235,11 @@ final class RexDownloadManager: NSObject, ObservableObject {
         // 去重：同一集已有未失败 / 已完成任务，或同一个地址仍有效
         if let replay = replay {
             let key = replay.displayKey
-            if tasks.contains(where: { $0.replay?.displayKey == key && $0.state != .failed }) { return false }
+            if visibleTasks.contains(where: { $0.replay?.displayKey == key && $0.state != .failed }) { return false }
         }
-        if urlValid, tasks.contains(where: { $0.sourceURL == url && $0.state != .failed }) { return false }
+        if urlValid, visibleTasks.contains(where: { $0.sourceURL == url && $0.state != .failed }) { return false }
         if episodeIndex != nil || !ep.isEmpty {
-            if tasks.contains(where: { $0.groupKey == group && $0.episodeKey == (episodeIndex.map { "ep:\($0)|\(ep)" } ?? ep) && $0.state != .failed }) {
+            if visibleTasks.contains(where: { $0.groupKey == group && $0.episodeKey == (episodeIndex.map { "ep:\($0)|\(ep)" } ?? ep) && $0.state != .failed }) {
                 return false
             }
         }
@@ -243,6 +261,7 @@ final class RexDownloadManager: NSObject, ObservableObject {
             createdAt: Date(),
             isHLS: isHLS,
             mediaID: mediaID,
+            environmentID: RexEnvironmentScope.currentID,
             mediaKey: group,
             episodeIndex: episodeIndex,
             episodeName: episodeName ?? subtitle,

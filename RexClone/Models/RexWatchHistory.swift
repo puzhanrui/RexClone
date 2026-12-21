@@ -226,11 +226,21 @@ final class RexWatchHistoryStore: ObservableObject {
 
     @Published private(set) var records: [RexWatchRecord] = []
 
-    private let keyRecords = "rex.watchHistory.v2"
+    private let keyRecordsBase = "rex.watchHistory.v2"
     private let maxRecords = 60
+    private var envObserver: NSObjectProtocol?
+
+    private var keyRecords: String { RexEnvironmentScope.key(keyRecordsBase) }
 
     private init() {
         load()
+        envObserver = NotificationCenter.default.addObserver(
+            forName: RexEnvironmentScope.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.load()
+        }
     }
 
     /// 写入 / 更新一条播放进度
@@ -333,8 +343,12 @@ final class RexWatchHistoryStore: ObservableObject {
     }
 
     private func load() {
+        // 切换环境时重新读取该环境自己的观看记录
         guard let data = UserDefaults.standard.data(forKey: keyRecords),
-              let saved = try? JSONDecoder().decode([RexWatchRecord].self, from: data) else { return }
+              let saved = try? JSONDecoder().decode([RexWatchRecord].self, from: data) else {
+            records = []
+            return
+        }
         records = saved.sorted { $0.updatedAt > $1.updatedAt }
     }
 

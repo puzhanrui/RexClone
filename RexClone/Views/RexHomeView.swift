@@ -31,7 +31,6 @@ struct RexHomeView: View {
     // 自定义页面（发现页）编辑状态
     @State private var showAvatarSheet = false
     @State private var showCarouselSourceSheet = false
-    @State private var showPagesSheet = false
     @State private var showRenameAlert = false
     @State private var renameText = ""
     @State private var shareItems: [Any] = []
@@ -207,13 +206,6 @@ struct RexHomeView: View {
                         }
                 )
 
-                if !editing {
-                    pageSwitcherPill
-                        .padding(.top, safeTop + 6)
-                        .padding(.leading, 16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
                 if editing && !immersivePreview {
                     VStack(spacing: 0) {
                         editTopBar
@@ -349,9 +341,6 @@ struct RexHomeView: View {
                 configStore.setCarouselSource(configStore.activePageID, source)
             }
         }
-        .sheet(isPresented: $showPagesSheet) {
-            RexHomePagesSheet()
-        }
         .sheet(isPresented: $showShareSheet) {
             RexActivityView(items: shareItems)
         }
@@ -407,29 +396,6 @@ struct RexHomeView: View {
             )
         }
         .frame(width: size.width, height: size.height)
-    }
-
-    private var pageSwitcherPill: some View {
-        Button {
-            showPagesSheet = true
-        } label: {
-            HStack(spacing: 6) {
-                RexHomePageAvatar(avatar: configStore.avatar, size: 24)
-                Text(configStore.pageName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundColor(.white.opacity(0.75))
-            }
-            .padding(.leading, 4)
-            .padding(.trailing, 10)
-            .frame(height: 32)
-            .background(Capsule().fill(Color.black.opacity(0.42)))
-            .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.8))
-        }
-        .buttonStyle(.plain)
     }
 
     private var compactHeader: some View {

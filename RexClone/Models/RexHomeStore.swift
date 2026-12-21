@@ -28,7 +28,9 @@ final class RexHomeStore: ObservableObject {
     /// 首页配置变化（增删/排序/参数/模板）后重新加载
     func reloadAll(_ modules: [RexHomeModuleConfig], force: Bool = false) async {
         let visible = modules.filter { !$0.hidden && $0.kind != .banner && $0.kind != .continueWatching }
-        let sig = visible.map { "\($0.id)|\($0.source)|\($0.params.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","))" }.joined(separator: ";")
+        // 环境也参与签名：切换环境后即使模块 id 相同也重新拉取
+        let envPart = RexEnvironmentScope.currentID
+        let sig = envPart + "||" + visible.map { "\($0.id)|\($0.source)|\($0.params.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","))" }.joined(separator: ";")
         if !force && sig == signature && !results.isEmpty { return }
         signature = sig
         if force {

@@ -20,12 +20,21 @@ final class RexSubscriptionStore: ObservableObject {
     private var activeSearches: [String: (id: UUID, task: Task<[RexWidgetSearchHit], Never>)] = [:]
     private let searchCacheTTL: TimeInterval = 180
 
-    private let keySubscriptions = "rex.subscriptions.v1"
-    private let keyDisabled = "rex.subscriptions.disabled.v1"
-    private let keyParams = "rex.module.params.v1"
-    private let keyGlobalParams = "rex.module.globalparams.v1"
-    private let keyMetadata = "rex.module.metadata.v1"
-    private let keyWidgetOrder = "rex.module.order.v1"
+    private let keySubscriptionsBase = "rex.subscriptions.v1"
+    private let keyDisabledBase = "rex.subscriptions.disabled.v1"
+    private let keyParamsBase = "rex.module.params.v1"
+    private let keyGlobalParamsBase = "rex.module.globalparams.v1"
+    private let keyMetadataBase = "rex.module.metadata.v1"
+    private let keyWidgetOrderBase = "rex.module.order.v1"
+    private var envObserver: NSObjectProtocol?
+
+    // 模块订阅 / 参数 / 排序同样按观影环境隔离
+    private var keySubscriptions: String { RexEnvironmentScope.key(keySubscriptionsBase) }
+    private var keyDisabled: String { RexEnvironmentScope.key(keyDisabledBase) }
+    private var keyParams: String { RexEnvironmentScope.key(keyParamsBase) }
+    private var keyGlobalParams: String { RexEnvironmentScope.key(keyGlobalParamsBase) }
+    private var keyMetadata: String { RexEnvironmentScope.key(keyMetadataBase) }
+    private var keyWidgetOrder: String { RexEnvironmentScope.key(keyWidgetOrderBase) }
 
     private static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
@@ -47,6 +56,15 @@ final class RexSubscriptionStore: ObservableObject {
 
     init() {
         load()
+        envObserver = NotificationCenter.default.addObserver(
+            forName: RexEnvironmentScope.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.load()
+            }
+        }
     }
 
     // MARK: - 查询
@@ -446,6 +464,15 @@ final class RexSubscriptionStore: ObservableObject {
 
     private func load() {
         let defaults = UserDefaults.standard
+        // 切换环境时先清空，再读取当前环境自己的模块订阅配置
+        subscriptions = []
+        disabledWidgetIDs = []
+        widgetOrder = []
+        paramOverrides = [:]
+        globalParamOverrides = [:]
+        metadataCache = [:]
+        sourceCache = [:]
+        searchCache = [:]
         if let data = defaults.data(forKey: keySubscriptions),
            let saved = try? JSONDecoder().decode([RexSubscription].self, from: data) {
             subscriptions = saved

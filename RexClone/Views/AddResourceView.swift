@@ -323,6 +323,7 @@ struct EnvironmentView: View {
     @ObservedObject private var envStore = RexEnvironmentStore.shared
     @ObservedObject private var resourceStore = RexResourceStore.shared
     @ObservedObject private var homeStore = RexHomeConfigStore.shared
+    @ObservedObject private var subscriptionStore = RexSubscriptionStore.shared
 
     @AppStorage("rex.env.explainHidden") private var explainHidden = false
     @AppStorage("rex.env.enterByDefault") private var enterByDefault = true
@@ -339,12 +340,17 @@ struct EnvironmentView: View {
     @State private var selectedModules: Set<String> = []
     @State private var toast: String?
 
-    private let envModules: [(name: String, note: String?)] = [
-        ("宝宝巴士乐园", nil),
-        ("MakkaPakka For Rexnow", nil),
-        ("Rex 官方模块", nil),
-        ("未归属环境的模块", "不展示在环境内，但在所有环境中都可用，可在这里移除")
-    ]
+    /// 当前环境下的模块来源（订阅源）+ 官方模块 + 未归属环境的模块
+    private var envModules: [(name: String, note: String?)] {
+        var items: [(name: String, note: String?)] = subscriptionStore.subscriptions.map { sub in
+            let name = sub.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let count = sub.widgets.count
+            return (name.isEmpty ? sub.url : name, count > 0 ? "\(count) 个模块" : nil)
+        }
+        items.append(("Rex 官方模块", nil))
+        items.append(("未归属环境的模块", "不展示在环境内，但在所有环境中都可用，可在这里移除"))
+        return items
+    }
 
     private let devices: [(name: String, symbol: String)] = [
         ("iPhone", "iphone"),
@@ -1105,6 +1111,7 @@ struct EnvironmentView: View {
         let sourceName = envStore.active.name
         guard let env = envStore.add(name: "\(sourceName) 副本", copying: true) else { return }
         homeStore.copyPages(from: sourceID, to: env.id)
+        resourceStore.copyResources(from: sourceID, to: env.id)
         envStore.activate(env.id)
         showToast("已复制为「\(env.name)」")
     }

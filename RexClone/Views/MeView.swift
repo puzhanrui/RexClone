@@ -161,7 +161,7 @@ struct MeView: View {
     private func isEmptyForHiddenRule(_ kind: RexMyModuleKind) -> Bool {
         switch kind {
         case .subscriptions: return subscriptionStore.subscriptions.isEmpty
-        case .downloads: return downloadManager.tasks.isEmpty
+        case .downloads: return downloadManager.visibleTasks.isEmpty
         case .watching: return watchingRecords.isEmpty
         case .trend1, .trend2: return last7Seconds().reduce(0, +) < 1
         default: return false
@@ -866,7 +866,7 @@ struct MeView: View {
                     Text("下载")
                         .font(.rex(15, .bold))
                         .foregroundColor(RexTheme.textPrimary)
-                    Text("\(downloadManager.tasks.count)")
+                    Text("\(downloadManager.visibleTasks.count)")
                         .font(.rex(13, .semibold))
                         .foregroundColor(RexTheme.textSecondary)
                     Spacer()
@@ -877,14 +877,14 @@ struct MeView: View {
             }
             .buttonStyle(.plain)
 
-            if downloadManager.tasks.isEmpty {
+            if downloadManager.visibleTasks.isEmpty {
                 simpleEmptyCard(symbol: "arrow.down.circle", title: "暂无下载任务", message: "在播放器右上角下载当前集，离线也能观看", action: { router.push(.downloads) })
             } else {
                 Button {
                     router.push(.downloads)
                 } label: {
                     VStack(spacing: 0) {
-                        ForEach(Array(downloadManager.tasks.prefix(3).enumerated()), id: \.element.id) { idx, task in
+                        ForEach(Array(downloadManager.visibleTasks.prefix(3).enumerated()), id: \.element.id) { idx, task in
                             HStack(spacing: 10) {
                                 Image(systemName: "arrow.down.circle.fill")
                                     .font(.system(size: 14))
@@ -906,7 +906,7 @@ struct MeView: View {
                                     .foregroundColor(RexTheme.textTertiary)
                             }
                             .padding(.vertical, 9)
-                            if idx < min(3, downloadManager.tasks.count) - 1 {
+                            if idx < min(3, downloadManager.visibleTasks.count) - 1 {
                                 RexDivider()
                             }
                         }
@@ -1581,7 +1581,7 @@ struct RexEnvironmentSheet: View {
             Button("新建环境") { showNewSheet = true }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("复制只会带走发现页配置，观影记录保持独立")
+            Text("复制会带走发现页与资源库配置，观影记录保持独立")
         }
         .sheet(isPresented: $showNewSheet) {
             RexNewEnvironmentSheet { name in
@@ -1598,6 +1598,7 @@ struct RexEnvironmentSheet: View {
         let sourceName = envStore.active.name
         guard let env = envStore.add(name: "\(sourceName) 副本", copying: true) else { return }
         homeStore.copyPages(from: sourceID, to: env.id)
+        RexResourceStore.shared.copyResources(from: sourceID, to: env.id)
         envStore.activate(env.id)
         withAnimation { toast = "已复制为「\(env.name)」" }
     }

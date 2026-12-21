@@ -737,13 +737,13 @@ struct DownloadsView: View {
     @ObservedObject private var manager = RexDownloadManager.shared
 
     private var activeTasks: [RexDownloadTask] {
-        manager.tasks.filter { $0.state == .downloading || $0.state == .queued }
+        manager.visibleTasks.filter { $0.state == .downloading || $0.state == .queued }
     }
     private var pausedTasks: [RexDownloadTask] {
-        manager.tasks.filter { $0.state == .paused || $0.state == .failed }
+        manager.visibleTasks.filter { $0.state == .paused || $0.state == .failed }
     }
     private var completedTasks: [RexDownloadTask] {
-        manager.tasks.filter { $0.state == .completed }
+        manager.visibleTasks.filter { $0.state == .completed }
     }
 
     var body: some View {
@@ -754,7 +754,7 @@ struct DownloadsView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     RexNavHeader(title: "下载")
 
-                    if manager.tasks.isEmpty {
+                    if manager.visibleTasks.isEmpty {
                         RexActionEmptyCard(
                             symbol: "arrow.down.circle",
                             title: "暂无下载任务",

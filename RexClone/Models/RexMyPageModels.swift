@@ -136,6 +136,25 @@ final class RexMyConfigStore: ObservableObject {
     }
 }
 
+// MARK: - 观影环境数据作用域
+
+/// 各数据存储按当前观影环境隔离：
+/// - 默认环境继续沿用旧 key（已有数据无损迁移）；
+/// - 其他环境使用 `旧key.env.<环境ID>`。
+enum RexEnvironmentScope {
+    static let didChangeNotification = Notification.Name("rex.environment.didChange")
+    static let activeKey = "rex.environments.active.v1"
+
+    static var currentID: String {
+        UserDefaults.standard.string(forKey: activeKey) ?? "default"
+    }
+
+    static func key(_ base: String, environmentID: String? = nil) -> String {
+        let id = environmentID ?? currentID
+        return id == "default" ? base : "\(base).env.\(id)"
+    }
+}
+
 // MARK: - 观影环境
 
 struct RexEnvironment: Codable, Identifiable, Equatable {
@@ -185,8 +204,12 @@ final class RexEnvironmentStore: ObservableObject {
 
     func activate(_ id: String) {
         guard environments.contains(where: { $0.id == id }) else { return }
+        let changed = activeID != id
         activeID = id
         UserDefaults.standard.set(id, forKey: activeKey)
+        if changed {
+            NotificationCenter.default.post(name: RexEnvironmentScope.didChangeNotification, object: nil, userInfo: ["id": id])
+        }
     }
 
     func setDefault(_ id: String) {
@@ -206,8 +229,26 @@ final class RexEnvironmentStore: ObservableObject {
     func remove(_ id: String) {
         guard environments.count > 1, let idx = environments.firstIndex(where: { $0.id == id }) else { return }
         environments.remove(at: idx)
-        if activeID == id { activeID = environments[0].id }
+        let wasActive = activeID == id
+        if wasActive {
+            // 正在使用的环境被删除时切回默认环境
+            activeID = environments.first(where: { $0.isDefault })?.id ?? environments[0].id
+        }
         persist()
+        purgeEnvironmentData(id)
+        if wasActive {
+            NotificationCenter.default.post(name: RexEnvironmentScope.didChangeNotification, object: nil, userInfo: ["id": activeID])
+        }
+    }
+
+    /// 删除环境时清掉该环境专属的观看记录、待看/收藏、资源库、下载任务与发现页
+    private func purgeEnvironmentData(_ id: String) {
+        let defaults = UserDefaults.standard
+        let suffix = ".env.\(id)"
+        for key in defaults.dictionaryRepresentation().keys where key.hasSuffix(suffix) {
+            defaults.removeObject(forKey: key)
+        }
+        RexHomeConfigStore.shared.removePages(in: id)
     }
 
     func move(from offsets: IndexSet, to destination: Int) {
@@ -229,6 +270,8 @@ final class RexEnvironmentStore: ObservableObject {
         } else {
             activeID = environments.first?.id ?? "default"
         }
+        // 保证各数据存储读取作用域时拿到的 activeID 与环境存储一致
+        UserDefaults.standard.set(activeID, forKey: activeKey)
     }
 
     private func persist() {

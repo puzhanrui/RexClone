@@ -278,10 +278,31 @@ final class RexResourceStore: ObservableObject {
 
     @Published private(set) var resources: [RexResource] = []
 
-    private let storageKey = "rex.resources.v2"
+    private let storageKeyBase = "rex.resources.v2"
+    private var envObserver: NSObjectProtocol?
+
+    private var storageKey: String { RexEnvironmentScope.key(storageKeyBase) }
 
     init() {
         load()
+        envObserver = NotificationCenter.default.addObserver(
+            forName: RexEnvironmentScope.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.load()
+        }
+    }
+
+    /// 复制环境时把源环境的资源库配置复制到新环境（观影记录不复制）
+    func copyResources(from sourceEnvID: String, to targetEnvID: String) {
+        let sourceKey = RexEnvironmentScope.key(storageKeyBase, environmentID: sourceEnvID)
+        guard let data = UserDefaults.standard.data(forKey: sourceKey) else { return }
+        let targetKey = RexEnvironmentScope.key(storageKeyBase, environmentID: targetEnvID)
+        UserDefaults.standard.set(data, forKey: targetKey)
+        if targetEnvID == RexEnvironmentScope.currentID {
+            load()
+        }
     }
 
     @discardableResult
@@ -320,6 +341,7 @@ final class RexResourceStore: ObservableObject {
     }
 
     private func load() {
+        // 切换环境时重新读取该环境自己的资源库
         guard let data = UserDefaults.standard.data(forKey: storageKey),
               let saved = try? JSONDecoder().decode([RexResource].self, from: data) else {
             resources = []

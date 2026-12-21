@@ -464,6 +464,20 @@ final class RexHomeConfigStore: ObservableObject {
         persist()
     }
 
+    /// 删除观影环境时清掉该环境的全部发现页
+    func removePages(in environmentID: String) {
+        pages.removeAll { $0.environmentID == environmentID }
+        activeByEnv.removeValue(forKey: environmentID)
+        if !pages.contains(where: { $0.id == activePageID }) {
+            let envID = RexEnvironmentStore.shared.activeID
+            if let next = pages.first(where: { $0.environmentID == envID }) ?? pages.first {
+                activePageID = next.id
+                activeByEnv[next.environmentID] = next.id
+            }
+        }
+        persist()
+    }
+
     func renamePage(_ id: String, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let idx = pages.firstIndex(where: { $0.id == id }) else { return }

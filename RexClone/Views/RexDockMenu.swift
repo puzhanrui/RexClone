@@ -138,7 +138,7 @@ struct RexDockMenuOverlay: View {
         case .favorites:
             count = personalStore.favoriteItems.count
         case .downloads:
-            count = downloadManager.tasks.count
+            count = downloadManager.visibleTasks.count
         case .calendar:
             count = reminderStore.totalCount
         }

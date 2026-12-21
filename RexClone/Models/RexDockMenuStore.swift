@@ -236,11 +236,22 @@ final class RexPersonalStore: ObservableObject {
     @Published private(set) var watchlistIDs: [String] = []
     @Published private(set) var favoriteIDs: [String] = []
 
-    private let keyWatchlist = "rex.personal.watchlist.v1"
-    private let keyFavorites = "rex.personal.favorites.v1"
+    private let keyWatchlistBase = "rex.personal.watchlist.v1"
+    private let keyFavoritesBase = "rex.personal.favorites.v1"
+    private var envObserver: NSObjectProtocol?
+
+    private var keyWatchlist: String { RexEnvironmentScope.key(keyWatchlistBase) }
+    private var keyFavorites: String { RexEnvironmentScope.key(keyFavoritesBase) }
 
     private init() {
         load()
+        envObserver = NotificationCenter.default.addObserver(
+            forName: RexEnvironmentScope.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.load()
+        }
     }
 
     // 待看
@@ -305,15 +316,12 @@ final class RexPersonalStore: ObservableObject {
 
     private func load() {
         let defaults = UserDefaults.standard
-        if let saved = defaults.stringArray(forKey: keyWatchlist) {
-            watchlistIDs = saved
-        }
-        if let saved = defaults.stringArray(forKey: keyFavorites) {
-            favoriteIDs = saved
-        }
-        // 旧版本首次启动时写入的示例待看（热门前 4 部）不是用户主动添加的，升级后清掉
+        // 切换环境时先清空，再读取当前环境自己的待看 / 收藏
+        watchlistIDs = defaults.stringArray(forKey: keyWatchlist) ?? []
+        favoriteIDs = defaults.stringArray(forKey: keyFavorites) ?? []
+        // 旧版本首次启动时写入的示例待看（热门前 4 部）不是用户主动添加的，升级后清掉（仅默认环境）
         let seedClearedKey = "rex.personal.watchlist.seedCleared.v2"
-        if !defaults.bool(forKey: seedClearedKey) {
+        if RexEnvironmentScope.currentID == "default", !defaults.bool(forKey: seedClearedKey) {
             let seeded = Set(RexCatalog.trending.prefix(4).map { $0.id })
             let cleaned = watchlistIDs.filter { !seeded.contains($0) }
             if cleaned.count != watchlistIDs.count {
@@ -400,14 +408,32 @@ final class RexCalendarReminderStore: ObservableObject {
     @Published private(set) var itemIDs: [String] = []
     @Published private(set) var savedItems: [RexCalendarSavedItem] = []
 
-    private let keyIDs = "rex.calendar.reminders.v1"
-    private let keySaved = "rex.calendar.saved.v1"
+    private let keyIDsBase = "rex.calendar.reminders.v1"
+    private let keySavedBase = "rex.calendar.saved.v1"
+    private var envObserver: NSObjectProtocol?
+
+    private var keyIDs: String { RexEnvironmentScope.key(keyIDsBase) }
+    private var keySaved: String { RexEnvironmentScope.key(keySavedBase) }
 
     private init() {
-        itemIDs = UserDefaults.standard.stringArray(forKey: keyIDs) ?? []
-        if let data = UserDefaults.standard.data(forKey: keySaved),
+        reload()
+        envObserver = NotificationCenter.default.addObserver(
+            forName: RexEnvironmentScope.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.reload()
+        }
+    }
+
+    private func reload() {
+        let defaults = UserDefaults.standard
+        itemIDs = defaults.stringArray(forKey: keyIDs) ?? []
+        if let data = defaults.data(forKey: keySaved),
            let decoded = try? JSONDecoder().decode([RexCalendarSavedItem].self, from: data) {
             savedItems = decoded
+        } else {
+            savedItems = []
         }
     }
 
