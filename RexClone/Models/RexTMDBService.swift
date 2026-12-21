@@ -109,8 +109,11 @@ struct RexTMDBItem: Identifiable, Hashable {
     let overview: String
     let voteAverage: Double
     let genreIDs: [Int]
+    /// 完整发行/首播日期（YYYY-MM-DD）；列表页卡片副标题显示日期用
+    var dateText: String = ""
 
     var id: String { "\(mediaType):\(tmdbID)" }
+    var displayDate: String { dateText.isEmpty ? yearText : dateText }
     var isSeries: Bool { mediaType == "tv" }
     var posterURL: String? { RexTMDBService.imageURL(path: posterPath, size: "w500") }
     /// 详情页大封面使用 original，避免 3x 屏幕上发虚
@@ -251,7 +254,8 @@ struct RexTMDBRawItem: Decodable {
             backdropPath: backdropPath,
             overview: overview ?? "",
             voteAverage: voteAverage ?? 0,
-            genreIDs: genreIds ?? []
+            genreIDs: genreIds ?? [],
+            dateText: date
         )
     }
 }
@@ -927,7 +931,153 @@ enum RexTMDBService {
         return sorted.first?.0 ?? (mp4s.count - 1)
     }
 
+    // MARK: 发现页模块（对照 rex.tmdb 官方模块脚本）
+
+    private static func pagedList(path: String, page: Int, extra: [URLQueryItem]) async throws -> [RexTMDBItem] {
+        var query = extra
+        query.append(URLQueryItem(name: "language", value: language))
+        query.append(URLQueryItem(name: "page", value: String(max(1, page))))
+        let data = try await request(path: path, query: query)
+        let decoded = try decode(RexTMDBRawList.self, from: data)
+        return decoded.results.compactMap { $0.asItem }
+    }
+
+    /// 正在热映（movie/now_playing）/ 正在播出（tv/on_the_air）
+    static func nowPlaying(type: String, page: Int = 1) async throws -> [RexTMDBItem] {
+        let path = type == "tv" ? "/3/tv/on_the_air" : "/3/movie/now_playing"
+        return try await pagedList(path: path, page: page, extra: [])
+    }
+
+    /// 趋势（trending/all/day 或 /week）
+    static func trending(window: String) async throws -> [RexTMDBItem] {
+        try await pagedList(path: "/3/trending/all/\(window == "day" ? "day" : "week")", page: 1, extra: [])
+    }
+
+    static func topRated(type: String, page: Int = 1) async throws -> [RexTMDBItem] {
+        let path = type == "tv" ? "/3/tv/top_rated" : "/3/movie/top_rated"
+        return try await pagedList(path: path, page: page, extra: [])
+    }
+
+    static func popular(type: String, page: Int = 1) async throws -> [RexTMDBItem] {
+        let path = type == "tv" ? "/3/tv/popular" : "/3/movie/popular"
+        return try await pagedList(path: path, page: page, extra: [])
+    }
+
+    /// 分类浏览（discover）：完全沿用 rex-tmdb.js 的规则
+    static func discover(type: String, genre: String?, country: String?, sortBy: String?, page: Int = 1) async throws -> [RexTMDBItem] {
+        var resolvedType = type == "tv" ? "tv" : "movie"
+        var genreID = genre ?? ""
+        if genreID == "878" && resolvedType == "tv" { genreID = "10765" }
+        if ["28", "53"].contains(genreID) { resolvedType = "movie" }
+        if ["10762", "10764", "10766"].contains(genreID) { resolvedType = "tv" }
+        var extra: [URLQueryItem] = []
+        if !genreID.isEmpty { extra.append(URLQueryItem(name: "with_genres", value: genreID)) }
+        if let country = country, !country.isEmpty, genreID == "10764" {
+            extra.append(URLQueryItem(name: "with_origin_country", value: country))
+        }
+        let sort = normalizedSort(sortBy, type: resolvedType)
+        if let sort = sort { extra.append(URLQueryItem(name: "sort_by", value: sort)) }
+        return try await pagedList(path: "/3/discover/\(resolvedType)", page: page, extra: extra)
+    }
+
+    /// 播出平台：剧集走 with_networks；电影走 with_watch_providers + watch_region=US（对照 rex-tmdb.js）
+    static func networkTitles(networkID: String, type: String, sortBy: String?, page: Int = 1) async throws -> [RexTMDBItem] {
+        let providers: [String: String] = [
+            "213": "8", "2739": "337", "2552": "350", "3186": "1899",
+            "453": "15", "1024": "9", "4330": "2303|2616"
+        ]
+        if type == "movie", let provider = providers[networkID] {
+            var extra = [
+                URLQueryItem(name: "with_watch_providers", value: provider),
+                URLQueryItem(name: "watch_region", value: "US")
+            ]
+            if let sort = normalizedSort(sortBy, type: "movie") {
+                extra.append(URLQueryItem(name: "sort_by", value: sort))
+            }
+            return try await pagedList(path: "/3/discover/movie", page: page, extra: extra)
+        }
+        var extra = [URLQueryItem(name: "with_networks", value: networkID)]
+        if let sort = normalizedSort(sortBy, type: "tv") {
+            extra.append(URLQueryItem(name: "sort_by", value: sort))
+        }
+        return try await pagedList(path: "/3/discover/tv", page: page, extra: extra)
+    }
+
+    /// 出品公司（discover/movie）
+    static func companyTitles(companyID: String, sortBy: String?, page: Int = 1) async throws -> [RexTMDBItem] {
+        var extra = [URLQueryItem(name: "with_companies", value: companyID)]
+        if let sort = normalizedSort(sortBy, type: "movie") {
+            extra.append(URLQueryItem(name: "sort_by", value: sort))
+        }
+        return try await pagedList(path: "/3/discover/movie", page: page, extra: extra)
+    }
+
+    private static func normalizedSort(_ raw: String?, type: String) -> String? {
+        guard let value = raw, !value.isEmpty, value != "default" else { return nil }
+        let dateField = type == "movie" ? "primary_release_date" : "first_air_date"
+        switch value {
+        case "release_date.desc": return "\(dateField).desc"
+        case "release_date.asc": return "\(dateField).asc"
+        default: return value
+        }
+    }
+
+    /// 人物参演作品（人物详情页用）
+    static func personCredits(id: Int) async throws -> [RexTMDBItem] {
+        let data = try await request(path: "/3/person/\(id)/combined_credits", query: [
+            URLQueryItem(name: "language", value: language)
+        ])
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cast = obj["cast"] as? [[String: Any]] else { return [] }
+        let raw = try JSONSerialization.data(withJSONObject: cast)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let decoded = try decoder.decode([RexTMDBRawItem].self, from: raw)
+        return decoded.compactMap { $0.asItem }
+    }
+
+    /// 人物详情（简介、生日、出生地）
+    static func personDetail(id: Int) async -> [String: String] {
+        guard RexTMDBConfig.isConfigured else { return [:] }
+        guard let data = try? await request(path: "/3/person/\(id)", query: [
+            URLQueryItem(name: "language", value: language)
+        ]) else { return [:] }
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        var out: [String: String] = [:]
+        if let bio = obj["biography"] as? String, !bio.isEmpty { out["bio"] = bio }
+        if let birthday = obj["birthday"] as? String { out["birthday"] = birthday }
+        if let place = obj["place_of_birth"] as? String { out["place"] = place }
+        return out
+    }
+
     // MARK: 图片
+
+    /// 拉取影片/剧集的标题 Logo（透明 PNG），优先简体中文，其次英文，再其次无字版本；失败返回 nil 由界面回退为文字标题
+    static func logoURL(mediaType: String, id: Int) async -> String? {
+        guard RexTMDBConfig.isConfigured else { return nil }
+        guard let data = try? await request(path: "/3/\(mediaType)/\(id)/images", query: [
+            URLQueryItem(name: "include_image_language", value: "zh,en,null")
+        ]) else { return nil }
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let logos = obj["logos"] as? [[String: Any]] else { return nil }
+        func rank(_ entry: [String: Any]) -> Double {
+            let lang = entry["iso_639_1"] as? String ?? ""
+            let base: Double
+            switch lang {
+            case "zh": base = 300
+            case "en": base = 200
+            case "": base = 100
+            default: base = 0
+            }
+            let vote = entry["vote_average"] as? Double ?? 0
+            return base + vote
+        }
+        let best = logos
+            .filter { ($0["file_path"] as? String)?.isEmpty == false }
+            .max { rank($0) < rank($1) }
+        guard let path = best?["file_path"] as? String else { return nil }
+        return imageURL(path: path, size: "w500")
+    }
 
     /// 组装 TMDB 图片地址（封面 w500、背景 w1280）；开启「通过代理加载图片」后改走 wsrv.nl 图片代理
     static func imageURL(path: String?, size: String = "w500") -> String? {

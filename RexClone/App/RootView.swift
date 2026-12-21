@@ -23,6 +23,9 @@ enum RexRoute: Equatable {
     case environment
     case addResource
     case explore
+    case homeList(RexHomeModuleConfig)
+    case homeContinue
+    case homePerson(RexHomePerson)
     case audioVideo
     case controls
     case aiSubtitles
@@ -85,9 +88,9 @@ struct RootView: View {
         RexAppearance(rawValue: appearanceRaw) ?? .light
     }
 
-    /// 发现首页与发现 Feed 是深色影院风格，始终保持深色；其余页面跟随「外观」设置
+    /// 发现首页已按 Rex 录屏改为浅色（仅顶部轮播图自身为深色画面），所有页面统一跟随「外观」设置
     private var isDarkHeroPage: Bool {
-        router.route == nil && router.tab == .discover
+        false
     }
 
     private var isDarkAppearance: Bool {
@@ -247,6 +250,12 @@ struct RootView: View {
             AddResourceView()
         case .explore:
             ExploreView()
+        case .homeList(let config):
+            RexHomeListPage(config: config)
+        case .homeContinue:
+            RexHomeContinuePage()
+        case .homePerson(let person):
+            RexHomePersonPage(person: person)
         case .audioVideo:
             AudioVideoSettingsView()
         case .controls:
