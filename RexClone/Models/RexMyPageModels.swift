@@ -226,13 +226,25 @@ final class RexEnvironmentStore: ObservableObject {
         persist()
     }
 
+    /// 初始默认环境不可删除；其他环境至少保留一个
+    func canDelete(_ id: String) -> Bool {
+        id != "default" && environments.count > 1 && environments.contains(where: { $0.id == id })
+    }
+
     func remove(_ id: String) {
-        guard environments.count > 1, let idx = environments.firstIndex(where: { $0.id == id }) else { return }
+        guard canDelete(id), let idx = environments.firstIndex(where: { $0.id == id }) else { return }
+        let env = environments[idx]
         environments.remove(at: idx)
+        // 被删环境若是「默认进入」环境，把默认标记还给初始默认环境
+        if env.isDefault, let dIdx = environments.firstIndex(where: { $0.id == "default" }) {
+            environments[dIdx].isDefault = true
+        }
         let wasActive = activeID == id
         if wasActive {
             // 正在使用的环境被删除时切回默认环境
-            activeID = environments.first(where: { $0.isDefault })?.id ?? environments[0].id
+            activeID = environments.first(where: { $0.id == "default" })?.id
+                ?? environments.first(where: { $0.isDefault })?.id
+                ?? environments[0].id
         }
         persist()
         purgeEnvironmentData(id)
@@ -249,6 +261,7 @@ final class RexEnvironmentStore: ObservableObject {
             defaults.removeObject(forKey: key)
         }
         RexHomeConfigStore.shared.removePages(in: id)
+        RexDownloadManager.shared.removeTasks(forEnvironment: id)
     }
 
     func move(from offsets: IndexSet, to destination: Int) {

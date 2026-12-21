@@ -336,6 +336,7 @@ struct EnvironmentView: View {
     @State private var showNewSheet = false
     @State private var showAddPageSheet = false
     @State private var showPinSheet = false
+    @State private var showDeleteConfirm = false
     @State private var selecting = false
     @State private var selectedModules: Set<String> = []
     @State private var toast: String?
@@ -388,6 +389,32 @@ struct EnvironmentView: View {
 
                         moduleSection
 
+                        if envStore.canDelete(envStore.activeID) {
+                            Button {
+                                showDeleteConfirm = true
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 13, weight: .semibold))
+                                    Text("删除当前环境")
+                                        .font(.rex(14, .semibold))
+                                }
+                                .foregroundColor(Color(hex: 0xFF453A))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 48)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .fill(RexTheme.surfaceStyle(0.55))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .stroke(RexTheme.hairline(0.55), lineWidth: 0.8)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.top, 4)
+                        }
+
                         Spacer(minLength: 120)
                     }
                     .padding(.horizontal, 16)
@@ -435,6 +462,20 @@ struct EnvironmentView: View {
                 envTabCapsule
                     .padding(.bottom, 14)
             }
+        }
+        .alert("删除「\(envStore.active.name)」？", isPresented: $showDeleteConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                let name = envStore.active.name
+                let id = envStore.activeID
+                envStore.remove(id)
+                showToast("已删除「\(name)」")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                    router.pop()
+                }
+            }
+        } message: {
+            Text("会清空该环境的发现页、观看记录、待看、收藏、资源库、模块订阅、播出提醒和下载记录，删除后无法恢复。")
         }
     }
 

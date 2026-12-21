@@ -369,6 +369,14 @@ final class RexDownloadManager: NSObject, ObservableObject {
         }
     }
 
+    /// 删除某个观影环境的全部下载任务与本地文件（删除环境时调用）
+    func removeTasks(forEnvironment environmentID: String) {
+        let ids = tasks.filter { ($0.environmentID ?? "default") == environmentID }.map { $0.id }
+        for id in ids {
+            remove(id)
+        }
+    }
+
     func removeAll() {
         let ids = tasks.map { $0.id }
         for id in ids { remove(id) }

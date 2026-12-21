@@ -1464,6 +1464,7 @@ struct RexEnvironmentSheet: View {
 
     @State private var showNewSheet = false
     @State private var showAddDialog = false
+    @State private var pendingDelete: RexEnvironment?
     @State private var toast: String?
 
     var body: some View {
@@ -1531,6 +1532,15 @@ struct RexEnvironmentSheet: View {
                                 .frame(width: 96)
                             }
                             .buttonStyle(.plain)
+                            .contextMenu {
+                                if envStore.canDelete(env.id) {
+                                    Button(role: .destructive) {
+                                        pendingDelete = env
+                                    } label: {
+                                        Label("删除环境", systemImage: "trash")
+                                    }
+                                }
+                            }
                         }
 
                         // 新建 / 复制环境
@@ -1590,6 +1600,24 @@ struct RexEnvironmentSheet: View {
                     withAnimation { toast = "已创建「\(env.name)」" }
                 }
             }
+        }
+        .alert(
+            "删除「\(pendingDelete?.name ?? "")」？",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            )
+        ) {
+            Button("取消", role: .cancel) { pendingDelete = nil }
+            Button("删除", role: .destructive) {
+                if let env = pendingDelete {
+                    envStore.remove(env.id)
+                    withAnimation { toast = "已删除「\(env.name)」" }
+                }
+                pendingDelete = nil
+            }
+        } message: {
+            Text("会清空该环境的发现页、观看记录、待看、收藏、资源库、模块订阅、播出提醒和下载记录，删除后无法恢复。")
         }
     }
 
