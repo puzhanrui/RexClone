@@ -128,7 +128,7 @@ struct MeView: View {
     // MARK: - 模块包装（编辑态显示 ... 按钮）
 
     @ViewBuilder
-    private func moduleBlock(_ module: RexMyModuleConfig, visibleIndex _: Int) -> some View {
+    private func moduleBlock(_ module: RexMyModuleConfig, visibleIndex: Int) -> some View {
         if module.kind == .watching && watchingRecords.isEmpty && !editing {
             EmptyView()
         } else if isEmptyForHiddenRule(module.kind) && !editing {
@@ -240,7 +240,7 @@ struct MeView: View {
                         .frame(height: 54)
                         .background(
                             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                .fill(idx == selectedDay ? RexTheme.surfaceStyle(0.92) : Color.clear)
+                                .fill(RexTheme.surface(idx == selectedDay ? 0.92 : 0.0))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 13, style: .continuous)
