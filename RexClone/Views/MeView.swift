@@ -1460,6 +1460,11 @@ struct RexEnvironmentSheet: View {
     @EnvironmentObject private var router: RexRouter
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var envStore = RexEnvironmentStore.shared
+    @ObservedObject private var homeStore = RexHomeConfigStore.shared
+
+    @State private var showNewSheet = false
+    @State private var showAddDialog = false
+    @State private var toast: String?
 
     var body: some View {
         ZStack {
@@ -1527,6 +1532,33 @@ struct RexEnvironmentSheet: View {
                             }
                             .buttonStyle(.plain)
                         }
+
+                        // 新建 / 复制环境
+                        Button {
+                            showAddDialog = true
+                        } label: {
+                            VStack(spacing: 8) {
+                                ZStack {
+                                    Circle()
+                                        .fill(RexTheme.surface(0.10))
+                                    Circle()
+                                        .strokeBorder(RexTheme.hairline(0.9), style: StrokeStyle(lineWidth: 1.2, dash: [5, 4]))
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 22, weight: .medium))
+                                        .foregroundColor(RexTheme.textSecondary)
+                                }
+                                .frame(width: 74, height: 74)
+
+                                Text("新建环境")
+                                    .font(.rex(13.5, .semibold))
+                                    .foregroundColor(RexTheme.textPrimary)
+                                    .lineLimit(1)
+
+                                Color.clear.frame(height: 18)
+                            }
+                            .frame(width: 96)
+                        }
+                        .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 24)
                 }
@@ -1534,8 +1566,40 @@ struct RexEnvironmentSheet: View {
 
                 Spacer(minLength: 0)
             }
+
+            if let toast = toast {
+                VStack {
+                    Spacer()
+                    RexToast(text: toast).padding(.bottom, 60)
+                }
+                .allowsHitTesting(false)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .confirmationDialog("新建观影环境", isPresented: $showAddDialog, titleVisibility: .visible) {
+            Button("从当前环境复制") { copyCurrentEnvironment() }
+            Button("新建环境") { showNewSheet = true }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("复制只会带走发现页配置，观影记录保持独立")
+        }
+        .sheet(isPresented: $showNewSheet) {
+            RexNewEnvironmentSheet { name in
+                if let env = envStore.add(name: name) {
+                    envStore.activate(env.id)
+                    withAnimation { toast = "已创建「\(env.name)」" }
+                }
+            }
+        }
+    }
+
+    private func copyCurrentEnvironment() {
+        let sourceID = envStore.activeID
+        let sourceName = envStore.active.name
+        guard let env = envStore.add(name: "\(sourceName) 副本", copying: true) else { return }
+        homeStore.copyPages(from: sourceID, to: env.id)
+        envStore.activate(env.id)
+        withAnimation { toast = "已复制为「\(env.name)」" }
     }
 }
 

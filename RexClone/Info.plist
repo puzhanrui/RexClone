@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.50</string>
+	<string>2.51</string>
 	<key>CFBundleVersion</key>
-	<string>68</string>
+	<string>69</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>
@@ -31,6 +31,8 @@
 	<string>用于在本机运行猫源配置服务（仅 127.0.0.1 本地通信）</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于把播放器截图保存到相册</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于从相册选择自定义发现页头像</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

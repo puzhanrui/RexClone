@@ -149,8 +149,7 @@ struct RexEnvironment: Codable, Identifiable, Equatable {
 final class RexEnvironmentStore: ObservableObject {
     static let shared = RexEnvironmentStore()
 
-    /// 免费版最多 1 个观影环境（与 Rex 录屏一致）
-    static let freeLimit = 1
+    /// 自用版：PRO 已解锁，观影环境数量不设限
 
     @Published private(set) var environments: [RexEnvironment] = []
     @Published private(set) var activeID: String = "default"
@@ -166,13 +165,15 @@ final class RexEnvironmentStore: ObservableObject {
         environments.first { $0.id == activeID } ?? environments[0]
     }
 
-    var canCreateMore: Bool {
-        environments.count < Self.freeLimit
+    /// 供发现页存储监听环境切换
+    var activeIDPublisher: AnyPublisher<String, Never> {
+        $activeID.eraseToAnyPublisher()
     }
+
+    var canCreateMore: Bool { true }
 
     @discardableResult
     func add(name: String, copying: Bool = false) -> RexEnvironment? {
-        guard canCreateMore else { return nil }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = trimmed.isEmpty ? "环境 \(environments.count + 1)" : trimmed
         let seed = (environments.map { $0.colorSeed }.max() ?? 0) + 1

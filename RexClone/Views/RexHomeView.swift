@@ -10,6 +10,7 @@ struct RexHomeView: View {
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @ObservedObject private var personalStore = RexPersonalStore.shared
     @ObservedObject private var heroStore = RexDiscoverHeroStore.shared
+    @ObservedObject private var envStore = RexEnvironmentStore.shared
     @AppStorage("rex.discover.hero.trailerAutoplay.v1") private var trailerAutoplay: Bool = true
 
     // 2.48 轮播 / 预告片状态
@@ -27,6 +28,15 @@ struct RexHomeView: View {
     @State private var toast: String?
     @State private var resuming = false
 
+    // 自定义页面（发现页）编辑状态
+    @State private var showAvatarSheet = false
+    @State private var showCarouselSourceSheet = false
+    @State private var showPagesSheet = false
+    @State private var showRenameAlert = false
+    @State private var renameText = ""
+    @State private var shareItems: [Any] = []
+    @State private var showShareSheet = false
+
     private var modules: [RexHomeModuleConfig] {
         configStore.visibleModules
     }
@@ -35,9 +45,64 @@ struct RexHomeView: View {
         configStore.modules.filter { $0.hidden }
     }
 
+    /// 轮播数据源（选择轮播数据）
     private var heroes: [RexHeroSlide] {
-        heroStore.slides.isEmpty ? RexHeroSlide.localFallback : heroStore.slides
+        switch configStore.carouselSource {
+        case "continue":
+            let slides = continueRecords.compactMap { rec -> RexHeroSlide? in
+                guard let item = rec.catalogItem else { return nil }
+                return RexHeroSlide(
+                    id: "continue:\(rec.id)",
+                    title: item.title,
+                    metaLine: item.metaLine,
+                    overview: item.overview,
+                    ratings: item.ratings,
+                    localArt: item.art,
+                    backdropURL: nil,
+                    posterURL: nil,
+                    localMediaID: item.id,
+                    tmdbItem: nil
+                )
+            }
+            return slides.isEmpty ? heroStore.slides : slides
+        case "favorites":
+            let slides = RexCatalog.all.filter { personalStore.favoriteIDs.contains($0.id) }.map { item in
+                RexHeroSlide(
+                    id: "favorite:\(item.id)",
+                    title: item.title,
+                    metaLine: item.metaLine,
+                    overview: item.overview,
+                    ratings: item.ratings,
+                    localArt: item.art,
+                    backdropURL: nil,
+                    posterURL: nil,
+                    localMediaID: item.id,
+                    tmdbItem: nil
+                )
+            }
+            return slides.isEmpty ? heroStore.slides : slides
+        case "watchlist":
+            let slides = RexCatalog.all.filter { personalStore.watchlistIDs.contains($0.id) }.map { item in
+                RexHeroSlide(
+                    id: "watchlist:\(item.id)",
+                    title: item.title,
+                    metaLine: item.metaLine,
+                    overview: item.overview,
+                    ratings: item.ratings,
+                    localArt: item.art,
+                    backdropURL: nil,
+                    posterURL: nil,
+                    localMediaID: item.id,
+                    tmdbItem: nil
+                )
+            }
+            return slides.isEmpty ? heroStore.slides : slides
+        default:
+            return heroStore.slides.isEmpty ? RexHeroSlide.localFallback : heroStore.slides
+        }
     }
+
+    private var carouselOn: Bool { configStore.carouselEnabled }
 
     private var currentHero: RexHeroSlide {
         let list = heroes
@@ -46,77 +111,62 @@ struct RexHomeView: View {
     }
 
     private var rotationTaskKey: String {
-        "\(heroes.count)|\(trailerAutoplay)|\(activeTrailer?.id ?? "none")"
+        "\(heroes.count)|\(trailerAutoplay)|\(activeTrailer?.id ?? "none")|\(carouselOn)|\(configStore.carouselSource)"
     }
 
     private var trailerTaskKey: String {
-        "\(currentHero.id)|\(trailerAutoplay)"
+        "\(currentHero.id)|\(trailerAutoplay)|\(carouselOn)|\(configStore.carouselSource)"
     }
 
     private var configSignature: String {
-        configStore.modules.map { "\($0.id)|\($0.hidden)|\($0.bannerEnabled)|\($0.params.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","))" }.joined(separator: ";")
+        let pagePart = "\(configStore.activePageID)|\(configStore.carouselSource)|\(configStore.carouselEnabled)"
+        let mods = configStore.modules.map { "\($0.id)|\($0.hidden)|\($0.bannerEnabled)|\($0.params.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","))" }.joined(separator: ";")
+        return pagePart + "||" + mods
     }
 
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
             ZStack(alignment: .top) {
-                // 2.48 全屏轮播背景 + 预告片（保持原样）
-                ZStack(alignment: .top) {
+                // 背景：正常 / 沉浸预览显示全屏轮播；编辑态显示纯深色
+                if showHeroBackdrop {
+                    heroBackdrop(size: size)
+                } else {
                     Color(hex: 0x0D0C14)
-                    RexHeroSlideBackdrop(slide: currentHero)
-                        .frame(width: size.width, height: size.height)
-                        .clipped()
-                        .id(currentHero.id)
-                        .transition(.opacity)
-                    if let trailer = activeTrailer {
-                        RexHeroTrailerView(
-                            trailer: trailer,
-                            onReady: { trailerReady = true },
-                            onFailure: { dismissTrailer(trailer) }
-                        )
-                        .frame(width: size.width, height: size.height)
-                        .clipped()
-                        .id(trailer.id)
-                        .transition(.opacity)
-                    }
-                    LinearGradient(
-                        colors: [
-                            Color.black.opacity(0.35),
-                            Color.black.opacity(0.1),
-                            Color.black.opacity(0.62),
-                            Color(hex: 0x0F1614).opacity(0.98)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
                     RadialGradient(
-                        colors: [Color(hex: 0x35553F).opacity(0.55), Color.clear],
-                        center: .bottom,
-                        startRadius: 40,
-                        endRadius: size.height * 0.7
+                        colors: [Color(hex: 0x35553F).opacity(0.30), Color.clear],
+                        center: .top,
+                        startRadius: 30,
+                        endRadius: size.height * 0.6
                     )
                 }
-                .frame(width: size.width, height: size.height)
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
-                        Color.clear
-                            .frame(height: size.height * 0.36)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                openHero(currentHero)
-                            }
+                        if editing && !immersivePreview {
+                            editPageHeader
+                                .padding(.top, safeTop + 50)
+                        } else if carouselOn {
+                            Color.clear
+                                .frame(height: size.height * 0.36)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    openHero(currentHero)
+                                }
 
-                        heroInfo
-                            .padding(.horizontal, 22)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                openHero(currentHero)
-                            }
+                            heroInfo
+                                .padding(.horizontal, 22)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    openHero(currentHero)
+                                }
 
-                        pageDots
-                            .padding(.top, 18)
+                            pageDots
+                                .padding(.top, 18)
+                        } else {
+                            compactHeader
+                                .padding(.top, safeTop + 10)
+                        }
 
                         // 模块区（Rex 模块顺序：继续观看 / 正在热映 / 正在播出 / 沉浸探索 …）
                         VStack(spacing: 22) {
@@ -124,15 +174,17 @@ struct RexHomeView: View {
                                 moduleBlock(module, index: index)
                             }
 
-                            if editing {
+                            if editing && !immersivePreview {
                                 hiddenSection
-                                Color.clear.frame(height: 90)
+                                Color.clear.frame(height: 150)
+                            } else if editing && immersivePreview {
+                                Color.clear.frame(height: 70)
                             } else {
                                 editLayoutButton
                                 Color.clear.frame(height: 112)
                             }
                         }
-                        .padding(.top, 26)
+                        .padding(.top, editing && !immersivePreview ? 14 : 26)
                     }
                 }
                 .refreshable {
@@ -141,6 +193,7 @@ struct RexHomeView: View {
                 .gesture(
                     DragGesture(minimumDistance: 30)
                         .onEnded { value in
+                            guard carouselOn, !editing || immersivePreview else { return }
                             guard abs(value.translation.width) > abs(value.translation.height) else { return }
                             let count = heroes.count
                             guard count > 1 else { return }
@@ -154,7 +207,14 @@ struct RexHomeView: View {
                         }
                 )
 
-                if editing {
+                if !editing {
+                    pageSwitcherPill
+                        .padding(.top, safeTop + 6)
+                        .padding(.leading, 16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if editing && !immersivePreview {
                     VStack(spacing: 0) {
                         editTopBar
                             .padding(.top, safeTop)
@@ -164,11 +224,38 @@ struct RexHomeView: View {
                     .frame(width: size.width, height: size.height, alignment: .top)
                 }
 
+                if editing && immersivePreview {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) { immersivePreview = false }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text("退出沉浸模式")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                }
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                                .background(Capsule().fill(Color.black.opacity(0.55)))
+                                .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 0.8))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.trailing, 16)
+                            .padding(.top, safeTop + 4)
+                        }
+                        Spacer()
+                    }
+                }
+
                 if let toast = toast {
                     VStack {
                         Spacer()
                         RexToast(text: toast)
-                            .padding(.bottom, editing ? 130 : 100)
+                            .padding(.bottom, editing ? 140 : 100)
                     }
                     .transition(.opacity)
                     .allowsHitTesting(false)
@@ -188,7 +275,7 @@ struct RexHomeView: View {
         }
         .task(id: rotationTaskKey) {
             let count = heroes.count
-            guard count > 1 else { return }
+            guard carouselOn, count > 1 else { return }
             while !Task.isCancelled {
                 let interval: UInt64
                 if activeTrailer != nil {
@@ -200,7 +287,7 @@ struct RexHomeView: View {
                 if Task.isCancelled { break }
                 await MainActor.run {
                     let currentCount = heroes.count
-                    guard currentCount > 1 else { return }
+                    guard carouselOn, currentCount > 1 else { return }
                     withAnimation(.easeInOut(duration: 0.5)) {
                         heroIndex = (min(max(heroIndex, 0), currentCount - 1) + 1) % currentCount
                     }
@@ -208,12 +295,22 @@ struct RexHomeView: View {
             }
         }
         .task(id: trailerTaskKey) {
+            guard carouselOn else {
+                activeTrailer = nil
+                trailerReady = false
+                return
+            }
             await loadTrailerForCurrentSlide()
         }
         .onChange(of: heroes.count) { newCount in
             if newCount > 0 && heroIndex >= newCount {
                 heroIndex = 0
             }
+        }
+        .onChange(of: configStore.activePageID) { _ in
+            heroIndex = 0
+            activeTrailer = nil
+            trailerReady = false
         }
         .sheet(isPresented: $showAddSheet) {
             RexHomeAddSheet { config in
@@ -233,16 +330,182 @@ struct RexHomeView: View {
             RexHomeTemplateSheet { template in
                 configStore.reset(to: template)
                 showToast("已应用「\(template.name)」")
+            } onImport: { page in
+                let newPage = configStore.addPage(name: page.displayName, copyFrom: page)
+                showToast("已导入「\(newPage.displayName)」")
             }
         }
         .sheet(item: $copyModule) { module in
-            RexHomeCopySheet(module: module) {
-                var copy = module
-                copy.id = "\(module.source)-copy-\(UUID().uuidString.prefix(5))"
-                configStore.add(copy)
-                showToast("已复制到当前首页")
+            RexHomeCopySheet(module: module)
+        }
+        .sheet(isPresented: $showAvatarSheet) {
+            RexHomeAvatarSheet(selected: configStore.avatar) { avatar in
+                configStore.setAvatar(configStore.activePageID, avatar: avatar)
             }
         }
+        .sheet(isPresented: $showCarouselSourceSheet) {
+            RexHomeCarouselSourceSheet(enabled: configStore.carouselEnabled, source: configStore.carouselSource) { enabled, source in
+                configStore.setCarouselEnabled(configStore.activePageID, enabled)
+                configStore.setCarouselSource(configStore.activePageID, source)
+            }
+        }
+        .sheet(isPresented: $showPagesSheet) {
+            RexHomePagesSheet()
+        }
+        .sheet(isPresented: $showShareSheet) {
+            RexActivityView(items: shareItems)
+        }
+        .alert("配置名称", isPresented: $showRenameAlert) {
+            TextField("请输入标题（可以留空）", text: $renameText)
+            Button("取消", role: .cancel) {}
+            Button("确定") {
+                configStore.renamePage(configStore.activePageID, to: renameText)
+            }
+        }
+    }
+
+    // MARK: - 首页背景 / 页头 / 页面切换
+
+    private var showHeroBackdrop: Bool {
+        carouselOn && (!editing || immersivePreview)
+    }
+
+    private func heroBackdrop(size: CGSize) -> some View {
+        ZStack(alignment: .top) {
+            Color(hex: 0x0D0C14)
+            RexHeroSlideBackdrop(slide: currentHero)
+                .frame(width: size.width, height: size.height)
+                .clipped()
+                .id(currentHero.id)
+                .transition(.opacity)
+            if let trailer = activeTrailer {
+                RexHeroTrailerView(
+                    trailer: trailer,
+                    onReady: { trailerReady = true },
+                    onFailure: { dismissTrailer(trailer) }
+                )
+                .frame(width: size.width, height: size.height)
+                .clipped()
+                .id(trailer.id)
+                .transition(.opacity)
+            }
+            LinearGradient(
+                colors: [
+                    Color.black.opacity(0.35),
+                    Color.black.opacity(0.1),
+                    Color.black.opacity(0.62),
+                    Color(hex: 0x0F1614).opacity(0.98)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            RadialGradient(
+                colors: [Color(hex: 0x35553F).opacity(0.55), Color.clear],
+                center: .bottom,
+                startRadius: 40,
+                endRadius: size.height * 0.7
+            )
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    private var pageSwitcherPill: some View {
+        Button {
+            showPagesSheet = true
+        } label: {
+            HStack(spacing: 6) {
+                RexHomePageAvatar(avatar: configStore.avatar, size: 24)
+                Text(configStore.pageName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(.white.opacity(0.75))
+            }
+            .padding(.leading, 4)
+            .padding(.trailing, 10)
+            .frame(height: 32)
+            .background(Capsule().fill(Color.black.opacity(0.42)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.8))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var compactHeader: some View {
+        HStack(spacing: 9) {
+            RexHomePageAvatar(avatar: configStore.avatar, size: 34)
+            Text(configStore.pageName)
+                .font(.system(size: 19, weight: .bold))
+                .foregroundColor(RexTheme.textPrimary)
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 4)
+    }
+
+    private var editPageHeader: some View {
+        VStack(spacing: 12) {
+            Button {
+                showAvatarSheet = true
+            } label: {
+                ZStack(alignment: .bottomTrailing) {
+                    RexHomePageAvatar(avatar: configStore.avatar, size: 68)
+                    ZStack {
+                        Circle().fill(RexTheme.surface(0.96))
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(RexTheme.textPrimary)
+                    }
+                    .frame(width: 24, height: 24)
+                    .overlay(Circle().stroke(RexTheme.hairline(0.7), lineWidth: 0.8))
+                    .offset(x: 2, y: 2)
+                }
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                renameText = configStore.pageName
+                showRenameAlert = true
+            } label: {
+                HStack(spacing: 5) {
+                    Text(configStore.pageName)
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(RexTheme.textPrimary)
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(RexTheme.textTertiary)
+                }
+                .frame(height: 28)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                showCarouselSourceSheet = true
+            } label: {
+                Text("选择轮播数据")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .frame(height: 30)
+                    .padding(.horizontal, 8)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    configStore.setCarouselEnabled(configStore.activePageID, !configStore.carouselEnabled)
+                }
+            } label: {
+                Text(configStore.carouselEnabled ? "关闭轮播图" : "开启轮播图")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .frame(height: 30)
+                    .padding(.horizontal, 8)
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 6)
     }
 
     // MARK: - 2.48 轮播信息 / 圆点 / 预告片
@@ -1149,9 +1412,7 @@ struct RexHomeView: View {
             .buttonStyle(.plain)
 
             Button {
-                let text = "RexClone 首页配置：\(configStore.modules.count) 个模块"
-                UIPasteboard.general.string = text
-                showToast("分享口令已复制")
+                shareCurrentPage()
             } label: {
                 Image(systemName: "square.and.arrow.up")
                     .font(.system(size: 17, weight: .semibold))
@@ -1181,26 +1442,89 @@ struct RexHomeView: View {
     }
 
     private var editBottomBar: some View {
-        HStack {
-            Spacer()
+        VStack(spacing: 6) {
             Button {
                 showAddSheet = true
             } label: {
                 ZStack {
                     Circle()
                         .fill(Color.white)
-                        .frame(width: 56, height: 56)
-                        .shadow(color: Color.black.opacity(0.16), radius: 12, x: 0, y: 5)
+                        .frame(width: 54, height: 54)
+                        .shadow(color: Color.black.opacity(0.22), radius: 12, x: 0, y: 5)
                     Image(systemName: "plus")
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.system(size: 21, weight: .semibold))
                         .foregroundColor(Color(hex: 0x15141B))
                 }
             }
             .buttonStyle(.plain)
-            Spacer()
+
+            HStack {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { editing = false }
+                } label: {
+                    Text("完成")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .frame(height: 40)
+                        .padding(.horizontal, 10)
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button {
+                    showQuickSort = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("快速排序")
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    .foregroundColor(RexTheme.textPrimary)
+                    .frame(height: 40)
+                    .padding(.horizontal, 10)
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { immersivePreview = true }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "rectangle.inset.filled.and.person.filled")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("沉浸模式")
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    .foregroundColor(RexTheme.textPrimary)
+                    .frame(height: 40)
+                    .padding(.horizontal, 10)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
         }
-        .padding(.horizontal, 18)
-        .padding(.bottom, 10)
+        .padding(.bottom, 8)
+        .background(
+            LinearGradient(
+                colors: [Color(hex: 0x0D0C14).opacity(0), Color(hex: 0x0D0C14).opacity(0.82), Color(hex: 0x0D0C14).opacity(0.96)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+    }
+
+    private func shareCurrentPage() {
+        let text = RexHomeShareCodec.encode(configStore.activePage)
+        guard !text.isEmpty else {
+            showToast("生成配置口令失败")
+            return
+        }
+        UIPasteboard.general.string = text
+        shareItems = [text]
+        showShareSheet = true
     }
 
     private func editBar(_ module: RexHomeModuleConfig, index: Int) -> some View {
@@ -1501,11 +1825,19 @@ struct RexHomeQuickSortSheet: View {
 struct RexHomeTemplateSheet: View {
     @Environment(\.dismiss) private var dismiss
     let onApply: (RexHomeTemplate) -> Void
+    var onImport: (RexHomePage) -> Void = { _ in }
+
     @State private var segment = 0
     @State private var toast: String?
+    @State private var showImport = false
+    @State private var importText = ""
 
     private var previewArts: [String] {
         RexCatalog.all.prefix(8).map { $0.poster.isEmpty ? $0.art : $0.poster }
+    }
+
+    private var templates: [RexHomeTemplate] {
+        segment == 0 ? RexHomeTemplates.builtIn : RexHomeTemplates.community
     }
 
     var body: some View {
@@ -1522,7 +1854,8 @@ struct RexHomeTemplateSheet: View {
                         .foregroundColor(RexTheme.textPrimary)
                     Spacer()
                     Button("导入") {
-                        toast = "暂无可导入的模板文件"
+                        importText = ""
+                        showImport = true
                     }
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(RexTheme.accentText)
@@ -1535,7 +1868,7 @@ struct RexHomeTemplateSheet: View {
                         // 模板卡横滑
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(alignment: .top, spacing: 12) {
-                                ForEach(RexHomeTemplates.all) { template in
+                                ForEach(templates) { template in
                                     Button {
                                         onApply(template)
                                         dismiss()
@@ -1570,6 +1903,14 @@ struct RexHomeTemplateSheet: View {
                                             Text(template.name)
                                                 .font(.system(size: 12, weight: .semibold))
                                                 .foregroundColor(RexTheme.textPrimary)
+                                            if !template.subtitle.isEmpty {
+                                                Text(template.subtitle)
+                                                    .font(.system(size: 10, weight: .regular))
+                                                    .foregroundColor(RexTheme.textSecondary)
+                                                    .lineLimit(2)
+                                                    .multilineTextAlignment(.center)
+                                                    .frame(width: 112)
+                                            }
                                         }
                                     }
                                     .buttonStyle(RexPressStyle())
@@ -1616,7 +1957,6 @@ struct RexHomeTemplateSheet: View {
                             .buttonStyle(.plain)
                             Button {
                                 segment = 1
-                                toast = "社区模板暂不可用"
                             } label: {
                                 Text("社区")
                                     .font(.system(size: 14, weight: segment == 1 ? .bold : .medium))
@@ -1637,9 +1977,31 @@ struct RexHomeTemplateSheet: View {
                 }
             }
         }
+        .alert("导入模板", isPresented: $showImport) {
+            TextField("模板链接、模板 ID 或 REXHOME 口令", text: $importText)
+            Button("取消", role: .cancel) {}
+            Button("导入") { handleImport() }
+        } message: {
+            Text("输入内置/社区模板名称、模板 ID，或 RexClone 分享的发现页口令")
+        }
     }
 
     private var configStoreTemplate: String { RexHomeConfigStore.shared.templateID }
+
+    private func handleImport() {
+        let text = importText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let template = RexHomeTemplates.find(text) {
+            onApply(template)
+            dismiss()
+            return
+        }
+        if let page = RexHomeShareCodec.decode(text) {
+            onImport(page)
+            dismiss()
+            return
+        }
+        withAnimation { toast = "无法识别这份模板" }
+    }
 
     private func templateThumb(idx: Int) -> some View {
         let names = previewArts
@@ -1656,60 +2018,124 @@ struct RexHomeTemplateSheet: View {
     }
 }
 
-// MARK: - 复制到
+// MARK: - 复制到（其他发现页）
 
 struct RexHomeCopySheet: View {
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var configStore = RexHomeConfigStore.shared
+    @ObservedObject private var envStore = RexEnvironmentStore.shared
     let module: RexHomeModuleConfig
-    let onCopy: () -> Void
+
+    @State private var toast: String?
+
+    private var pages: [RexHomePage] {
+        configStore.pages(in: envStore.activeID)
+    }
 
     var body: some View {
         ZStack {
             RexPageBackground()
             VStack(spacing: 0) {
-                HStack {
+                ZStack {
                     Text("复制到")
-                        .font(.system(size: 18, weight: .bold))
+                        .font(.system(size: 16, weight: .bold))
                         .foregroundColor(RexTheme.textPrimary)
-                    Spacer()
-                    Button("关闭") { dismiss() }
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(RexTheme.textSecondary)
+                    HStack {
+                        Button("关闭") { dismiss() }
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                        Spacer()
+                    }
                 }
                 .padding(.horizontal, 18)
                 .frame(height: 52)
 
-                VStack(spacing: 12) {
-                    Text("将「\(module.title)」复制到当前首页末尾")
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundColor(RexTheme.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 18)
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 12) {
+                        Text("将「\(module.title)」复制到其他发现页")
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 4)
 
-                    Button {
-                        onCopy()
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "doc.on.doc.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                            Text("复制到当前首页")
-                                .font(.system(size: 15, weight: .semibold))
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
+                        VStack(spacing: 0) {
+                            ForEach(Array(pages.enumerated()), id: \.element.id) { idx, page in
+                                let isCurrent = page.id == configStore.activePageID
+                                Button {
+                                    guard !isCurrent else { return }
+                                    if configStore.copyModule(module, toPageID: page.id) {
+                                        withAnimation { toast = "已复制到「\(page.displayName)」" }
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { dismiss() }
+                                    }
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        RexHomePageAvatar(avatar: page.avatar, size: 38)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(page.displayName)
+                                                .font(.system(size: 15, weight: .semibold))
+                                                .foregroundColor(RexTheme.textPrimary)
+                                            Text("\(page.modules.count) 个模块")
+                                                .font(.system(size: 11.5, weight: .regular))
+                                                .foregroundColor(RexTheme.textSecondary)
+                                        }
+                                        Spacer()
+                                        if isCurrent {
+                                            Text("当前")
+                                                .font(.system(size: 11.5, weight: .medium))
+                                                .foregroundColor(RexTheme.textTertiary)
+                                        } else {
+                                            Image(systemName: "plus.circle.fill")
+                                                .font(.system(size: 20))
+                                                .foregroundColor(RexTheme.accent)
+                                        }
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 60)
+                                    .contentShape(Rectangle())
+                                    .opacity(isCurrent ? 0.55 : 1)
+                                }
+                                .buttonStyle(.plain)
+                                if idx < pages.count - 1 {
+                                    RexDivider().padding(.leading, 64)
+                                }
+                            }
                         }
-                        .foregroundColor(RexTheme.textPrimary)
-                        .padding(.horizontal, 16)
-                        .frame(height: 54)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.16)))
-                        .padding(.horizontal, 16)
-                    }
-                    .buttonStyle(.plain)
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.55)))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(RexTheme.hairline(0.55), lineWidth: 0.8))
 
-                    Spacer()
+                        Button {
+                            let page = configStore.addPage(name: "首页", modules: [module])
+                            withAnimation { toast = "已复制到「\(page.displayName)」" }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { dismiss() }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "plus.square.on.square")
+                                    .font(.system(size: 15, weight: .semibold))
+                                Text("新建发现页并复制")
+                                    .font(.system(size: 15, weight: .semibold))
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .foregroundColor(RexTheme.textPrimary)
+                            .padding(.horizontal, 16)
+                            .frame(height: 54)
+                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surface(0.55)))
+                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(RexTheme.hairline(0.55), lineWidth: 0.8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
                 }
-                .padding(.top, 8)
+            }
+
+            if let toast = toast {
+                VStack {
+                    Spacer()
+                    RexToast(text: toast).padding(.bottom, 80)
+                }
+                .allowsHitTesting(false)
             }
         }
     }

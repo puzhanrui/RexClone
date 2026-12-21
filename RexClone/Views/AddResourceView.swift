@@ -322,6 +322,7 @@ struct EnvironmentView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var envStore = RexEnvironmentStore.shared
     @ObservedObject private var resourceStore = RexResourceStore.shared
+    @ObservedObject private var homeStore = RexHomeConfigStore.shared
 
     @AppStorage("rex.env.explainHidden") private var explainHidden = false
     @AppStorage("rex.env.enterByDefault") private var enterByDefault = true
@@ -332,7 +333,7 @@ struct EnvironmentView: View {
 
     @State private var showAddMenu = false
     @State private var showNewSheet = false
-    @State private var showProAlert = false
+    @State private var showAddPageSheet = false
     @State private var showPinSheet = false
     @State private var selecting = false
     @State private var selectedModules: Set<String> = []
@@ -393,11 +394,6 @@ struct EnvironmentView: View {
                 addMenuOverlay
             }
 
-            // Rex PRO 弹窗
-            if showProAlert {
-                proAlertOverlay
-            }
-
             if let toast = toast {
                 VStack {
                     Spacer()
@@ -411,12 +407,13 @@ struct EnvironmentView: View {
                 if let env = envStore.add(name: name) {
                     envStore.activate(env.id)
                     showToast("已创建「\(env.name)」")
-                } else {
-                    showNewSheet = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                        showProAlert = true
-                    }
                 }
+            }
+        }
+        .sheet(isPresented: $showAddPageSheet) {
+            RexHomeAddPageSheet { name, modules, copyFrom, templateID in
+                let page = homeStore.addPage(name: name, modules: modules, templateID: templateID, copyFrom: copyFrom)
+                showToast("已添加「\(page.displayName)」")
             }
         }
         .sheet(isPresented: $showPinSheet) {
@@ -722,36 +719,87 @@ struct EnvironmentView: View {
     // MARK: 发现 / 资源库
 
     private var discoverCard: some View {
-        Button {
-            router.popToRoot()
-            router.tab = .discover
-        } label: {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle().fill(Color(hex: 0x2F6BFF))
-                    RexDinoBadge(asset: "RexDinoIcon-blue-medium-light.png", size: 26)
+        let pages = homeStore.pages(in: envStore.activeID)
+        return VStack(spacing: 0) {
+            if pages.isEmpty {
+                Button {
+                    showAddPageSheet = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "plus.circle")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                        Text("添加发现页，安排这个环境的内容入口")
+                            .font(.rex(13, .regular))
+                            .foregroundColor(RexTheme.textSecondary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .contentShape(Rectangle())
                 }
-                .frame(width: 34, height: 34)
-                Text("首页")
-                    .font(.rex(15, .medium))
-                    .foregroundColor(RexTheme.textPrimary)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(RexTheme.textTertiary)
+                .buttonStyle(.plain)
+            } else {
+                ForEach(Array(pages.enumerated()), id: \.element.id) { idx, page in
+                    Button {
+                        homeStore.activatePage(page.id)
+                        router.popToRoot()
+                        router.tab = .discover
+                    } label: {
+                        HStack(spacing: 12) {
+                            RexHomePageAvatar(avatar: page.avatar, size: 34)
+                            Text(page.displayName)
+                                .font(.rex(15, .medium))
+                                .foregroundColor(RexTheme.textPrimary)
+                                .lineLimit(1)
+                            Spacer()
+                            if page.id == homeStore.activePageID {
+                                Text("使用中")
+                                    .font(.rex(10.5, .semibold))
+                                    .foregroundColor(Color(hex: 0x2E9E5B))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Color(hex: 0x2E9E5B).opacity(0.14)))
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(RexTheme.textTertiary)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    RexDivider().padding(.leading, 62)
+                }
+
+                Button {
+                    showAddPageSheet = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "plus.circle")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                        Text("添加发现页")
+                            .font(.rex(14, .medium))
+                            .foregroundColor(RexTheme.textPrimary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(RexTheme.surfaceStyle(0.55))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(RexTheme.hairline(0.55), lineWidth: 0.8)
-            )
         }
-        .buttonStyle(.plain)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(RexTheme.surfaceStyle(0.55))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(RexTheme.hairline(0.55), lineWidth: 0.8)
+        )
     }
 
     private var resourceCard: some View {
@@ -994,9 +1042,7 @@ struct EnvironmentView: View {
             VStack(spacing: 0) {
                 Button {
                     withAnimation { showAddMenu = false }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                        showProAlert = true
-                    }
+                    copyCurrentEnvironment()
                 } label: {
                     HStack {
                         Text("从当前环境复制")
@@ -1052,68 +1098,15 @@ struct EnvironmentView: View {
         .transition(.opacity)
     }
 
-    // MARK: Rex PRO 弹窗
+    // MARK: 复制当前环境（PRO 已解锁，直接可用）
 
-    private var proAlertOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.28)
-                .ignoresSafeArea()
-                .onTapGesture { showProAlert = false }
-
-            VStack(spacing: 0) {
-                Text("Rex PRO")
-                    .font(.rex(17, .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .padding(.top, 20)
-                    .padding(.bottom, 8)
-
-                Text("免费版支持 1 个观影环境，升级 PRO 可创建或复制更多环境。")
-                    .font(.rex(13, .regular))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(3)
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 18)
-
-                RexDivider()
-
-                HStack(spacing: 0) {
-                    Button {
-                        showProAlert = false
-                    } label: {
-                        Text("取消")
-                            .font(.rex(15, .medium))
-                            .foregroundColor(Color(hex: 0x2F6BFF))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 46)
-                    }
-                    .buttonStyle(.plain)
-
-                    Rectangle()
-                        .fill(RexTheme.separator)
-                        .frame(width: 1, height: 46)
-
-                    Button {
-                        showProAlert = false
-                        showToast("Rex PRO 暂未开放")
-                    } label: {
-                        Text("查看 PRO")
-                            .font(.rex(15, .semibold))
-                            .foregroundColor(Color(hex: 0x2F6BFF))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 46)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .frame(width: 286)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(RexTheme.surface(0.98))
-            )
-            .shadow(color: Color.black.opacity(0.18), radius: 24, x: 0, y: 10)
-        }
-        .transition(.opacity)
+    private func copyCurrentEnvironment() {
+        let sourceID = envStore.activeID
+        let sourceName = envStore.active.name
+        guard let env = envStore.add(name: "\(sourceName) 副本", copying: true) else { return }
+        homeStore.copyPages(from: sourceID, to: env.id)
+        envStore.activate(env.id)
+        showToast("已复制为「\(env.name)」")
     }
 
     private func showToast(_ text: String) {
@@ -1123,6 +1116,7 @@ struct EnvironmentView: View {
         }
     }
 }
+
 
 // MARK: - 新建观影环境 Sheet
 

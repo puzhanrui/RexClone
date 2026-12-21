@@ -245,104 +245,374 @@ struct RexHomeModuleConfig: Codable, Identifiable, Hashable {
     var regionParam: String { params["region"] ?? "auto" }
 }
 
-// MARK: - 首页配置存储（顺序 / 隐藏 / 参数 / 模板）
+// MARK: - 发现页（自定义页面）
+
+/// 一个「发现页」= 一套可独立编辑的首页配置（头像 / 名称 / 轮播 / 模块），归属于某个观影环境
+struct RexHomePage: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var environmentID: String
+    var avatar: String = "dino:0"
+    var carouselEnabled: Bool = true
+    var carouselSource: String = "recommended"
+    var templateID: String = "default"
+    var modules: [RexHomeModuleConfig] = []
+    var createdAt: Date = Date()
+
+    var displayName: String {
+        let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? "首页" : t
+    }
+}
+
+// MARK: - 首页配置存储（多发现页 / 顺序 / 隐藏 / 参数 / 模板）
 
 @MainActor
 final class RexHomeConfigStore: ObservableObject {
     static let shared = RexHomeConfigStore()
 
-    @Published private(set) var modules: [RexHomeModuleConfig] = []
-    @Published var templateID: String = "default"
+    @Published private(set) var pages: [RexHomePage] = []
+    @Published private(set) var activePageID: String = ""
 
-    private let storageKey = "rex.home.modules.v2"
-    private let templateKey = "rex.home.template.v2"
+    private let pagesKey = "rex.home.pages.v1"
+    private let activeMapKey = "rex.home.activeByEnv.v1"
+    private let legacyModulesKey = "rex.home.modules.v2"
+    private let legacyTemplateKey = "rex.home.template.v2"
+    private var activeByEnv: [String: String] = [:]
+    private var envCancellable: AnyCancellable?
 
     private init() {
         load()
+        envCancellable = RexEnvironmentStore.shared.activeIDPublisher
+            .dropFirst()
+            .sink { [weak self] id in
+                DispatchQueue.main.async {
+                    self?.syncActivePage(for: id)
+                }
+            }
     }
 
+    // MARK: 读取
+
     private func load() {
-        templateID = UserDefaults.standard.string(forKey: templateKey) ?? "default"
-        if let data = UserDefaults.standard.data(forKey: storageKey),
-           let decoded = try? JSONDecoder().decode([RexHomeModuleConfig].self, from: data),
-           !decoded.isEmpty {
-            modules = decoded.filter { $0.kind != .banner }
-            if modules.isEmpty { modules = RexHomeModuleFactory.defaultModules }
-        } else {
-            modules = RexHomeModuleFactory.defaultModules
+        if let data = UserDefaults.standard.data(forKey: activeMapKey),
+           let map = try? JSONDecoder().decode([String: String].self, from: data) {
+            activeByEnv = map
         }
+        if let data = UserDefaults.standard.data(forKey: pagesKey),
+           let decoded = try? JSONDecoder().decode([RexHomePage].self, from: data),
+           !decoded.isEmpty {
+            pages = decoded.map { page in
+                var p = page
+                p.modules = p.modules.filter { $0.kind != .banner }
+                return p
+            }
+        } else {
+            // 从 v2.50 的单首页配置迁移
+            var mods = RexHomeModuleFactory.defaultModules
+            var tpl = "default"
+            if let data = UserDefaults.standard.data(forKey: legacyModulesKey),
+               let decoded = try? JSONDecoder().decode([RexHomeModuleConfig].self, from: data),
+               !decoded.isEmpty {
+                let filtered = decoded.filter { $0.kind != .banner }
+                if !filtered.isEmpty { mods = filtered }
+            }
+            if let t = UserDefaults.standard.string(forKey: legacyTemplateKey), !t.isEmpty { tpl = t }
+            let envID = RexEnvironmentStore.shared.activeID
+            pages = [RexHomePage(id: "page-default", name: "首页", environmentID: envID, avatar: "dino:0", templateID: tpl, modules: mods)]
+            activeByEnv[envID] = "page-default"
+        }
+        syncActivePage(for: RexEnvironmentStore.shared.activeID)
     }
 
     private func persist() {
-        if let data = try? JSONEncoder().encode(modules) {
-            UserDefaults.standard.set(data, forKey: storageKey)
+        if let data = try? JSONEncoder().encode(pages) {
+            UserDefaults.standard.set(data, forKey: pagesKey)
         }
-        UserDefaults.standard.set(templateID, forKey: templateKey)
+        if let data = try? JSONEncoder().encode(activeByEnv) {
+            UserDefaults.standard.set(data, forKey: activeMapKey)
+        }
     }
+
+    // MARK: 当前发现页
+
+    var activePage: RexHomePage {
+        if let page = pages.first(where: { $0.id == activePageID }) { return page }
+        return pages.first ?? RexHomePage(id: "page-default", name: "首页", environmentID: RexEnvironmentStore.shared.activeID, modules: RexHomeModuleFactory.defaultModules)
+    }
+
+    /// 当前发现页的模块（兼容旧调用）
+    var modules: [RexHomeModuleConfig] { activePage.modules }
 
     var visibleModules: [RexHomeModuleConfig] {
-        modules.filter { !$0.hidden && $0.kind != .banner }
+        activePage.modules.filter { !$0.hidden && $0.kind != .banner }
     }
 
-    func updateParams(_ id: String, _ mutate: (inout [String: String]) -> Void) {
-        guard let idx = modules.firstIndex(where: { $0.id == id }) else { return }
-        mutate(&modules[idx].params)
+    var templateID: String {
+        get { activePage.templateID }
+        set { updateActive { $0.templateID = newValue } }
+    }
+
+    var pageName: String { activePage.displayName }
+    var avatar: String { activePage.avatar }
+    var carouselEnabled: Bool { activePage.carouselEnabled }
+    var carouselSource: String { activePage.carouselSource }
+
+    private func updateActive(_ mutate: (inout RexHomePage) -> Void) {
+        guard let idx = pages.firstIndex(where: { $0.id == activePageID }) else { return }
+        mutate(&pages[idx])
         persist()
+    }
+
+    // MARK: 多发现页管理
+
+    func pages(in environmentID: String) -> [RexHomePage] {
+        pages.filter { $0.environmentID == environmentID }
+    }
+
+    var activeEnvironmentPages: [RexHomePage] {
+        pages(in: RexEnvironmentStore.shared.activeID)
+    }
+
+    /// 切换环境后，切到该环境上次使用的发现页；没有则建一个默认发现页
+    func syncActivePage(for environmentID: String) {
+        if let saved = activeByEnv[environmentID],
+           pages.contains(where: { $0.id == saved && $0.environmentID == environmentID }) {
+            if activePageID != saved { activePageID = saved }
+            return
+        }
+        if let first = pages.first(where: { $0.environmentID == environmentID }) {
+            activePageID = first.id
+            activeByEnv[environmentID] = first.id
+            persist()
+            return
+        }
+        let page = makePage(name: "首页", environmentID: environmentID, modules: RexHomeModuleFactory.defaultModules, templateID: "default")
+        pages.append(page)
+        activePageID = page.id
+        activeByEnv[environmentID] = page.id
+        persist()
+    }
+
+    private func defaultAvatar(for environmentID: String) -> String {
+        let seed = RexEnvironmentStore.shared.environments.first(where: { $0.id == environmentID })?.colorSeed ?? 0
+        return "dino:\(seed)"
+    }
+
+    private func makePage(name: String, environmentID: String, modules: [RexHomeModuleConfig], templateID: String,
+                         avatar: String? = nil, carouselEnabled: Bool = true, carouselSource: String = "recommended") -> RexHomePage {
+        let id = "page-\(UUID().uuidString.prefix(6))"
+        let freshModules: [RexHomeModuleConfig] = modules.filter { $0.kind != .banner }.map { m in
+            var c = m
+            c.id = "\(m.source)-\(UUID().uuidString.prefix(6))"
+            c.hidden = false
+            return c
+        }
+        return RexHomePage(
+            id: id,
+            name: name,
+            environmentID: environmentID,
+            avatar: avatar ?? defaultAvatar(for: environmentID),
+            carouselEnabled: carouselEnabled,
+            carouselSource: carouselSource,
+            templateID: templateID,
+            modules: freshModules
+        )
+    }
+
+    @discardableResult
+    func addPage(name: String = "首页", environmentID: String? = nil, modules: [RexHomeModuleConfig]? = nil,
+                 templateID: String = "default", copyFrom: RexHomePage? = nil, activate: Bool = true) -> RexHomePage {
+        let envID = environmentID ?? RexEnvironmentStore.shared.activeID
+        let page = makePage(
+            name: name,
+            environmentID: envID,
+            modules: modules ?? copyFrom?.modules ?? RexHomeModuleFactory.defaultModules,
+            templateID: copyFrom?.templateID ?? templateID,
+            avatar: copyFrom?.avatar,
+            carouselEnabled: copyFrom?.carouselEnabled ?? true,
+            carouselSource: copyFrom?.carouselSource ?? "recommended"
+        )
+        pages.append(page)
+        if activate {
+            activePageID = page.id
+            activeByEnv[envID] = page.id
+        }
+        persist()
+        return page
+    }
+
+    @discardableResult
+    func deletePage(_ id: String) -> Bool {
+        guard let page = pages.first(where: { $0.id == id }) else { return false }
+        let siblings = pages.filter { $0.environmentID == page.environmentID }
+        guard siblings.count > 1 else { return false }
+        pages.removeAll { $0.id == id }
+        if activePageID == id {
+            let next = pages.first(where: { $0.environmentID == page.environmentID })
+            activePageID = next?.id ?? pages.first?.id ?? ""
+            if let next { activeByEnv[page.environmentID] = next.id }
+        }
+        persist()
+        return true
+    }
+
+    func activatePage(_ id: String) {
+        guard let page = pages.first(where: { $0.id == id }) else { return }
+        activePageID = id
+        activeByEnv[page.environmentID] = id
+        persist()
+    }
+
+    func renamePage(_ id: String, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let idx = pages.firstIndex(where: { $0.id == id }) else { return }
+        pages[idx].name = trimmed.isEmpty ? "首页" : trimmed
+        persist()
+    }
+
+    func setAvatar(_ id: String, avatar: String) {
+        guard let idx = pages.firstIndex(where: { $0.id == id }) else { return }
+        pages[idx].avatar = avatar
+        persist()
+    }
+
+    func setCarouselEnabled(_ id: String, _ enabled: Bool) {
+        guard let idx = pages.firstIndex(where: { $0.id == id }) else { return }
+        pages[idx].carouselEnabled = enabled
+        persist()
+    }
+
+    func setCarouselSource(_ id: String, _ source: String) {
+        guard let idx = pages.firstIndex(where: { $0.id == id }) else { return }
+        pages[idx].carouselSource = source
+        persist()
+    }
+
+    func movePages(from offsets: IndexSet, to destination: Int, in environmentID: String) {
+        var envPages = pages(in: environmentID)
+        envPages.move(fromOffsets: offsets, toOffset: destination)
+        let others = pages.filter { $0.environmentID != environmentID }
+        pages = envPages + others
+        persist()
+    }
+
+    /// 把某个模块复制到指定发现页末尾
+    @discardableResult
+    func copyModule(_ module: RexHomeModuleConfig, toPageID pageID: String) -> Bool {
+        guard let idx = pages.firstIndex(where: { $0.id == pageID }) else { return false }
+        var copy = module
+        copy.id = "\(module.source)-copy-\(UUID().uuidString.prefix(5))"
+        copy.hidden = false
+        pages[idx].modules.append(copy)
+        persist()
+        return true
+    }
+
+    /// 复制一个环境的全部发现页到另一个环境（只复制配置，不复制观影记录）
+    func copyPages(from sourceEnvID: String, to targetEnvID: String) {
+        let source = pages(in: sourceEnvID)
+        for page in source {
+            _ = addPage(
+                name: page.displayName,
+                environmentID: targetEnvID,
+                copyFrom: page,
+                activate: false
+            )
+        }
+    }
+
+    // MARK: 当前页模块编辑（兼容旧调用）
+
+    func updateParams(_ id: String, _ mutate: (inout [String: String]) -> Void) {
+        updateActive { page in
+            guard let idx = page.modules.firstIndex(where: { $0.id == id }) else { return }
+            mutate(&page.modules[idx].params)
+        }
     }
 
     func setHidden(_ id: String, hidden: Bool) {
-        guard let idx = modules.firstIndex(where: { $0.id == id }) else { return }
-        modules[idx].hidden = hidden
-        persist()
+        updateActive { page in
+            guard let idx = page.modules.firstIndex(where: { $0.id == id }) else { return }
+            page.modules[idx].hidden = hidden
+        }
     }
 
     func toggleBanner(_ id: String) {
-        guard let idx = modules.firstIndex(where: { $0.id == id }) else { return }
-        modules[idx].bannerEnabled.toggle()
-        persist()
+        updateActive { page in
+            guard let idx = page.modules.firstIndex(where: { $0.id == id }) else { return }
+            page.modules[idx].bannerEnabled.toggle()
+        }
     }
 
     func move(_ id: String, offset: Int) {
-        guard let idx = modules.firstIndex(where: { $0.id == id }) else { return }
-        // 只在可见模块之间移动，隐藏的模块不参与排序
-        let visibleIdx = modules.indices.filter { !modules[$0].hidden }
-        guard let pos = visibleIdx.firstIndex(of: idx) else { return }
-        let targetPos = pos + offset
-        guard targetPos >= 0, targetPos < visibleIdx.count else { return }
-        modules.swapAt(idx, visibleIdx[targetPos])
-        persist()
+        updateActive { page in
+            guard let idx = page.modules.firstIndex(where: { $0.id == id }) else { return }
+            let visibleIdx = page.modules.indices.filter { !page.modules[$0].hidden }
+            guard let pos = visibleIdx.firstIndex(of: idx) else { return }
+            let targetPos = pos + offset
+            guard targetPos >= 0, targetPos < visibleIdx.count else { return }
+            page.modules.swapAt(idx, visibleIdx[targetPos])
+        }
     }
 
     func delete(_ id: String) {
-        modules.removeAll { $0.id == id }
-        persist()
+        updateActive { page in
+            page.modules.removeAll { $0.id == id }
+        }
     }
 
     /// 快速排序：按给定顺序重排可见模块，隐藏模块保持相对顺序排在末尾
     func setOrder(_ ordered: [RexHomeModuleConfig]) {
-        let orderMap = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($1.id, $0) })
-        let visible = modules.filter { !$0.hidden }
-            .sorted { (orderMap[$0.id] ?? Int.max) < (orderMap[$1.id] ?? Int.max) }
-        let hidden = modules.filter { $0.hidden }
-        modules = visible + hidden
-        persist()
+        updateActive { page in
+            let orderMap = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($1.id, $0) })
+            let visible = page.modules.filter { !$0.hidden }
+                .sorted { (orderMap[$0.id] ?? Int.max) < (orderMap[$1.id] ?? Int.max) }
+            let hidden = page.modules.filter { $0.hidden }
+            page.modules = visible + hidden
+        }
     }
 
     func add(_ config: RexHomeModuleConfig) {
-        var item = config
-        item.id = "\(config.source)-\(UUID().uuidString.prefix(6))"
-        modules.append(item)
-        persist()
+        updateActive { page in
+            var item = config
+            item.id = "\(config.source)-\(UUID().uuidString.prefix(6))"
+            item.hidden = false
+            page.modules.append(item)
+        }
     }
 
     func reset(to template: RexHomeTemplate) {
-        modules = template.modules.filter { $0.kind != .banner }
-        templateID = template.id
-        persist()
+        updateActive { page in
+            page.modules = template.modules.filter { $0.kind != .banner }
+            page.templateID = template.id
+        }
     }
 
     func restoreDefault() {
         reset(to: RexHomeTemplates.all[0])
+    }
+}
+
+// MARK: - 配置口令（分享 / 导入）
+
+enum RexHomeShareCodec {
+    static let prefix = "REXHOME:"
+
+    static func encode(_ page: RexHomePage) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(page) else { return "" }
+        return prefix + data.base64EncodedString()
+    }
+
+    static func decode(_ text: String) -> RexHomePage? {
+        var raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        if raw.hasPrefix(prefix) { raw = String(raw.dropFirst(prefix.count)) }
+        raw = raw.replacingOccurrences(of: "\n", with: "")
+        guard let data = Data(base64Encoded: raw) ?? raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(RexHomePage.self, from: data)
     }
 }
 
@@ -354,12 +624,14 @@ struct RexHomeTemplate: Identifiable, Hashable {
     let previewTitle: String
     let previewYear: String
     let previewStyle: String   // fullWidth / posterWall
+    var subtitle: String = ""
+    var isCommunity: Bool = false
     let modules: [RexHomeModuleConfig]
 }
 
 enum RexHomeModuleFactory {
-    private static func mod(_ id: String, _ kind: RexHomeKind, _ title: String, _ source: String,
-                            _ params: [String: String] = [:]) -> RexHomeModuleConfig {
+    static func mod(_ id: String, _ kind: RexHomeKind, _ title: String, _ source: String,
+                    _ params: [String: String] = [:]) -> RexHomeModuleConfig {
         RexHomeModuleConfig(id: id, kind: kind, title: title, source: source, params: params)
     }
 
@@ -403,13 +675,16 @@ enum RexHomeModuleFactory {
 }
 
 enum RexHomeTemplates {
-    static let all: [RexHomeTemplate] = [
+    static let all: [RexHomeTemplate] = builtIn + community
+
+    static let builtIn: [RexHomeTemplate] = [
         RexHomeTemplate(
             id: "default",
             name: "Rex 默认首页",
             previewTitle: "星际穿越",
             previewYear: "2014",
             previewStyle: "fullWidth",
+            subtitle: "使用 Rex 内置的完整发现页模块",
             modules: RexHomeModuleFactory.defaultModules
         ),
         RexHomeTemplate(
@@ -418,6 +693,7 @@ enum RexHomeTemplates {
             previewTitle: "沙丘",
             previewYear: "2021",
             previewStyle: "fullWidth",
+            subtitle: "大图沉浸，适合大屏观影",
             modules: [
                 RexHomeModuleFactory.defaultModules[0],
                 RexHomeModuleFactory.defaultModules[4],
@@ -437,6 +713,7 @@ enum RexHomeTemplates {
             previewTitle: "寄生虫",
             previewYear: "2019",
             previewStyle: "posterWall",
+            subtitle: "只保留最常用的几组内容",
             modules: [
                 RexHomeModuleFactory.defaultModules[0],
                 RexHomeModuleFactory.defaultModules[12],
@@ -446,4 +723,76 @@ enum RexHomeTemplates {
             ]
         )
     ]
+
+    /// 社区模板（PRO 已解锁，全部可直接使用）
+    static let community: [RexHomeTemplate] = [
+        RexHomeTemplate(
+            id: "community-trend",
+            name: "追剧日历",
+            previewTitle: "繁花",
+            previewYear: "2023",
+            previewStyle: "fullWidth",
+            subtitle: "继续观看 + 正在播出 + 本周趋势",
+            isCommunity: true,
+            modules: [
+                RexHomeModuleFactory.mod("c_continue", .continueWatching, "继续观看", "continue"),
+                RexHomeModuleFactory.mod("c_onair", .posterRow, "正在播出", "nowPlaying", ["type": "tv"]),
+                RexHomeModuleFactory.mod("c_trend", .wideRow, "本周趋势", "trending", ["time_window": "week"]),
+                RexHomeModuleFactory.mod("c_popularTV", .largeGroup, "备受欢迎 · 剧集", "popular", ["type": "tv"]),
+                RexHomeModuleFactory.mod("c_topTV", .posterWall, "高分剧集", "topRated", ["type": "tv"])
+            ]
+        ),
+        RexHomeTemplate(
+            id: "community-anime",
+            name: "二次元日常",
+            previewTitle: "葬送的芙莉莲",
+            previewYear: "2023",
+            previewStyle: "posterWall",
+            subtitle: "今日动漫 + 热门人物 + 高分动画",
+            isCommunity: true,
+            modules: [
+                RexHomeModuleFactory.mod("ca_continue", .continueWatching, "继续观看", "continue"),
+                RexHomeModuleFactory.mod("ca_anime", .posterRow, "今日动漫", "anime", ["day": "today"]),
+                RexHomeModuleFactory.mod("ca_people", .people, "热门人物", "people"),
+                RexHomeModuleFactory.mod("ca_top", .posterWall, "高分剧集", "topRated", ["type": "tv"]),
+                RexHomeModuleFactory.mod("ca_trend", .wideRow, "今日趋势", "trending", ["time_window": "day"])
+            ]
+        ),
+        RexHomeTemplate(
+            id: "community-movie",
+            name: "电影迷",
+            previewTitle: "奥本海默",
+            previewYear: "2023",
+            previewStyle: "fullWidth",
+            subtitle: "正在热映 + 最新电影 + 电影公司",
+            isCommunity: true,
+            modules: [
+                RexHomeModuleFactory.mod("cm_now", .posterRow, "正在热映", "nowPlaying", ["type": "movie"]),
+                RexHomeModuleFactory.mod("cm_latest", .posterRow, "最新电影", "doubanLatest"),
+                RexHomeModuleFactory.mod("cm_popular", .largeGroup, "备受欢迎 · 电影", "popular", ["type": "movie"]),
+                RexHomeModuleFactory.mod("cm_top", .posterWall, "高分电影", "topRated", ["type": "movie"]),
+                RexHomeModuleFactory.mod("cm_companies", .companies, "电影公司", "companies")
+            ]
+        ),
+        RexHomeTemplate(
+            id: "community-mini",
+            name: "极简三件套",
+            previewTitle: "花样年华",
+            previewYear: "2000",
+            previewStyle: "posterWall",
+            subtitle: "继续观看 + 正在热映 + 高分电影",
+            isCommunity: true,
+            modules: [
+                RexHomeModuleFactory.mod("cx_continue", .continueWatching, "继续观看", "continue"),
+                RexHomeModuleFactory.mod("cx_now", .posterRow, "正在热映", "nowPlaying", ["type": "movie"]),
+                RexHomeModuleFactory.mod("cx_top", .posterWall, "高分电影", "topRated", ["type": "movie"])
+            ]
+        )
+    ]
+
+    static func find(_ text: String) -> RexHomeTemplate? {
+        let key = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return nil }
+        return all.first { $0.id.lowercased() == key || $0.name.lowercased() == key }
+    }
 }
