@@ -5,6 +5,7 @@ struct LibraryView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var resourceStore = RexResourceStore.shared
     @State private var isEditing = false
+    @AppStorage("rex.library.resources.collapsed.v1") private var resourcesCollapsed = false
 
     var body: some View {
         ZStack {
@@ -17,36 +18,7 @@ struct LibraryView: View {
                     if resourceStore.resources.isEmpty {
                         emptyCard
                     } else {
-                        if isEditing {
-                            HStack(spacing: 6) {
-                                Image(systemName: "info.circle.fill")
-                                    .font(.system(size: 11, weight: .semibold))
-                                Text("编辑模式：点击左侧 − 可删除资源库")
-                                    .font(.rex(11.5, .medium))
-                                Spacer()
-                            }
-                            .foregroundColor(RexTheme.textSecondary)
-                            .padding(.horizontal, 12)
-                            .frame(height: 30)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(RexTheme.surfaceStyle(0.55))
-                            )
-                        }
-                        VStack(spacing: 12) {
-                            ForEach(resourceStore.resources) { resource in
-                                if resource.kind == .catSource && !isEditing {
-                                    Button {
-                                        router.push(.catSourceDetail(resource))
-                                    } label: {
-                                        resourceRow(resource)
-                                    }
-                                    .buttonStyle(RexPressStyle())
-                                } else {
-                                    resourceRow(resource)
-                                }
-                            }
-                        }
+                        resourcesSection
                     }
 
                     RexLibraryModulesSection()
@@ -59,6 +31,112 @@ struct LibraryView: View {
         }
     }
 
+    /// 资源（猫源 / 网盘等）分区：标题旁带折叠按钮，折叠后收拢为一行横向小卡片。
+    private var resourcesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 4) {
+                Text("资源")
+                    .font(.rex(17, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { resourcesCollapsed.toggle() }
+                } label: {
+                    Image(systemName: resourcesCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(RexTheme.textPrimary.opacity(0.82))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(resourcesCollapsed ? "展开资源" : "折叠资源")
+                Spacer(minLength: 6)
+                if resourcesCollapsed {
+                    Text("\(resourceStore.resources.count) 个资源")
+                        .font(.rex(12, .medium))
+                        .foregroundColor(RexTheme.textTertiary)
+                }
+            }
+            .padding(.top, 4)
+
+            if resourcesCollapsed {
+                // 收拢：横向滚动小卡片（与搜索页收起效果一致）
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 10) {
+                        ForEach(resourceStore.resources) { resource in
+                            if resource.kind == .catSource && !isEditing {
+                                Button {
+                                    router.push(.catSourceDetail(resource))
+                                } label: {
+                                    compactResourceChip(resource)
+                                }
+                                .buttonStyle(RexPressStyle())
+                            } else {
+                                compactResourceChip(resource)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 2)
+                }
+                .padding(.horizontal, -18)
+            } else {
+                if isEditing {
+                    HStack(spacing: 6) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("编辑模式：点击左侧 − 可删除资源库")
+                            .font(.rex(11.5, .medium))
+                        Spacer()
+                    }
+                    .foregroundColor(RexTheme.textSecondary)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(RexTheme.surfaceStyle(0.55))
+                    )
+                }
+                VStack(spacing: 12) {
+                    ForEach(resourceStore.resources) { resource in
+                        if resource.kind == .catSource && !isEditing {
+                            Button {
+                                router.push(.catSourceDetail(resource))
+                            } label: {
+                                resourceRow(resource)
+                            }
+                            .buttonStyle(RexPressStyle())
+                        } else {
+                            resourceRow(resource)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 收拢状态下的资源小卡片（图标 + 名称）。
+    private func compactResourceChip(_ resource: RexResource) -> some View {
+        HStack(spacing: 7) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color(hex: resource.kind.tintHex).opacity(0.16))
+                Image(systemName: resource.kind.symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(Color(hex: resource.kind.tintHex))
+            }
+            .frame(width: 24, height: 24)
+            Text(resource.name)
+                .font(.rex(12.5, .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+                .lineLimit(1)
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 11)
+        .frame(height: 36)
+        .background(Capsule().fill(RexTheme.surfaceStyle(0.88)))
+        .overlay(Capsule().stroke(RexTheme.hairline(0.45), lineWidth: 0.8))
+    }
+
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             Text("资源库")
@@ -66,7 +144,10 @@ struct LibraryView: View {
                 .foregroundColor(RexTheme.textPrimary)
             Spacer()
             Button(isEditing ? "完成" : "编辑") {
-                withAnimation { isEditing.toggle() }
+                withAnimation {
+                    isEditing.toggle()
+                    if isEditing { resourcesCollapsed = false }
+                }
             }
             .font(.rex(14.5, .semibold))
             .foregroundColor(RexTheme.accent)
@@ -181,12 +262,11 @@ struct LibraryView: View {
 // MARK: - 资源库模块分区
 
 /// 资源库「模块」分区：单独观察订阅 store，模块元数据批量加载时不会重绘整个资源库页面；
-/// 标题旁的折叠按钮与搜索页一致，可一键收起/展开模块网格。
+/// 标题旁的折叠按钮与搜索页一致，收起后收拢为一行横向滚动小卡片（模块排序入口已移到「管理」页）。
 private struct RexLibraryModulesSection: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var store = RexSubscriptionStore.shared
     @AppStorage("rex.library.modules.collapsed.v1") private var collapsed = false
-    @State private var showSortSheet = false
 
     private var enabledWidgets: [RexSubscriptionWidget] {
         let enabled = store.allWidgets.map { $0.widget }.filter { store.isEnabled($0) }
@@ -216,17 +296,6 @@ private struct RexLibraryModulesSection: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(collapsed ? "展开模块" : "折叠模块")
-                    Button {
-                        showSortSheet = true
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(RexTheme.textSecondary)
-                            .frame(width: 26, height: 26)
-                            .background(Circle().fill(RexTheme.surfaceStyle(0.55)))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("模块排序")
                     Spacer(minLength: 6)
                     if collapsed {
                         Text("\(widgets.count) 个模块")
@@ -251,7 +320,24 @@ private struct RexLibraryModulesSection: View {
                 }
                 .padding(.top, 4)
 
-                if !collapsed {
+                if collapsed {
+                    // 收拢：横向滚动小卡片（与搜索页收起效果一致）
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 10) {
+                            ForEach(widgets) { widget in
+                                Button {
+                                    openModuleEntry(widget)
+                                } label: {
+                                    compactModuleChip(widget)
+                                }
+                                .buttonStyle(RexPressStyle())
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 2)
+                    }
+                    .padding(.horizontal, -18)
+                } else {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                         ForEach(Array(widgets.enumerated()), id: \.element.id) { index, widget in
                             Button {
@@ -264,10 +350,25 @@ private struct RexLibraryModulesSection: View {
                     }
                 }
             }
-            .sheet(isPresented: $showSortSheet) {
-                ModuleSortSheet(widgets: widgets)
-            }
         }
+    }
+
+    /// 收拢状态下的模块小卡片（图标 + 名称）。
+    private func compactModuleChip(_ widget: RexSubscriptionWidget) -> some View {
+        HStack(spacing: 7) {
+            RexWidgetIcon(widget: widget)
+                .frame(width: 24, height: 24)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            Text(widget.title.isEmpty ? widget.id : widget.title)
+                .font(.rex(12.5, .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+                .lineLimit(1)
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 11)
+        .frame(height: 36)
+        .background(Capsule().fill(RexTheme.surfaceStyle(0.88)))
+        .overlay(Capsule().stroke(RexTheme.hairline(0.45), lineWidth: 0.8))
     }
 
     /// 模块卡片：按 Rex 资源库的纵向卡片样式（左上图标、右上角标、标题、副标题、版本号）。

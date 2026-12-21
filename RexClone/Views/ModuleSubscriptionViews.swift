@@ -14,9 +14,15 @@ struct ModuleSubscriptionsView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var store = RexSubscriptionStore.shared
     @State private var showAdd = false
+    @State private var showSortSheet = false
     @State private var urlText = ""
     @State private var busy = false
     @State private var toast: String?
+
+    private var enabledWidgets: [RexSubscriptionWidget] {
+        let enabled = store.allWidgets.map { $0.widget }.filter { store.isEnabled($0) }
+        return store.orderedWidgets(enabled)
+    }
 
     var body: some View {
         ZStack {
@@ -24,6 +30,15 @@ struct ModuleSubscriptionsView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
                     RexNavHeader(title: "模块订阅", trailing: "添加") { showAdd = true }
+
+                    if !enabledWidgets.isEmpty {
+                        Button {
+                            showSortSheet = true
+                        } label: {
+                            sortEntryCard
+                        }
+                        .buttonStyle(RexPressStyle())
+                    }
 
                     if store.subscriptions.isEmpty {
                         emptyCard
@@ -66,6 +81,44 @@ struct ModuleSubscriptionsView: View {
             }
         }
         .sheet(isPresented: $showAdd) { addSheet }
+        .sheet(isPresented: $showSortSheet) {
+            ModuleSortSheet(widgets: enabledWidgets)
+        }
+    }
+
+    /// 模块排序入口：资源库原来的排序按钮移到这里（管理页）。
+    private var sortEntryCard: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(RexTheme.accent.opacity(0.12))
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(RexTheme.accent)
+            }
+            .frame(width: 40, height: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("模块排序")
+                    .font(.rex(14.5, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Text("调整资源库中模块的显示顺序")
+                    .font(.rex(11.5, .regular))
+                    .foregroundColor(RexTheme.textSecondary)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(RexTheme.textTertiary)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(RexTheme.surfaceStyle(0.85))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
+        )
     }
 
     private var emptyCard: some View {

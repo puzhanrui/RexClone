@@ -14,7 +14,7 @@ struct AddResourceView: View {
             RexPageBackground()
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     addHeader
 
                     VStack(alignment: .leading, spacing: 20) {
@@ -58,13 +58,12 @@ struct AddResourceView: View {
                     .padding(16)
                     .background(
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(RexTheme.surfaceStyle(0.82))
+                            .fill(RexTheme.surfaceStyle(0.9))
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
                     )
-                    .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 4)
 
                     sourceList
 
@@ -285,13 +284,12 @@ struct AddResourceView: View {
                 .padding(.horizontal, 14)
                 .background(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(RexTheme.surfaceStyle(0.82))
+                        .fill(RexTheme.surfaceStyle(0.88))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
                 )
-                .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 4)
             }
         }
     }
