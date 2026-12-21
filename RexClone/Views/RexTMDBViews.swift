@@ -321,6 +321,9 @@ struct RexTMDBFeedView: View {
     @State private var loading = false
     @State private var errorText: String?
     @State private var configured = RexTMDBConfig.isConfigured
+    @State private var loadToken = 0
+    @State private var lastRefresh: Date?
+    @State private var toast: String?
 
     var body: some View {
         ZStack {
@@ -344,6 +347,15 @@ struct RexTMDBFeedView: View {
                     } else if let errorText = errorText, trending.isEmpty && popularMovies.isEmpty && popularTV.isEmpty {
                         errorCard(errorText)
                     } else {
+                        if loading {
+                            HStack(spacing: 6) {
+                                ProgressView().tint(.white)
+                                Text("正在刷新…")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.62))
+                            }
+                            .padding(.horizontal, 20)
+                        }
                         if !trending.isEmpty {
                             row("本周热门", items: trending)
                         }
@@ -359,6 +371,14 @@ struct RexTMDBFeedView: View {
                 }
                 .padding(.top, 14)
             }
+
+            if let toast = toast {
+                VStack {
+                    Spacer()
+                    RexToast(text: toast).padding(.bottom, 60)
+                }
+                .allowsHitTesting(false)
+            }
         }
         .onAppear {
             let now = RexTMDBConfig.isConfigured
@@ -369,6 +389,20 @@ struct RexTMDBFeedView: View {
                 load()
             }
         }
+        .onChange(of: toast) { newValue in
+            guard newValue != nil else { return }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 2_400_000_000)
+                toast = nil
+            }
+        }
+    }
+
+    private var refreshSuffix: String {
+        guard let lastRefresh = lastRefresh else { return "" }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return " · 更新于 \(f.string(from: lastRefresh))"
     }
 
     private var header: some View {
@@ -377,20 +411,22 @@ struct RexTMDBFeedView: View {
                 Text("TMDB")
                     .font(.system(size: 32, weight: .heavy, design: .rounded))
                     .foregroundColor(.white)
-                Text(configured ? "热门影视 · 数据来自 TMDB" : "尚未配置 TMDB API")
+                Text(configured ? "热门影视 · 数据来自 TMDB\(refreshSuffix)" : "尚未配置 TMDB API")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(.white.opacity(0.62))
             }
             Spacer()
             if configured {
                 Button {
-                    load()
+                    load(force: true)
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(width: 36, height: 36)
                         .background(Circle().fill(Color.white.opacity(0.12)))
+                        .rotationEffect(.degrees(loading ? 360 : 0))
+                        .animation(loading ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: loading)
                 }
                 .buttonStyle(.plain)
             }
@@ -442,7 +478,7 @@ struct RexTMDBFeedView: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 Button {
-                    load()
+                    load(force: true)
                 } label: {
                     Text("重试")
                         .font(.system(size: 14, weight: .semibold))
@@ -501,13 +537,15 @@ struct RexTMDBFeedView: View {
         }
     }
 
-    private func load() {
+    private func load(force: Bool = false) {
         guard RexTMDBConfig.isConfigured else {
             configured = false
             return
         }
-        guard !loading else { return }
+        if loading && !force { return }
         configured = true
+        loadToken += 1
+        let token = loadToken
         loading = true
         errorText = nil
         Task { @MainActor in
@@ -516,17 +554,26 @@ struct RexTMDBFeedView: View {
                 async let m = RexTMDBService.popularMovies()
                 async let s = RexTMDBService.popularTV()
                 let (tv, mv, sv) = try await (t, m, s)
+                guard token == loadToken else { return }
                 trending = tv
                 popularMovies = mv
                 popularTV = sv
                 loading = false
+                lastRefresh = Date()
+                showToast("已刷新 TMDB 热门")
                 RexLog.info(.app, "TMDB 发现页加载完成：本周热门 \(tv.count) · 电影 \(mv.count) · 剧集 \(sv.count)")
             } catch {
+                guard token == loadToken else { return }
                 loading = false
                 errorText = error.localizedDescription
+                showToast("刷新失败：\(error.localizedDescription)")
                 RexLog.warn(.app, "TMDB 加载失败：\(error.localizedDescription)")
             }
         }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation { toast = text }
     }
 }
 
