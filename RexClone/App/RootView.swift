@@ -109,19 +109,28 @@ struct RootView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // 父页面层：始终渲染，作为右滑返回时从左侧露出的底层页面
+            // 底层：tab 页面（导航栈为空时可交互）
             tabView(router.tab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(router.stack.isEmpty)
+                .zIndex(0)
 
-            // 路由页面层：覆盖在父页面之上，支持系统式交互式右滑返回（跟手移动）
-            if let route = router.route {
-                RexSwipeBackContainer(enabled: canSwipeBack, onPop: { router.pop() }) {
-                    routeView(route)
+            // 导航栈：逐层保活渲染，右滑时露出的是真正的上一页
+            Group {
+                ForEach(Array(router.stack.enumerated()), id: \.offset) { item in
+                    RexSwipeBackContainer(
+                        enabled: item.offset == router.stack.count - 1 && canSwipeBack(item.element),
+                        onPop: { router.pop() }
+                    ) {
+                        routeView(item.element)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(item.offset == router.stack.count - 1)
+                    .zIndex(Double(item.offset + 1))
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-                .animation(.easeInOut(duration: 0.2), value: router.stack)
             }
+            .animation(.easeInOut(duration: 0.2), value: router.stack)
 
             if router.route == nil {
                 VStack(spacing: 0) {
@@ -177,9 +186,8 @@ struct RootView: View {
     }
 
     /// 播放器页面有自己的手势，不叠加右滑返回；其余 push 页面统一支持从左边缘右滑返回
-    private var canSwipeBack: Bool {
-        guard router.canPop else { return false }
-        switch router.route {
+    private func canSwipeBack(_ route: RexRoute) -> Bool {
+        switch route {
         case .player, .playerWithHeaders, .playerSeries, .playerSpec: return false
         default: return true
         }
@@ -325,7 +333,6 @@ struct RexSwipeBackContainer<Content: View>: View {
     let content: Content
 
     @State private var offset: CGFloat = 0
-    @State private var dragging = false
 
     init(enabled: Bool, onPop: @escaping () -> Void, @ViewBuilder content: () -> Content) {
         self.enabled = enabled
@@ -334,42 +341,147 @@ struct RexSwipeBackContainer<Content: View>: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            content
-                .offset(x: offset)
-                .gesture(
-                    DragGesture(minimumDistance: 16, coordinateSpace: .local)
-                        .onChanged { value in
-                            guard enabled else { return }
-                            // 只接受左边缘起手、向右、且以水平为主的手势
-                            guard value.startLocation.x < 110,
-                                  value.translation.width > 0,
-                                  value.translation.width > abs(value.translation.height) * 1.1 else { return }
-                            dragging = true
-                            offset = min(value.translation.width, geo.size.width)
-                        }
-                        .onEnded { value in
-                            guard dragging else { return }
-                            let w = value.translation.width
-                            let predicted = value.predictedEndTranslation.width
-                            let threshold = geo.size.width * 0.35
-                            let shouldPop = w > threshold || (predicted > geo.size.width * 0.5 && w > 40)
-                            if shouldPop {
-                                // 先顺势滑出屏幕，再执行返回，避免回跳
-                                withAnimation(.easeOut(duration: 0.16)) {
-                                    offset = geo.size.width
-                                }
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) {
-                                    onPop()
-                                }
-                            } else {
-                                withAnimation(.easeOut(duration: 0.22)) {
-                                    offset = 0
-                                }
+        content
+            .offset(x: offset)
+            .background(
+                RexSwipeBackGesture(
+                    enabled: enabled,
+                    onChanged: { translation in
+                        offset = max(0, translation)
+                    },
+                    onEnded: { translation, velocity in
+                        let width = UIScreen.main.bounds.width
+                        let shouldPop = translation > width * 0.35
+                            || (velocity > 450 && translation > 40)
+                        if shouldPop {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                offset = width
                             }
-                            dragging = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                                onPop()
+                            }
+                        } else {
+                            withAnimation(.easeOut(duration: 0.22)) {
+                                offset = 0
+                            }
                         }
+                    }
                 )
+            )
+    }
+}
+
+/// UIKit 原生 pan 手势：挂在 window 上，并在左边缘触摸时让页面内 UIScrollView 的滚动手势等待它，
+/// 从而保证任何页面（含 ScrollView/List）都能可靠触发、实时跟手，不被滚动视图抢走。
+private struct RexSwipeBackGesture: UIViewRepresentable {
+    let enabled: Bool
+    let onChanged: (CGFloat) -> Void
+    let onEnded: (CGFloat, CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> GestureHostView {
+        let view = GestureHostView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.coordinator = context.coordinator
+        context.coordinator.hostView = view
+        return view
+    }
+
+    func updateUIView(_ uiView: GestureHostView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.sync()
+    }
+
+    static func dismantleUIView(_ uiView: GestureHostView, coordinator: Coordinator) {
+        coordinator.removeGesture()
+    }
+
+    final class GestureHostView: UIView {
+        weak var coordinator: Coordinator?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { coordinator?.installIfNeeded() }
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: RexSwipeBackGesture
+        weak var hostView: UIView?
+        private var gesture: UIPanGestureRecognizer?
+
+        init(_ parent: RexSwipeBackGesture) { self.parent = parent }
+
+        func installIfNeeded() {
+            if gesture == nil {
+                guard let window = hostView?.window else { return }
+                let pan = UIPanGestureRecognizer(target: self, action: #selector(handle(_:)))
+                pan.maximumNumberOfTouches = 1
+                pan.cancelsTouchesInView = true
+                pan.delegate = self
+                window.addGestureRecognizer(pan)
+                gesture = pan
+            }
+            gesture?.isEnabled = parent.enabled
+        }
+
+        func sync() {
+            installIfNeeded()
+            gesture?.isEnabled = parent.enabled
+        }
+
+        func removeGesture() {
+            if let g = gesture {
+                g.view?.removeGestureRecognizer(g)
+            }
+            gesture = nil
+        }
+
+        @objc private func handle(_ g: UIPanGestureRecognizer) {
+            guard parent.enabled, let view = g.view else { return }
+            let translation = max(0, g.translation(in: view).x)
+            switch g.state {
+            case .began, .changed:
+                parent.onChanged(translation)
+            case .ended:
+                parent.onEnded(translation, g.velocity(in: view).x)
+            case .cancelled, .failed:
+                parent.onEnded(0, 0)
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard parent.enabled,
+                  let pan = gestureRecognizer as? UIPanGestureRecognizer,
+                  let view = pan.view else { return false }
+            let translation = pan.translation(in: view)
+            let velocity = pan.velocity(in: view)
+            // 向右、且以水平方向为主
+            guard translation.x > 0, translation.x > abs(translation.y) * 0.8 else { return false }
+            guard velocity.x > 0 else { return false }
+            return true
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard parent.enabled, let view = gestureRecognizer.view else { return false }
+            // 有弹层（sheet / alert）时不触发返回
+            if view.window?.rootViewController?.presentedViewController != nil { return false }
+            let point = touch.location(in: view)
+            guard point.x <= 55 else { return false }
+            // 左边缘起手时，让触摸点所在的所有滚动视图等待本手势失败，避免被 ScrollView 抢走
+            if let pan = gestureRecognizer as? UIPanGestureRecognizer {
+                var current = touch.view
+                while let v = current {
+                    if let sv = v as? UIScrollView {
+                        sv.panGestureRecognizer.require(toFail: pan)
+                    }
+                    current = v.superview
+                }
+            }
+            return true
         }
     }
 }
