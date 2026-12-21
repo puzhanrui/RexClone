@@ -52,6 +52,7 @@ struct RexTMDBCard: View {
 struct RexTMDBSettingsView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var heroStore = RexDiscoverHeroStore.shared
+    @AppStorage("rex.discover.hero.trailerAutoplay.v1") private var trailerAutoplay: Bool = true
     @State private var host: String = RexTMDBConfig.host
     @State private var apiKey: String = RexTMDBConfig.apiKey
     @State private var imageProxy: Bool = RexTMDBConfig.imageProxyEnabled
@@ -221,6 +222,21 @@ struct RexTMDBSettingsView: View {
                 .foregroundColor(RexTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Divider().background(RexTheme.separator)
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("自动播放预告片")
+                        .font(.rex(13.5, .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                    Text("轮播停留约 1.5 秒后静音循环播放预告片（优先 IMDb MP4 直链，失败回退 YouTube）；关闭后只显示静态大图。")
+                        .font(.rex(11, .regular))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Toggle("", isOn: $trailerAutoplay)
+                    .labelsHidden()
+                    .toggleStyle(SwitchToggleStyle(tint: RexTheme.accent))
+            }
             Button {
                 Task { await heroStore.refresh() }
             } label: {

@@ -106,81 +106,67 @@ struct RexDockBar: View {
     @State private var pressingDiscover = false
     @State private var suppressDiscoverTap = false
 
-    private var selectedBlue: Color { Color(hex: 0x2F6BFF) }
+    private var selectedFill: Color {
+        dark ? Color.white.opacity(0.16) : Color.white.opacity(0.36)
+    }
 
     var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 0) {
-                ForEach(RexTab.allCases) { item in
-                    tabButton(item)
-                }
+        HStack(spacing: 0) {
+            ForEach(RexTab.allCases) { item in
+                tabButton(item)
             }
-            .padding(.horizontal, 5)
-            .frame(height: 62)
-            .background(
-                RexGlassBackground(
-                    dark: dark,
-                    cornerRadius: 999,
-                    tintOpacity: dark ? 0.11 : 0.14,
-                    highlightOpacity: dark ? 0.26 : 0.84,
-                    shadowOpacity: dark ? 0.42 : 0.16,
-                    shadowRadius: 14,
-                    shadowOffsetY: 8
-                )
-            )
-            .overlay(Capsule().stroke(Color.white.opacity(dark ? 0.28 : 0.46), lineWidth: 1))
 
             Button(action: onAccessory) {
                 Image(systemName: accessorySymbol)
                     .font(.system(size: 21, weight: .semibold))
                     .foregroundColor(dark ? .white : RexTheme.textPrimary)
-                    .frame(width: 62, height: 62)
-                    .background(
-                        RexGlassBackground(
-                            dark: dark,
-                            cornerRadius: 999,
-                            tintOpacity: dark ? 0.11 : 0.14,
-                            highlightOpacity: dark ? 0.26 : 0.84,
-                            shadowOpacity: dark ? 0.42 : 0.16,
-                            shadowRadius: 14,
-                            shadowOffsetY: 8
-                        )
-                    )
-                    .overlay(Circle().stroke(Color.white.opacity(dark ? 0.28 : 0.46), lineWidth: 1))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 54)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(
+            RexGlassBackground(
+                dark: dark,
+                cornerRadius: 999,
+                tintOpacity: dark ? 0.11 : 0.14,
+                highlightOpacity: dark ? 0.26 : 0.84,
+                shadowOpacity: dark ? 0.42 : 0.16,
+                shadowRadius: 14,
+                shadowOffsetY: 8
+            )
+        )
+        .overlay(Capsule().stroke(Color.white.opacity(dark ? 0.28 : 0.46), lineWidth: 1))
+        .padding(.horizontal, 22)
         .padding(.bottom, 6)
     }
 
     @ViewBuilder
     private func tabButton(_ item: RexTab) -> some View {
-        let selected = item == tab
-        let label = VStack(spacing: 2) {
-            ZStack {
-                if selected {
-                    Circle()
-                        .fill(selectedBlue)
-                        .frame(width: 30, height: 30)
-                }
-                if item == .discover {
-                    dinoAvatar(selected: selected)
-                } else {
-                    Image(systemName: item.symbol)
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(dark ? .white : Color(hex: 0x15141B))
-                        .frame(height: 30)
-                }
+        let label = VStack(spacing: 3) {
+            if item == .discover {
+                dinoAvatar
+            } else {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundColor(item == tab ? (dark ? .white : RexTheme.textPrimary) : (dark ? .white.opacity(0.75) : RexTheme.textSecondary))
+                    .frame(height: 26)
             }
-            .frame(height: 32)
-
             Text(item.title)
-                .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
-                .foregroundColor(selected ? selectedBlue : (dark ? .white.opacity(0.9) : Color(hex: 0x15141B).opacity(0.86)))
+                .font(.system(size: 10.5, weight: item == tab ? .semibold : .medium))
+                .foregroundColor(item == tab ? (dark ? .white : RexTheme.textPrimary) : (dark ? .white.opacity(0.7) : RexTheme.textSecondary))
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 58)
+        .frame(height: 54)
+        .background(
+            Capsule()
+                .fill(item == tab ? selectedFill : Color.clear)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+        )
         .contentShape(Rectangle())
 
         if item == .discover {
@@ -221,7 +207,7 @@ struct RexDockBar: View {
         }
     }
 
-    private func dinoAvatar(selected: Bool) -> some View {
+    private var dinoAvatar: some View {
         Group {
             if let ui = RexArtLoader.image(named: "RexDinoTabAvatar.png") {
                 Image(uiImage: ui)
@@ -229,12 +215,12 @@ struct RexDockBar: View {
                     .aspectRatio(contentMode: .fill)
             } else {
                 ZStack {
-                    Circle().fill(selected ? Color.clear : selectedBlue)
-                    RexDinoBadge(asset: "RexDinoIcon-blue-medium-light.png", size: 26)
+                    Circle().fill(Color(hex: 0x2F6BFF))
+                    RexDinoBadge(asset: "RexDinoIcon-blue-medium-light.png", size: 28)
                 }
             }
         }
-        .frame(width: 26, height: 26)
+        .frame(width: 28, height: 28)
         .clipShape(Circle())
     }
 }
