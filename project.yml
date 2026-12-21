@@ -29,8 +29,8 @@ targets:
       properties:
         CFBundleDisplayName: RexClone
         CFBundleName: RexClone
-        CFBundleShortVersionString: "2.48"
-        CFBundleVersion: "66"
+        CFBundleShortVersionString: "2.49"
+        CFBundleVersion: "67"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: 用于在本机运行猫源配置服务（仅 127.0.0.1 本地通信）
@@ -52,8 +52,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.rexclone
-        MARKETING_VERSION: "2.48"
-        CURRENT_PROJECT_VERSION: 66
+        MARKETING_VERSION: "2.49"
+        CURRENT_PROJECT_VERSION: 67
         SWIFT_VERSION: "5.0"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
         TARGETED_DEVICE_FAMILY: "1,2"

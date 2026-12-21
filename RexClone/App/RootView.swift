@@ -45,6 +45,9 @@ enum RexRoute: Equatable {
     case widgetRun(String, String)
     case widgetItem(String, RexWidgetItem)
     case logs
+    case homeList(RexHomeModuleConfig)
+    case homeContinue
+    case homePerson(RexHomePerson)
 }
 
 final class RexRouter: ObservableObject {
@@ -291,6 +294,12 @@ struct RootView: View {
             ModuleWidgetItemView(widgetURL: url, item: item)
         case .logs:
             LogsView()
+        case .homeList(let config):
+            RexHomeListPage(config: config)
+        case .homeContinue:
+            RexHomeContinuePage()
+        case .homePerson(let person):
+            RexHomePersonPage(person: person)
         }
     }
 }
