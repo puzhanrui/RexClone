@@ -49,10 +49,23 @@ final class RexMyConfigStore: ObservableObject {
 
     @Published private(set) var modules: [RexMyModuleConfig] = RexMyConfigStore.defaults
 
-    private let key = "rex.my.modules.v1"
+    private let keyBase = "rex.my.modules.v1"
+    private var envObserver: NSObjectProtocol?
+
+    /// 「我的」模块开关、顺序与样式按观影环境隔离
+    private var key: String { RexEnvironmentScope.key(keyBase) }
 
     private init() {
         load()
+        envObserver = NotificationCenter.default.addObserver(
+            forName: RexEnvironmentScope.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.load()
+            }
+        }
     }
 
     var visibleModules: [RexMyModuleConfig] {
