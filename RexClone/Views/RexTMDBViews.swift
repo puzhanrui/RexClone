@@ -480,7 +480,7 @@ struct RexTMDBFeedView: View {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(Array(items.prefix(20))) { item in
                         Button {
-                            router.push(.tmdbDetail(item))
+                            openTMDBItem(item)
                         } label: {
                             RexTMDBCard(item: item, width: 112, height: 168, onDark: true)
                         }
@@ -489,6 +489,15 @@ struct RexTMDBFeedView: View {
                 }
                 .padding(.horizontal, 20)
             }
+        }
+    }
+
+    /// 与搜索页 TMDB 分区保持一致：优先进入内置目录详情，否则用种子进入聚合详情页
+    private func openTMDBItem(_ item: RexTMDBItem) {
+        if let id = RexCatalog.matchID(title: item.title) {
+            router.push(.detail(id))
+        } else {
+            router.push(.detailSeed(RexDetailSeed(tmdb: item)))
         }
     }
 
@@ -769,7 +778,11 @@ struct RexTMDBDetailView: View {
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(Array(items.prefix(12))) { rec in
                         Button {
-                            router.push(.tmdbDetail(rec))
+                            if let id = RexCatalog.matchID(title: rec.title) {
+                                router.push(.detail(id))
+                            } else {
+                                router.push(.detailSeed(RexDetailSeed(tmdb: rec)))
+                            }
                         } label: {
                             RexTMDBCard(item: rec)
                         }

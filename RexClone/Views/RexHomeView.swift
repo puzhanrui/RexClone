@@ -582,7 +582,11 @@ struct RexHomeView: View {
         if let id = slide.localMediaID {
             router.push(.detail(id))
         } else if let item = slide.tmdbItem {
-            router.push(.tmdbDetail(item))
+            if let id = RexCatalog.matchID(title: item.title) {
+                router.push(.detail(id))
+            } else {
+                router.push(.detailSeed(RexDetailSeed(tmdb: item)))
+            }
         }
     }
 
