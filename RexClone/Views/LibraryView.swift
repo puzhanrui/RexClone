@@ -24,6 +24,22 @@ struct LibraryView: View {
                     if resourceStore.resources.isEmpty {
                         emptyCard
                     } else {
+                        if isEditing {
+                            HStack(spacing: 6) {
+                                Image(systemName: "info.circle.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text("编辑模式：点击左侧 − 可删除资源库")
+                                    .font(.rex(11.5, .medium))
+                                Spacer()
+                            }
+                            .foregroundColor(RexTheme.textSecondary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(RexTheme.surfaceStyle(0.55))
+                            )
+                        }
                         VStack(spacing: 12) {
                             ForEach(resourceStore.resources) { resource in
                                 if resource.kind == .catSource && !isEditing {
@@ -56,92 +72,114 @@ struct LibraryView: View {
     @ViewBuilder
     private var moduleSection: some View {
         if !enabledWidgets.isEmpty {
-            HStack {
-                Text("模块")
-                    .font(.rex(17, .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                Spacer()
-                Button {
-                    showSortSheet = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text("排序")
-                            .font(.rex(12.5, .semibold))
-                    }
-                    .foregroundColor(RexTheme.accent)
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
-                    .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
-                }
-                .buttonStyle(.plain)
-                Button {
-                    router.push(.subscriptions)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text("管理")
-                            .font(.rex(12.5, .semibold))
-                    }
-                    .foregroundColor(RexTheme.accent)
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
-                    .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
-                }
-                .buttonStyle(.plain)
-                .padding(.leading, 8)
-            }
-            .padding(.top, 4)
-
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(Array(enabledWidgets.enumerated()), id: \.element.id) { index, widget in
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Text("模块")
+                        .font(.rex(17, .bold))
+                        .foregroundColor(RexTheme.textPrimary)
                     Button {
-                        openModuleEntry(widget)
+                        showSortSheet = true
                     } label: {
-                        HStack(spacing: 10) {
-                            RexWidgetIcon(widget: widget)
-                                .frame(width: 44, height: 44)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(widget.title.isEmpty ? widget.id : widget.title)
-                                    .font(.rex(13.5, .semibold))
-                                    .foregroundColor(RexTheme.textPrimary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                Text(widgetSubtitle(widget))
-                                    .font(.rex(10.5, .regular))
-                                    .foregroundColor(RexTheme.textTertiary)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                            Text("\(index + 1)")
-                                .font(.rex(10.5, .semibold))
-                                .foregroundColor(RexTheme.textTertiary)
-                                .padding(.horizontal, 6)
-                                .frame(height: 20)
-                                .background(Capsule().fill(RexTheme.surface(0.3)))
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
-                        )
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(RexTheme.surfaceStyle(0.55)))
                     }
-                    .buttonStyle(RexPressStyle())
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Button {
+                        router.push(.subscriptions)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("管理")
+                                .font(.rex(12.5, .semibold))
+                        }
+                        .foregroundColor(RexTheme.accent)
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 4)
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(Array(enabledWidgets.enumerated()), id: \.element.id) { index, widget in
+                        Button {
+                            openModuleEntry(widget)
+                        } label: {
+                            moduleCard(widget, index: index)
+                        }
+                        .buttonStyle(RexPressStyle())
+                    }
                 }
             }
         }
     }
 
-    private func widgetSubtitle(_ widget: RexSubscriptionWidget) -> String {
+    /// 模块卡片：按 Rex 资源库的纵向卡片样式（左上图标、右上角标、标题、副标题、版本号）。
+    private func moduleCard(_ widget: RexSubscriptionWidget, index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top) {
+                RexWidgetIcon(widget: widget)
+                    .frame(width: 40, height: 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                Spacer(minLength: 4)
+                Text("\(index + 1)")
+                    .font(.rex(11, .semibold))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(RexTheme.surface(0.38))
+                    )
+            }
+            Spacer(minLength: 10)
+            Text(widget.title.isEmpty ? widget.id : widget.title)
+                .font(.rex(14.5, .bold))
+                .foregroundColor(RexTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+                .multilineTextAlignment(.leading)
+            Text(widgetSummaryLine(widget))
+                .font(.rex(11.5, .regular))
+                .foregroundColor(RexTheme.textSecondary)
+                .lineLimit(1)
+                .padding(.top, 3)
+            Text(widgetVersionLine(widget))
+                .font(.rex(10.5, .regular))
+                .foregroundColor(RexTheme.textTertiary)
+                .lineLimit(1)
+                .padding(.top, 2)
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(RexTheme.surfaceStyle(0.82))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
+        )
+        .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 4)
+    }
+
+    private func widgetSummaryLine(_ widget: RexSubscriptionWidget) -> String {
         if CatSourceResolver.looksLikeCatSourceURL(widget.url) { return "猫源 · 点击进入设置" }
         if !widget.summary.isEmpty { return widget.summary }
+        if !widget.author.isEmpty { return widget.author }
+        return "模块"
+    }
+
+    /// 第三行固定占位，保证同排卡片等高。
+    private func widgetVersionLine(_ widget: RexSubscriptionWidget) -> String {
         if !widget.version.isEmpty { return "v\(widget.version)" }
-        return widget.author
+        if !widget.author.isEmpty { return widget.author }
+        return " "
     }
 
     /// 模块卡片：猫源条目（唐三 / 豆儿）直接进入猫源详情页，其余进入模块详情页。
@@ -171,9 +209,14 @@ struct LibraryView: View {
 
     private var emptyCard: some View {
         VStack(spacing: 10) {
-            Image(systemName: "rectangle.stack")
-                .font(.system(size: 30, weight: .medium))
-                .foregroundColor(RexTheme.textTertiary)
+            ZStack {
+                Circle()
+                    .fill(RexTheme.surfaceStyle(0.7))
+                Image(systemName: "rectangle.stack")
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+            .frame(width: 58, height: 58)
             Text("还没有资源库")
                 .font(.rex(15, .semibold))
                 .foregroundColor(RexTheme.textPrimary)
@@ -184,7 +227,11 @@ struct LibraryView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 34)
         .padding(.horizontal, 16)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.66)))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surfaceStyle(0.78)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
+        )
     }
 
     private func resourceRow(_ resource: RexResource) -> some View {
@@ -198,16 +245,17 @@ struct LibraryView: View {
                         .foregroundColor(Color(hex: 0xE8687A))
                 }
                 .buttonStyle(.plain)
+                .transition(.move(edge: .leading).combined(with: .opacity))
             }
 
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
                     .fill(Color(hex: resource.kind.tintHex).opacity(0.14))
                 Image(systemName: resource.kind.symbol)
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundColor(Color(hex: resource.kind.tintHex))
             }
-            .frame(width: 44, height: 44)
+            .frame(width: 46, height: 46)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -243,7 +291,15 @@ struct LibraryView: View {
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(RexTheme.surfaceStyle(0.82))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
+        )
+        .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 4)
     }
 
     private func statusColor(_ status: CatSourceStatus) -> Color {

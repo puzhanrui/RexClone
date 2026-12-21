@@ -15,66 +15,56 @@ struct AddResourceView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
-                    RexNavHeader(title: "添加资源库")
+                    addHeader
 
-                    Text("Rex 可以自动匹配各个文件来源。")
-                        .font(.rex(13.5, .regular))
-                        .foregroundColor(RexTheme.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, -6)
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(RexResourceCategory.allCases) { category in
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(category.rawValue)
+                                    .font(.rex(13, .semibold))
+                                    .foregroundColor(RexTheme.textSecondary)
+                                    .padding(.horizontal, 4)
 
-                    ForEach(RexResourceCategory.allCases) { category in
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(category.rawValue)
-                                .font(.rex(13, .semibold))
-                                .foregroundColor(RexTheme.textSecondary)
-                                .padding(.leading, 4)
-
-                            LazyVGrid(columns: [
-                                GridItem(.flexible(), spacing: 10),
-                                GridItem(.flexible(), spacing: 10),
-                                GridItem(.flexible(), spacing: 10)
-                            ], spacing: 10) {
-                                ForEach(category.kinds) { kind in
-                                    Button {
-                                        selectedKind = kind
-                                        address = kind.placeholder
-                                        name = ""
-                                    } label: {
-                                        VStack(spacing: 8) {
-                                            ZStack {
-                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                    .fill(Color(hex: kind.tintHex).opacity(0.14))
+                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 14) {
+                                    ForEach(category.kinds) { kind in
+                                        Button {
+                                            selectedKind = kind
+                                            address = kind.placeholder
+                                            name = ""
+                                        } label: {
+                                            VStack(spacing: 7) {
                                                 Image(systemName: kind.symbol)
-                                                    .font(.system(size: 20, weight: .semibold))
-                                                    .foregroundColor(Color(hex: kind.tintHex))
+                                                    .font(.system(size: 27, weight: .medium))
+                                                    .foregroundColor(RexTheme.textPrimary)
+                                                    .frame(height: 34)
+                                                Text(kind.rawValue)
+                                                    .font(.rex(11, .medium))
+                                                    .foregroundColor(RexTheme.textSecondary)
+                                                    .lineLimit(2)
+                                                    .multilineTextAlignment(.center)
+                                                    .minimumScaleFactor(0.75)
+                                                    .frame(height: 28, alignment: .top)
                                             }
-                                            .frame(width: 44, height: 44)
-                                            Text(kind.rawValue)
-                                                .font(.rex(12.5, .semibold))
-                                                .foregroundColor(RexTheme.textPrimary)
-                                                .lineLimit(2)
-                                                .multilineTextAlignment(.center)
-                                                .minimumScaleFactor(0.75)
-                                                .frame(maxWidth: .infinity)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 6)
+                                            .contentShape(Rectangle())
                                         }
-                                        .padding(.vertical, 12)
-                                        .padding(.horizontal, 6)
-                                        .frame(maxWidth: .infinity, minHeight: 96)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                                .fill(RexTheme.surfaceStyle(0.7))
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                                .stroke(RexTheme.hairline(0.5), lineWidth: 0.8)
-                                        )
+                                        .buttonStyle(RexPressStyle())
                                     }
-                                    .buttonStyle(RexPressStyle())
                                 }
                             }
                         }
                     }
+                    .padding(16)
+                    .background(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(RexTheme.surfaceStyle(0.82))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
+                    )
+                    .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 4)
 
                     sourceList
 
@@ -94,6 +84,30 @@ struct AddResourceView: View {
         .sheet(item: $selectedKind) { kind in
             addForm(for: kind)
         }
+    }
+
+    /// 顶部标题区：左侧圆形 Logo，右侧标题与说明（对齐 Rex 添加资源库弹层的样式）。
+    private var addHeader: some View {
+        HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(RexTheme.textPrimary)
+                Image(systemName: "sparkles")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(RexTheme.pageBg)
+            }
+            .frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("添加资源库")
+                    .font(.rex(19, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Text("Rex 可以自动匹配各个文件来源。")
+                    .font(.rex(12.5, .regular))
+                    .foregroundColor(RexTheme.textSecondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 4)
     }
 
     private func addForm(for kind: RexResourceKind) -> some View {
@@ -271,8 +285,13 @@ struct AddResourceView: View {
                 .padding(.horizontal, 14)
                 .background(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(RexTheme.surfaceStyle(0.7))
+                        .fill(RexTheme.surfaceStyle(0.82))
                 )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
+                )
+                .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 4)
             }
         }
     }
