@@ -315,19 +315,37 @@ struct AddResourceView: View {
     }
 }
 
-// MARK: - Environment page
+
+// MARK: - Environment page（环境设置，按 Rex 复刻）
 
 struct EnvironmentView: View {
     @EnvironmentObject private var router: RexRouter
-    @ObservedObject private var store = RexResourceStore.shared
+    @ObservedObject private var envStore = RexEnvironmentStore.shared
+    @ObservedObject private var resourceStore = RexResourceStore.shared
 
-    @State private var iCloudEnabled = true
-    @State private var deviceType = 0
-    @State private var environments: [String] = ["默认环境"]
-    @State private var currentIndex = 0
+    @AppStorage("rex.env.explainHidden") private var explainHidden = false
+    @AppStorage("rex.env.enterByDefault") private var enterByDefault = true
+    @AppStorage("rex.env.returnAfter") private var returnAfter = "从不"
+    @AppStorage("rex.env.verifyToUnlock") private var verifyToUnlock = false
+    @AppStorage("rex.env.pinCode") private var pinCode = ""
+    @AppStorage("rex.env.deviceMask") private var deviceMask = 1
+
+    @State private var showAddMenu = false
+    @State private var showNewSheet = false
+    @State private var showProAlert = false
+    @State private var showPinSheet = false
+    @State private var selecting = false
+    @State private var selectedModules: Set<String> = []
     @State private var toast: String?
 
-    private let devices: [(String, String)] = [
+    private let envModules: [(name: String, note: String?)] = [
+        ("宝宝巴士乐园", nil),
+        ("MakkaPakka For Rexnow", nil),
+        ("Rex 官方模块", nil),
+        ("未归属环境的模块", "不展示在环境内，但在所有环境中都可用，可在这里移除")
+    ]
+
+    private let devices: [(name: String, symbol: String)] = [
         ("iPhone", "iphone"),
         ("iPad", "ipad"),
         ("Apple TV", "appletv"),
@@ -338,70 +356,353 @@ struct EnvironmentView: View {
         ZStack {
             RexPageBackground()
 
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "我的环境", trailing: "添加") {
-                        addEnvironment()
+            VStack(spacing: 0) {
+                navBar
+
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        avatarHeader
+
+                        if !explainHidden {
+                            explainCard
+                        }
+
+                        sectionTitle("进入与锁定")
+                        enterLockCard
+
+                        sectionTitle("iCloud 同步")
+                        deviceCard
+
+                        sectionTitle("发现")
+                        discoverCard
+
+                        sectionTitle("资源库")
+                        resourceCard
+
+                        moduleSection
+
+                        Spacer(minLength: 120)
                     }
-
-                    group {
-                        RexToggleRow(title: "iCloud 同步", subtitle: "开启后环境会同步到 iCloud", isOn: $iCloudEnabled)
-                    }
-
-                    deviceCard
-                    discoverCard
-                    resourceCard
-                    environmentCard
-
-                    Spacer(minLength: 80)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
+            }
+
+            // 右上角添加菜单
+            if showAddMenu {
+                addMenuOverlay
+            }
+
+            // Rex PRO 弹窗
+            if showProAlert {
+                proAlertOverlay
             }
 
             if let toast = toast {
                 VStack {
                     Spacer()
-                    RexToast(text: toast).padding(.bottom, 48)
+                    RexToast(text: toast).padding(.bottom, 96)
                 }
+                .allowsHitTesting(false)
+            }
+        }
+        .sheet(isPresented: $showNewSheet) {
+            RexNewEnvironmentSheet { name in
+                if let env = envStore.add(name: name) {
+                    envStore.activate(env.id)
+                    showToast("已创建「\(env.name)」")
+                } else {
+                    showNewSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        showProAlert = true
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showPinSheet) {
+            RexPinSheet { newPin in
+                pinCode = newPin
+                showToast(newPin.isEmpty ? "已清除 PIN 码" : "已设置 PIN 码")
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if selecting {
+                selectToolbar
+            } else {
+                envTabCapsule
+                    .padding(.bottom, 14)
             }
         }
     }
 
+    // MARK: 导航栏
+
+    private var navBar: some View {
+        ZStack {
+            Text("环境设置")
+                .font(.rex(16, .bold))
+                .foregroundColor(RexTheme.textPrimary)
+
+            HStack(spacing: 14) {
+                Button {
+                    router.pop()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text("我的")
+                            .font(.rex(14.5, .medium))
+                    }
+                    .foregroundColor(RexTheme.textPrimary)
+                    .frame(height: 36)
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button {
+                    if envStore.environments.count > 1 {
+                        showToast("长按环境标签可拖动排序")
+                    }
+                } label: {
+                    Text("排序")
+                        .font(.rex(14, .medium))
+                        .foregroundColor(envStore.environments.count > 1 ? RexTheme.textPrimary : RexTheme.textTertiary)
+                }
+                .buttonStyle(.plain)
+                .disabled(envStore.environments.count <= 1)
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) { showAddMenu = true }
+                } label: {
+                    Text("添加")
+                        .font(.rex(14, .medium))
+                        .foregroundColor(RexTheme.textPrimary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+    }
+
+    // MARK: 头像区
+
+    private var avatarHeader: some View {
+        VStack(spacing: 10) {
+            RexEnvironmentAvatar(seed: envStore.active.colorSeed, size: 86)
+            Text(envStore.active.name)
+                .font(.rex(16, .bold))
+                .foregroundColor(RexTheme.textPrimary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+    }
+
+    // MARK: 说明卡
+
+    private var explainCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                Text("什么是观影环境?")
+                    .font(.rex(13.5, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Spacer()
+                Button {
+                    withAnimation { explainHidden = true }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text("观影环境是多个发现页、资源库和模块的组合。你可以按个人喜好或使用场景创建多个环境，选择默认进入哪个环境，也可以为环境加锁。")
+                .font(.rex(12, .regular))
+                .foregroundColor(RexTheme.textSecondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text("切换正在使用的环境，发现页和可浏览的内容也会随之切换。在本页切换标签，只是查看和编辑不同环境的设置。")
+                .font(.rex(12, .regular))
+                .foregroundColor(RexTheme.textSecondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(RexTheme.surfaceStyle(0.55))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(RexTheme.hairline(0.55), lineWidth: 0.8)
+        )
+    }
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.rex(12.5, .medium))
+            .foregroundColor(RexTheme.textSecondary)
+            .padding(.leading, 4)
+            .padding(.top, 4)
+    }
+
+    // MARK: 进入与锁定
+
+    private var enterLockCard: some View {
+        VStack(spacing: 0) {
+            RexToggleRow(
+                title: "默认进入此环境",
+                subtitle: "设为默认后，每次重新启动 Rex 都会先进入此环境。只能有一个默认进入的环境；未设置时，会进入上次使用的环境。",
+                isOn: Binding(get: { enterByDefault }, set: { newValue in
+                    enterByDefault = newValue
+                    if newValue { envStore.setDefault(envStore.active.id) }
+                }),
+                tint: Color(hex: 0x34C759)
+            )
+            .padding(.vertical, 4)
+
+            RexDivider()
+
+            Menu {
+                ForEach(["从不", "5 分钟", "30 分钟", "1 小时"], id: \.self) { option in
+                    Button(option) { returnAfter = option }
+                }
+            } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("返回默认环境")
+                            .font(.rex(15, .medium))
+                            .foregroundColor(RexTheme.textPrimary)
+                        Text("正在使用其他环境时，Rex 进入后台超过设定时间后，再次打开 App 时会切换回默认环境。选择“从不”代表关闭该自动返回。")
+                            .font(.rex(11.5, .regular))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    HStack(spacing: 4) {
+                        Text(returnAfter)
+                            .font(.rex(13, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(RexTheme.textTertiary)
+                    }
+                    .padding(.top, 2)
+                }
+                .padding(.vertical, 9)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            RexDivider()
+
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("验证身份以解锁环境")
+                        .font(.rex(15, .medium))
+                        .foregroundColor(RexTheme.textPrimary)
+                    Text("开启后，切换到此环境需先验证身份（面容 ID / 触控 ID / 设备密码）。")
+                        .font(.rex(11.5, .regular))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Toggle("", isOn: $verifyToUnlock)
+                    .labelsHidden()
+                    .toggleStyle(SwitchToggleStyle(tint: Color(hex: 0x34C759)))
+            }
+            .padding(.vertical, 9)
+
+            RexDivider()
+
+            Button {
+                showPinSheet = true
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("PIN 码")
+                            .font(.rex(15, .medium))
+                            .foregroundColor(RexTheme.textPrimary)
+                        Spacer()
+                        HStack(spacing: 4) {
+                            Text(pinCode.isEmpty ? "未设置" : "已设置")
+                                .font(.rex(13, .medium))
+                                .foregroundColor(RexTheme.textSecondary)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(RexTheme.textTertiary)
+                        }
+                    }
+                    Text("未设置密码时，此设备或 Apple TV 可输入 PIN 码解锁此环境。")
+                        .font(.rex(11.5, .regular))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 9)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(RexTheme.surfaceStyle(0.55))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(RexTheme.hairline(0.55), lineWidth: 0.8)
+        )
+    }
+
+    // MARK: iCloud 同步 / 设备类型
+
     private var deviceCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("显示设备类型")
-                .font(.rex(15, .semibold))
+                .font(.rex(15, .medium))
                 .foregroundColor(RexTheme.textPrimary)
             Text("关闭的设备类型不显示此环境，也无法切换到它。环境数据仍储存在 iCloud 中。")
                 .font(.rex(11.5, .regular))
-                .foregroundColor(RexTheme.textTertiary)
+                .foregroundColor(RexTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
+
+            HStack(spacing: 4) {
                 ForEach(Array(devices.enumerated()), id: \.offset) { idx, dev in
+                    let on = (deviceMask & (1 << idx)) != 0
                     Button {
-                        deviceType = idx
+                        if on {
+                            deviceMask &= ~(1 << idx)
+                        } else {
+                            deviceMask |= (1 << idx)
+                        }
                     } label: {
-                        VStack(spacing: 6) {
-                            Image(systemName: dev.1)
-                                .font(.system(size: 18, weight: .medium))
-                                .foregroundColor(deviceType == idx ? RexTheme.accent : RexTheme.textSecondary)
-                            Text(dev.0)
-                                .font(.rex(11, .medium))
+                        VStack(spacing: 5) {
+                            Image(systemName: dev.symbol)
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundColor(RexTheme.textPrimary)
+                            Text(dev.name)
+                                .font(.rex(10, .medium))
                                 .foregroundColor(RexTheme.textPrimary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
+                            Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(on ? RexTheme.accent : RexTheme.textTertiary)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(RexTheme.surfaceStyle(deviceType == idx ? 0.9 : 0.5))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(deviceType == idx ? RexTheme.accent : Color.clear, lineWidth: 1.5)
-                        )
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -409,164 +710,410 @@ struct EnvironmentView: View {
         }
         .padding(16)
         .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(RexTheme.surfaceStyle(0.6))
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(RexTheme.surfaceStyle(0.55))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(RexTheme.hairline(0.55), lineWidth: 0.8)
         )
     }
 
+    // MARK: 发现 / 资源库
+
     private var discoverCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("发现")
-                .font(.rex(13, .semibold))
-                .foregroundColor(RexTheme.textSecondary)
-            HStack(spacing: 10) {
+        Button {
+            router.popToRoot()
+            router.tab = .discover
+        } label: {
+            HStack(spacing: 12) {
                 ZStack {
                     Circle().fill(Color(hex: 0x2F6BFF))
-                    RexDinoBadge(asset: "RexDinoIcon-blue-medium-light.png", size: 30)
+                    RexDinoBadge(asset: "RexDinoIcon-blue-medium-light.png", size: 26)
                 }
-                .frame(width: 36, height: 36)
-                Text(environments.indices.contains(currentIndex) ? environments[currentIndex] : "默认环境")
-                    .font(.rex(15, .semibold))
+                .frame(width: 34, height: 34)
+                Text("首页")
+                    .font(.rex(15, .medium))
                     .foregroundColor(RexTheme.textPrimary)
                 Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(RexTheme.textTertiary)
             }
-            .padding(14)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(RexTheme.surfaceStyle(0.7))
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(RexTheme.surfaceStyle(0.55))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(RexTheme.hairline(0.55), lineWidth: 0.8)
             )
         }
+        .buttonStyle(.plain)
     }
 
     private var resourceCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("资源库")
-                .font(.rex(13, .semibold))
-                .foregroundColor(RexTheme.textSecondary)
-
-            if store.resources.isEmpty {
-                VStack(spacing: 10) {
+        Group {
+            if resourceStore.resources.isEmpty {
+                HStack {
                     Text("尚未添加内容")
-                        .font(.rex(14, .medium))
+                        .font(.rex(12.5, .regular))
                         .foregroundColor(RexTheme.textSecondary)
+                    Spacer()
                     Button {
                         router.push(.addResource)
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "plus")
-                            Text("添加资源库")
-                        }
-                        .font(.rex(14, .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 18)
-                        .frame(height: 40)
-                        .background(Capsule().fill(RexTheme.accent))
+                        Text("添加")
+                            .font(.rex(13, .medium))
+                            .foregroundColor(RexTheme.accentText)
                     }
-                    .buttonStyle(RexPressStyle())
+                    .buttonStyle(.plain)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 22)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
                 .background(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(RexTheme.surfaceStyle(0.62))
+                        .fill(RexTheme.surfaceStyle(0.4))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(RexTheme.hairline(0.5), lineWidth: 0.8)
                 )
             } else {
                 VStack(spacing: 0) {
-                    ForEach(store.resources) { resource in
+                    ForEach(Array(resourceStore.resources.enumerated()), id: \.element.id) { idx, res in
                         Button {
                             router.push(.addResource)
                         } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: resource.kind.symbol)
-                                    .foregroundColor(Color(hex: resource.kind.tintHex))
-                                    .frame(width: 30)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(resource.name)
-                                        .font(.rex(14, .semibold))
-                                        .foregroundColor(RexTheme.textPrimary)
-                                    Text("\(resource.kind.rawValue) · \(resource.address)")
-                                        .font(.rex(11, .regular))
-                                        .foregroundColor(RexTheme.textSecondary)
-                                        .lineLimit(1)
-                                }
+                                Image(systemName: res.kind.symbol)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundColor(Color(hex: res.kind.tintHex))
+                                    .frame(width: 24)
+                                Text(res.name)
+                                    .font(.rex(14, .medium))
+                                    .foregroundColor(RexTheme.textPrimary)
+                                    .lineLimit(1)
                                 Spacer()
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.system(size: 11, weight: .semibold))
                                     .foregroundColor(RexTheme.textTertiary)
                             }
-                            .padding(.vertical, 10)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        if resource.id != store.resources.last?.id {
-                            RexDivider()
+                        if idx < resourceStore.resources.count - 1 {
+                            RexDivider().padding(.leading, 50)
                         }
                     }
-                    RexDivider()
-                    Button {
-                        router.push(.addResource)
-                    } label: {
-                        HStack {
-                            Image(systemName: "plus.circle.fill").foregroundColor(RexTheme.accent)
-                            Text("添加资源库")
-                                .font(.rex(14, .semibold))
-                                .foregroundColor(RexTheme.accent)
-                            Spacer()
-                        }
-                        .padding(.vertical, 12)
-                    }
-                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 14)
                 .background(
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(RexTheme.surfaceStyle(0.7))
+                        .fill(RexTheme.surfaceStyle(0.55))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(RexTheme.hairline(0.55), lineWidth: 0.8)
                 )
             }
         }
     }
 
-    private var environmentCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("环境")
-                .font(.rex(13, .semibold))
-                .foregroundColor(RexTheme.textSecondary)
+    // MARK: 模块
+
+    private var moduleSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("模块")
+                    .font(.rex(12.5, .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        selecting.toggle()
+                        if !selecting { selectedModules.removeAll() }
+                    }
+                } label: {
+                    Text(selecting ? "取消" : "选择")
+                        .font(.rex(12.5, .medium))
+                        .foregroundColor(RexTheme.accentText)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 4)
+
             VStack(spacing: 0) {
-                ForEach(Array(environments.enumerated()), id: \.offset) { idx, env in
+                ForEach(Array(envModules.enumerated()), id: \.offset) { idx, item in
                     Button {
-                        currentIndex = idx
+                        guard selecting else { return }
+                        if selectedModules.contains(item.name) {
+                            selectedModules.remove(item.name)
+                        } else {
+                            selectedModules.insert(item.name)
+                        }
                     } label: {
-                        HStack {
-                            Text(env)
-                                .font(.rex(14.5, .medium))
-                                .foregroundColor(RexTheme.textPrimary)
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.name)
+                                    .font(.rex(14.5, .medium))
+                                    .foregroundColor(RexTheme.textPrimary)
+                                if let note = item.note {
+                                    Text(note)
+                                        .font(.rex(11, .regular))
+                                        .foregroundColor(RexTheme.textSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .multilineTextAlignment(.leading)
+                                }
+                            }
                             Spacer()
-                            if currentIndex == idx {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundColor(RexTheme.accent)
+                            if selecting {
+                                Image(systemName: selectedModules.contains(item.name) ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 19, weight: .medium))
+                                    .foregroundColor(selectedModules.contains(item.name) ? RexTheme.accent : RexTheme.textTertiary)
                             }
                         }
+                        .padding(.horizontal, 16)
                         .padding(.vertical, 12)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    if idx < environments.count - 1 {
-                        RexDivider()
+                    if idx < envModules.count - 1 {
+                        RexDivider().padding(.leading, 16)
                     }
                 }
             }
-            .padding(.horizontal, 14)
             .background(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(RexTheme.surfaceStyle(0.7))
+                    .fill(RexTheme.surfaceStyle(0.55))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(RexTheme.hairline(0.55), lineWidth: 0.8)
             )
         }
     }
 
-    private func addEnvironment() {
-        let next = "环境 \(environments.count + 1)"
-        environments.append(next)
-        currentIndex = environments.count - 1
-        showToast("已添加 \(next)")
+    private var selectToolbar: some View {
+        HStack(spacing: 0) {
+            Button {
+                selectedModules.removeAll()
+            } label: {
+                Text("全不选")
+                    .font(.rex(13, .medium))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                if selectedModules.isEmpty {
+                    showToast("请先选择模块")
+                } else {
+                    showToast("已移动至「\(envStore.active.name)」")
+                    selectedModules.removeAll()
+                }
+            } label: {
+                Text("移动至")
+                    .font(.rex(13, .medium))
+                    .foregroundColor(selectedModules.isEmpty ? RexTheme.textTertiary : RexTheme.textPrimary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    selecting = false
+                    selectedModules.removeAll()
+                }
+            } label: {
+                Text("完成")
+                    .font(.rex(13, .semibold))
+                    .foregroundColor(RexTheme.accentText)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(RexTheme.surface(0.96))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(RexTheme.hairline(0.6), lineWidth: 0.8)
+        )
+        .shadow(color: Color.black.opacity(0.1), radius: 12, x: 0, y: 4)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 10)
+    }
+
+    // MARK: 底部环境标签胶囊
+
+    private var envTabCapsule: some View {
+        Menu {
+            ForEach(envStore.environments) { env in
+                Button {
+                    envStore.activate(env.id)
+                } label: {
+                    if env.id == envStore.activeID {
+                        Label(env.name, systemImage: "checkmark")
+                    } else {
+                        Text(env.name)
+                    }
+                }
+            }
+        } label: {
+            Text(envStore.active.name)
+                .font(.rex(13, .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+                .padding(.horizontal, 18)
+                .frame(height: 36)
+                .background(Capsule().fill(RexTheme.surface(0.94)))
+                .overlay(Capsule().stroke(RexTheme.hairline(0.7), lineWidth: 0.8))
+                .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 3)
+        }
+    }
+
+    // MARK: 添加菜单
+
+    private var addMenuOverlay: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.opacity(0.12)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.15)) { showAddMenu = false }
+                }
+
+            VStack(spacing: 0) {
+                Button {
+                    withAnimation { showAddMenu = false }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        showProAlert = true
+                    }
+                } label: {
+                    HStack {
+                        Text("从当前环境复制")
+                            .font(.rex(14.5, .medium))
+                            .foregroundColor(RexTheme.textPrimary)
+                        Spacer()
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 46)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                RexDivider().padding(.leading, 14)
+
+                Button {
+                    withAnimation { showAddMenu = false }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        showNewSheet = true
+                    }
+                } label: {
+                    HStack {
+                        Text("新建环境")
+                            .font(.rex(14.5, .medium))
+                            .foregroundColor(RexTheme.textPrimary)
+                        Spacer()
+                        Image(systemName: "plus")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 46)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(width: 224)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(RexTheme.surface(0.97))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(RexTheme.hairline(0.6), lineWidth: 0.8)
+            )
+            .shadow(color: Color.black.opacity(0.14), radius: 16, x: 0, y: 6)
+            .padding(.top, 54)
+            .padding(.trailing, 14)
+        }
+        .transition(.opacity)
+    }
+
+    // MARK: Rex PRO 弹窗
+
+    private var proAlertOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.28)
+                .ignoresSafeArea()
+                .onTapGesture { showProAlert = false }
+
+            VStack(spacing: 0) {
+                Text("Rex PRO")
+                    .font(.rex(17, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .padding(.top, 20)
+                    .padding(.bottom, 8)
+
+                Text("免费版支持 1 个观影环境，升级 PRO 可创建或复制更多环境。")
+                    .font(.rex(13, .regular))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 18)
+
+                RexDivider()
+
+                HStack(spacing: 0) {
+                    Button {
+                        showProAlert = false
+                    } label: {
+                        Text("取消")
+                            .font(.rex(15, .medium))
+                            .foregroundColor(Color(hex: 0x2F6BFF))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                    }
+                    .buttonStyle(.plain)
+
+                    Rectangle()
+                        .fill(RexTheme.separator)
+                        .frame(width: 1, height: 46)
+
+                    Button {
+                        showProAlert = false
+                        showToast("Rex PRO 暂未开放")
+                    } label: {
+                        Text("查看 PRO")
+                            .font(.rex(15, .semibold))
+                            .foregroundColor(Color(hex: 0x2F6BFF))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(width: 286)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(RexTheme.surface(0.98))
+            )
+            .shadow(color: Color.black.opacity(0.18), radius: 24, x: 0, y: 10)
+        }
+        .transition(.opacity)
     }
 
     private func showToast(_ text: String) {
@@ -575,14 +1122,149 @@ struct EnvironmentView: View {
             withAnimation { if toast == text { toast = nil } }
         }
     }
+}
 
-    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(spacing: 0) { content() }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(RexTheme.surfaceStyle(0.7))
-            )
+// MARK: - 新建观影环境 Sheet
+
+struct RexNewEnvironmentSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let onCreate: (String) -> Void
+    @State private var name: String = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+
+            VStack(spacing: 18) {
+                ZStack {
+                    Text("新建观影环境")
+                        .font(.rex(16, .bold))
+                        .foregroundColor(RexTheme.textPrimary)
+                    HStack {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(RexTheme.textPrimary)
+                                .frame(width: 36, height: 36)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Button {
+                            onCreate(name)
+                            dismiss()
+                        } label: {
+                            Text("创建环境")
+                                .font(.rex(14, .semibold))
+                                .foregroundColor(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? RexTheme.textTertiary : Color(hex: 0x2F6BFF))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 14)
+
+                HStack(spacing: 8) {
+                    TextField("环境名称", text: $name)
+                        .font(.rex(15, .medium))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .focused($focused)
+                    if !name.isEmpty {
+                        Button {
+                            name = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 15))
+                                .foregroundColor(RexTheme.textTertiary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 46)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(RexTheme.surfaceStyle(0.7))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(RexTheme.hairline(0.7), lineWidth: 0.8)
+                )
+                .padding(.horizontal, 16)
+
+                Spacer(minLength: 0)
+            }
+        }
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                focused = true
+            }
+        }
+    }
+}
+
+// MARK: - 设置 / 清除 PIN 码 Sheet
+
+struct RexPinSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let onSave: (String) -> Void
+    @State private var pin: String = ""
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+
+            VStack(spacing: 16) {
+                ZStack {
+                    Text("PIN 码")
+                        .font(.rex(16, .bold))
+                        .foregroundColor(RexTheme.textPrimary)
+                    HStack {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(RexTheme.textPrimary)
+                                .frame(width: 36, height: 36)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Button {
+                            onSave(pin)
+                            dismiss()
+                        } label: {
+                            Text("保存")
+                                .font(.rex(14, .semibold))
+                                .foregroundColor(Color(hex: 0x2F6BFF))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 14)
+
+                TextField("输入 4 位数字 PIN（留空则清除）", text: $pin)
+                    .keyboardType(.numberPad)
+                    .font(.rex(15, .medium))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 46)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(RexTheme.surfaceStyle(0.7))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(RexTheme.hairline(0.7), lineWidth: 0.8)
+                    )
+                    .padding(.horizontal, 16)
+
+                Spacer(minLength: 0)
+            }
+        }
     }
 }

@@ -425,15 +425,16 @@ struct WatchlistView: View {
                     }
 
                     if items.isEmpty {
-                        RexActionEmptyCard(
-                            symbol: "bookmark",
-                            title: "待看列表为空",
-                            message: "在影片详情页点击「加入待看」，\n想看的影片都会收在这里",
-                            actionTitle: "去搜索影片"
-                        ) {
-                            router.push(.search)
+                        VStack(spacing: 12) {
+                            Image(systemName: "rectangle.stack")
+                                .font(.system(size: 28, weight: .medium))
+                                .foregroundColor(RexTheme.textSecondary)
+                            Text("长按节目卡片，添加到待看列表")
+                                .font(.rex(12.5, .regular))
+                                .foregroundColor(RexTheme.textSecondary)
                         }
-                        .padding(.top, 24)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 180)
                     } else {
                         Text("共 \(items.count) 部 · 已看 \(items.filter { historyStore.record(forMediaID: $0.id) != nil }.count) 部")
                             .font(.rex(12, .medium))
@@ -1136,6 +1137,9 @@ struct CalendarView: View {
         ZStack {
             RexPageBackground()
 
+            if followedItems.isEmpty {
+                calendarEmptyState
+            } else {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
                     RexNavHeader(title: "追剧日历")
@@ -1159,6 +1163,7 @@ struct CalendarView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
             }
+            }
 
             if let toast = toast {
                 VStack {
@@ -1170,6 +1175,47 @@ struct CalendarView: View {
         }
         .onAppear { syncSelectedDay() }
         .onChange(of: weekOffset) { _ in syncSelectedDay() }
+    }
+
+    private var calendarEmptyState: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                router.pop()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("我的")
+                        .font(.rex(14.5, .medium))
+                }
+                .foregroundColor(RexTheme.textPrimary)
+                .frame(height: 36)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+            }
+            .buttonStyle(.plain)
+
+            Text("日历")
+                .font(.rex(30, .bold))
+                .foregroundColor(RexTheme.textPrimary)
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
+
+            Spacer()
+
+            VStack(spacing: 12) {
+                Image(systemName: "calendar")
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                Text("有在看或待看的剧集后可以看到追剧日历")
+                    .font(.rex(12.5, .regular))
+                    .foregroundColor(RexTheme.textSecondary)
+            }
+            .frame(maxWidth: .infinity)
+
+            Spacer()
+            Spacer()
+        }
     }
 
     private func syncSelectedDay() {
