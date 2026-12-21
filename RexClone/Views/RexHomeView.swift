@@ -160,7 +160,7 @@ struct RexHomeView: View {
         switch module.kind {
         case .banner:
             RexHomeBannerView(
-                height: min(screenHeight * 0.82, 720),
+                height: min(screenHeight * 0.45, 400),
                 editing: editing,
                 onSettings: { showBannerSheet = true }
             )
@@ -1145,10 +1145,9 @@ struct RexHomeEmptyRow: View {
 struct RexHomeBannerView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var heroStore = RexDiscoverHeroStore.shared
-    @AppStorage("rex.discover.hero.trailerAutoplay.v1") private var trailerAutoplay: Bool = true
+    @Environment(\.colorScheme) private var colorScheme
     @State private var heroIndex: Int = 0
-    @State private var activeTrailer: RexHeroTrailer?
-    @State private var trailerReady = false
+    @State private var logoURL: String?
 
     let height: CGFloat
     var editing: Bool = false
@@ -1164,85 +1163,23 @@ struct RexHomeBannerView: View {
         return list[min(max(heroIndex, 0), list.count - 1)]
     }
 
-    private var rotationTaskKey: String {
-        "\(heroes.count)|\(trailerAutoplay)|\(activeTrailer?.id ?? "none")"
-    }
-
-    private var trailerTaskKey: String {
-        "\(currentHero.id)|\(trailerAutoplay)"
-    }
-
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color(hex: 0x0D0C14)
-            RexHeroSlideBackdrop(slide: currentHero)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .id(currentHero.id)
-                .transition(.opacity)
-            if let trailer = activeTrailer {
-                RexHeroTrailerView(
-                    trailer: trailer,
-                    onReady: { trailerReady = true },
-                    onFailure: { dismissTrailer(trailer) }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .id(trailer.id)
-                .transition(.opacity)
-            }
-            LinearGradient(
-                colors: [
-                    Color.black.opacity(0.35),
-                    Color.black.opacity(0.1),
-                    Color.black.opacity(0.62),
-                    Color(hex: 0x0F1614).opacity(0.98)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            RadialGradient(
-                colors: [Color(hex: 0x35553F).opacity(0.55), Color.clear],
-                center: .bottom,
-                startRadius: 40,
-                endRadius: height * 0.7
-            )
-
-            VStack(spacing: 14) {
-                Spacer(minLength: 0)
-                heroInfo
-                    .padding(.horizontal, 22)
-                pageDots
-            }
-            .padding(.bottom, 22)
-
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                LinearGradient(
-                    colors: [Color.clear, Color(hex: 0xF7F5FC)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 40)
-            }
-            .allowsHitTesting(false)
-
+        ZStack(alignment: .top) {
+            backdrop
+            content
             if editing, let onSettings = onSettings {
-                VStack {
-                    HStack {
-                        Spacer()
-                        Button(action: onSettings) {
-                            Image(systemName: "gearshape.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(.white)
-                                .frame(width: 36, height: 36)
-                                .background(Circle().fill(Color.black.opacity(0.45)))
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.trailing, 16)
-                        .padding(.top, 54)
-                    }
+                HStack {
                     Spacer()
+                    Button(action: onSettings) {
+                        Image(systemName: "gearshape.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(Color.black.opacity(0.45)))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 16)
+                    .padding(.top, 54)
                 }
             }
         }
@@ -1271,65 +1208,133 @@ struct RexHomeBannerView: View {
         .task {
             await heroStore.load()
         }
-        .task(id: rotationTaskKey) {
-            let count = heroes.count
-            guard count > 1 else { return }
-            while !Task.isCancelled {
-                let interval: UInt64 = activeTrailer != nil ? 14_000_000_000 : (trailerAutoplay ? 8_000_000_000 : 6_000_000_000)
-                try? await Task.sleep(nanoseconds: interval)
-                if Task.isCancelled { break }
-                await MainActor.run {
-                    let currentCount = heroes.count
-                    guard currentCount > 1 else { return }
-                    withAnimation(.easeInOut(duration: 0.5)) {
-                        heroIndex = (min(max(heroIndex, 0), currentCount - 1) + 1) % currentCount
-                    }
-                }
-            }
+        .task(id: currentHero.id) {
+            await loadLogo()
         }
-        .task(id: trailerTaskKey) {
-            await loadTrailerForCurrentSlide()
+        .task(id: heroes.count) {
+            await rotate()
         }
         .onChange(of: heroes.count) { newCount in
             if newCount > 0 && heroIndex >= newCount { heroIndex = 0 }
         }
     }
 
-    private var heroInfo: some View {
-        VStack(spacing: 14) {
-            Text(currentHero.title)
-                .font(.system(size: 44, weight: .heavy, design: .rounded))
-                .foregroundColor(.white)
-                .shadow(color: Color(hex: 0x8FE3B0).opacity(0.55), radius: 14, x: 0, y: 0)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(0.6)
+    // MARK: 背景（全宽大图 + 压暗 + 下缘渐隐到页面背景）
 
-            Text(currentHero.metaLine)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(.white.opacity(0.9))
+    private var backdrop: some View {
+        let imageHeight = height * 0.78
+        return ZStack(alignment: .top) {
+            RexHeroSlideBackdrop(slide: currentHero)
+                .frame(maxWidth: .infinity)
+                .frame(height: imageHeight)
+                .clipped()
+                .id(currentHero.id)
+                .transition(.opacity)
+            // 压暗层：浅色外观下压得更重，保证白色文字在亮色大图上也能读清
+            LinearGradient(
+                stops: [
+                    .init(color: Color.black.opacity(colorScheme == .dark ? 0.08 : 0.14), location: 0),
+                    .init(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.34), location: 0.5),
+                    .init(color: Color.black.opacity(colorScheme == .dark ? 0.46 : 0.52), location: 0.82),
+                    .init(color: Color.black.opacity(colorScheme == .dark ? 0.30 : 0.36), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(maxWidth: .infinity)
+            .frame(height: imageHeight)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: imageHeight, alignment: .top)
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: 0.68),
+                    .init(color: .clear, location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: height, alignment: .top)
+        .allowsHitTesting(false)
+    }
 
+    // MARK: 信息区（居中：标题 Logo → 类型/日期 → 简介 → 评分 → 圆点）
+
+    private var content: some View {
+        VStack(spacing: 0) {
+            Spacer().frame(height: height * 0.45)
+            titleView
+                .frame(height: 58)
+            Text(metaText)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white.opacity(0.95))
+                .shadow(color: .black.opacity(0.35), radius: 4, x: 0, y: 1)
+                .lineLimit(1)
+                .padding(.top, 6)
             Text(currentHero.overview)
-                .font(.system(size: 13.5, weight: .regular))
+                .font(.system(size: 12.5, weight: .regular))
                 .foregroundColor(.white.opacity(0.88))
                 .multilineTextAlignment(.center)
-                .lineSpacing(4)
-                .lineLimit(3)
-                .padding(.horizontal, 4)
+                .lineSpacing(3)
+                .lineLimit(2)
+                .shadow(color: .black.opacity(0.35), radius: 4, x: 0, y: 1)
+                .padding(.horizontal, 28)
+                .padding(.top, 8)
+            ratingsRow
+                .padding(.top, 10)
+            pageDots
+                .padding(.top, 14)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity)
+    }
 
-            HStack(spacing: 12) {
-                ForEach(currentHero.ratings) { r in
-                    HStack(spacing: 4) {
-                        Text(r.source)
-                            .font(.system(size: 10, weight: .heavy))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1.5)
-                            .background(RoundedRectangle(cornerRadius: 3, style: .continuous).fill(sourceColor(r.source)))
-                        Text(r.value)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundColor(.white)
-                    }
+    @ViewBuilder
+    private var titleView: some View {
+        if let url = logoURL, !url.isEmpty {
+            RexHomeLogoImage(urlString: url)
+                .padding(.horizontal, 30)
+        } else {
+            Text(currentHero.title)
+                .font(.system(size: 30, weight: .heavy, design: .rounded))
+                .foregroundColor(.white)
+                .shadow(color: .black.opacity(0.35), radius: 8, x: 0, y: 2)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.55)
+                .padding(.horizontal, 26)
+        }
+    }
+
+    private var metaText: String {
+        if let item = currentHero.tmdbItem {
+            let genres = item.genreNames.prefix(2).joined(separator: " ")
+            let date = item.dateText.isEmpty ? item.year : item.dateText
+            let line = [genres, date].filter { !$0.isEmpty }.joined(separator: " ")
+            if !line.isEmpty { return line }
+        }
+        return currentHero.metaLine
+            .replacingOccurrences(of: " · ", with: " ")
+            .replacingOccurrences(of: " / ", with: " ")
+    }
+
+    private var ratingsRow: some View {
+        HStack(spacing: 12) {
+            ForEach(currentHero.ratings) { r in
+                HStack(spacing: 4) {
+                    Text(r.source)
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1.5)
+                        .background(RoundedRectangle(cornerRadius: 3, style: .continuous).fill(sourceColor(r.source)))
+                    Text(r.value)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white)
                 }
             }
         }
@@ -1352,8 +1357,8 @@ struct RexHomeBannerView: View {
                     withAnimation(.easeInOut(duration: 0.3)) { heroIndex = idx }
                 } label: {
                     Circle()
-                        .fill(idx == heroIndex ? Color.white : Color.white.opacity(0.38))
-                        .frame(width: 7, height: 7)
+                        .fill(idx == heroIndex ? RexTheme.textPrimary.opacity(0.9) : RexTheme.textSecondary.opacity(0.4))
+                        .frame(width: 6.5, height: 6.5)
                 }
                 .buttonStyle(.plain)
             }
@@ -1361,33 +1366,29 @@ struct RexHomeBannerView: View {
     }
 
     @MainActor
-    private func loadTrailerForCurrentSlide() async {
-        withAnimation(.easeInOut(duration: 0.35)) {
-            activeTrailer = nil
-            trailerReady = false
-        }
-        guard trailerAutoplay else { return }
-        guard let item = currentHero.tmdbItem else { return }
+    private func loadLogo() async {
+        logoURL = nil
+        guard let item = currentHero.tmdbItem, RexTMDBConfig.isConfigured else { return }
         let slideID = currentHero.id
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        if Task.isCancelled { return }
-        guard let trailer = await RexTMDBService.bestTrailer(mediaType: item.mediaType, id: item.tmdbID) else { return }
-        if Task.isCancelled { return }
-        guard currentHero.id == slideID, trailerAutoplay else { return }
-        withAnimation(.easeInOut(duration: 0.55)) {
-            trailerReady = false
-            activeTrailer = trailer
-        }
-        try? await Task.sleep(nanoseconds: 12_000_000_000)
-        if Task.isCancelled { return }
-        if activeTrailer?.id == trailer.id && !trailerReady {
-            withAnimation(.easeInOut(duration: 0.4)) { activeTrailer = nil }
-        }
+        let url = await RexTMDBService.logoURL(mediaType: item.mediaType, id: item.tmdbID)
+        guard !Task.isCancelled, currentHero.id == slideID else { return }
+        logoURL = url
     }
 
-    private func dismissTrailer(_ trailer: RexHeroTrailer) {
-        guard activeTrailer?.id == trailer.id else { return }
-        withAnimation(.easeInOut(duration: 0.35)) { activeTrailer = nil }
+    private func rotate() async {
+        let count = heroes.count
+        guard count > 1 else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            if Task.isCancelled { break }
+            await MainActor.run {
+                let currentCount = heroes.count
+                guard currentCount > 1 else { return }
+                withAnimation(.easeInOut(duration: 0.5)) {
+                    heroIndex = (min(max(heroIndex, 0), currentCount - 1) + 1) % currentCount
+                }
+            }
+        }
     }
 
     private func openHero(_ slide: RexHeroSlide) {
@@ -1395,6 +1396,29 @@ struct RexHomeBannerView: View {
             router.push(.detail(id))
         } else if let item = slide.tmdbItem {
             router.push(.tmdbDetail(item))
+        }
+    }
+}
+
+/// 标题 Logo（透明 PNG），加载完成后按比例居中展示
+struct RexHomeLogoImage: View {
+    let urlString: String
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image = image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Color.clear
+            }
+        }
+        .task(id: urlString) {
+            let loaded = await RexRemoteImageCache.shared.load(urlString, maxPixel: 800)
+            guard !Task.isCancelled else { return }
+            image = loaded
         }
     }
 }

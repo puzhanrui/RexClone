@@ -1052,6 +1052,33 @@ enum RexTMDBService {
 
     // MARK: 图片
 
+    /// 拉取影片/剧集的标题 Logo（透明 PNG），优先简体中文，其次英文，再其次无字版本；失败返回 nil 由界面回退为文字标题
+    static func logoURL(mediaType: String, id: Int) async -> String? {
+        guard RexTMDBConfig.isConfigured else { return nil }
+        guard let data = try? await request(path: "/3/\(mediaType)/\(id)/images", query: [
+            URLQueryItem(name: "include_image_language", value: "zh,en,null")
+        ]) else { return nil }
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let logos = obj["logos"] as? [[String: Any]] else { return nil }
+        func rank(_ entry: [String: Any]) -> Double {
+            let lang = entry["iso_639_1"] as? String ?? ""
+            let base: Double
+            switch lang {
+            case "zh": base = 300
+            case "en": base = 200
+            case "": base = 100
+            default: base = 0
+            }
+            let vote = entry["vote_average"] as? Double ?? 0
+            return base + vote
+        }
+        let best = logos
+            .filter { ($0["file_path"] as? String)?.isEmpty == false }
+            .max { rank($0) < rank($1) }
+        guard let path = best?["file_path"] as? String else { return nil }
+        return imageURL(path: path, size: "w500")
+    }
+
     /// 组装 TMDB 图片地址（封面 w500、背景 w1280）；开启「通过代理加载图片」后改走 wsrv.nl 图片代理
     static func imageURL(path: String?, size: String = "w500") -> String? {
         guard let raw = path?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
