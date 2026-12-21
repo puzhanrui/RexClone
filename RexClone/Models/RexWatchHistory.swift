@@ -293,13 +293,6 @@ final class RexWatchHistoryStore: ObservableObject {
         if changed { persist() }
     }
 
-    /// 标记为已观看（继续观看长按菜单）
-    func markWatched(_ id: String) {
-        guard let idx = records.firstIndex(where: { $0.id == id }) else { return }
-        records[idx].position = max(records[idx].duration, records[idx].position)
-        persist()
-    }
-
     func remove(_ id: String) {
         records.removeAll { $0.id == id }
         persist()
