@@ -86,6 +86,13 @@ final class CatSourcePanOrderStore: ObservableObject {
         order.swapAt(index, index + 1)
     }
 
+    /// 拖拽排序：把 from 位置的资源标签移动到 to 位置
+    func move(from: Int, to: Int) {
+        guard order.indices.contains(from), order.indices.contains(to), from != to else { return }
+        let category = order.remove(at: from)
+        order.insert(category, at: to)
+    }
+
     func reset() {
         order = CatSourcePanCategory.allCases
     }

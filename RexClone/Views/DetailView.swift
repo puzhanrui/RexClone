@@ -1318,32 +1318,35 @@ struct DetailView: View {
     }
 
     private var panChipRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                panChip(title: "全部", count: panItems.count, active: playResourcePan == nil) {
-                    playResourcePan = nil
-                }
-                ForEach(availablePanCategories) { pan in
-                    let count = panItems.filter { $0.panCategory == pan }.count
-                    panChip(title: pan.rawValue, count: count, active: playResourcePan == pan) {
-                        playResourcePan = pan
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    panChip(title: "全部", count: panItems.count, active: playResourcePan == nil) {
+                        playResourcePan = nil
                     }
-                    .onLongPressGesture(minimumDuration: 0.45) {
-                        detailSheet = .panOrder
+                    ForEach(availablePanCategories) { pan in
+                        let count = panItems.filter { $0.panCategory == pan }.count
+                        panChip(title: pan.rawValue, count: count, active: playResourcePan == pan) {
+                            playResourcePan = pan
+                        }
                     }
                 }
-                Button {
-                    detailSheet = .panOrder
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(RexTheme.textSecondary)
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(RexTheme.surfaceStyle(0.26)))
-                }
-                .buttonStyle(.plain)
-                Spacer(minLength: 0)
             }
+            Button {
+                detailSheet = .panOrder
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("排序")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundColor(RexTheme.textSecondary)
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .background(Capsule().fill(RexTheme.surface(0.26)))
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -1363,6 +1366,9 @@ struct DetailView: View {
             .frame(height: 34)
             .background(
                 Capsule().fill(active ? RexTheme.surface(0.55) : RexTheme.surface(0.26))
+            )
+            .overlay(
+                Capsule().stroke(RexTheme.hairline(0.9), lineWidth: 0.8).opacity(active ? 1 : 0)
             )
         }
         .buttonStyle(.plain)

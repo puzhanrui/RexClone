@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import UniformTypeIdentifiers
 
 // MARK: - 播放资源列表（半屏弹出，列出当前清晰度下全部来源/网盘的资源）
 
@@ -754,6 +755,7 @@ struct CatSourceEpisodeSheet: View {
 struct PanOrderSheet: View {
     @ObservedObject private var store = CatSourcePanOrderStore.shared
     @Environment(\.presentationMode) private var presentationMode
+    @State private var dragging: CatSourcePanCategory?
 
     var body: some View {
         ZStack {
@@ -766,7 +768,7 @@ struct PanOrderSheet: View {
                             .font(.rex(19, .bold))
                             .foregroundColor(RexTheme.textPrimary)
                             .lineLimit(1)
-                        Text("调整详情页播放资源的网盘标签顺序，自动保存")
+                        Text("拖动标签调整顺序，自动保存")
                             .font(.rex(12, .medium))
                             .foregroundColor(RexTheme.textSecondary)
                             .lineLimit(1)
@@ -815,36 +817,17 @@ struct PanOrderSheet: View {
 
     private func orderRow(index: Int, category: CatSourcePanCategory) -> some View {
         HStack(spacing: 10) {
-            Text("\(index + 1)")
-                .font(.system(size: 11.5, weight: .semibold))
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundColor(RexTheme.textTertiary)
-                .frame(width: 20, alignment: .leading)
+                .frame(width: 20)
             Text(category.rawValue)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(RexTheme.textPrimary)
             Spacer(minLength: 0)
-            Button {
-                withAnimation(.easeInOut(duration: 0.15)) { store.moveUp(category) }
-            } label: {
-                Image(systemName: "chevron.up")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(index == 0 ? RexTheme.textTertiary.opacity(0.4) : RexTheme.textPrimary.opacity(0.8))
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(RexTheme.surfaceStyle(0.34)))
-            }
-            .buttonStyle(.plain)
-            .disabled(index == 0)
-            Button {
-                withAnimation(.easeInOut(duration: 0.15)) { store.moveDown(category) }
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(index == store.order.count - 1 ? RexTheme.textTertiary.opacity(0.4) : RexTheme.textPrimary.opacity(0.8))
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(RexTheme.surfaceStyle(0.34)))
-            }
-            .buttonStyle(.plain)
-            .disabled(index == store.order.count - 1)
+            Text("\(index + 1)")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(RexTheme.textTertiary)
         }
         .padding(.horizontal, 14)
         .frame(height: 48)
@@ -856,6 +839,36 @@ struct PanOrderSheet: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(RexTheme.hairline(0.42), lineWidth: 1)
         )
+        .opacity(dragging == category ? 0.45 : 1)
+        .onDrag {
+            dragging = category
+            return NSItemProvider(object: category.rawValue as NSString)
+        }
+        .onDrop(of: [UTType.text], delegate: PanOrderDropDelegate(item: category, store: store, dragging: $dragging))
+    }
+}
+
+private struct PanOrderDropDelegate: DropDelegate {
+    let item: CatSourcePanCategory
+    let store: CatSourcePanOrderStore
+    @Binding var dragging: CatSourcePanCategory?
+
+    func dropEntered(info: DropInfo) {
+        guard let from = dragging, from != item,
+              let fromIndex = store.order.firstIndex(of: from),
+              let toIndex = store.order.firstIndex(of: item) else { return }
+        withAnimation(.easeInOut(duration: 0.15)) {
+            store.move(from: fromIndex, to: toIndex)
+        }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
     }
 }
 

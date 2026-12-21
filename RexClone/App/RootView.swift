@@ -83,6 +83,7 @@ struct RootView: View {
     @ObservedObject private var discoverStore = RexDiscoverStore.shared
     @AppStorage(RexAppearance.storageKey) private var appearanceRaw = RexAppearance.light.rawValue
     @Environment(\.colorScheme) private var systemColorScheme
+    @State private var dragOffset: CGFloat = 0
 
     private var appearance: RexAppearance {
         RexAppearance(rawValue: appearanceRaw) ?? .light
@@ -113,12 +114,18 @@ struct RootView: View {
                 if let route = router.route {
                     routeView(route)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
+                        .offset(x: dragOffset)
+                        .gesture(swipeBackGesture)
                 } else {
                     tabView(router.tab)
                         .transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.easeInOut(duration: 0.22), value: router.stack)
+            .onChange(of: router.route) { _ in
+                dragOffset = 0
+            }
 
             if router.route == nil {
                 VStack(spacing: 0) {
@@ -171,6 +178,35 @@ struct RootView: View {
         case .rex: RexHomeFeedView()
         case .tmdb: RexTMDBFeedView()
         }
+    }
+
+    /// 播放器页面有自己的手势，不叠加右滑返回；其余 push 页面统一支持从左边缘右滑返回
+    private var canSwipeBack: Bool {
+        guard router.canPop else { return false }
+        switch router.route {
+        case .player, .playerWithHeaders, .playerSeries, .playerSpec: return false
+        default: return true
+        }
+    }
+
+    private var swipeBackGesture: some Gesture {
+        DragGesture(minimumDistance: 20, coordinateSpace: .local)
+            .onChanged { value in
+                guard canSwipeBack,
+                      value.startLocation.x < 90,
+                      value.translation.width > 0,
+                      abs(value.translation.height) < 90 else { return }
+                dragOffset = min(value.translation.width, 340)
+            }
+            .onEnded { value in
+                guard dragOffset > 0 else { return }
+                let shouldPop = value.translation.width > 64
+                    && value.translation.width > abs(value.translation.height) * 1.2
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    if shouldPop { router.pop() }
+                    dragOffset = 0
+                }
+            }
     }
 
     private var accessorySymbol: String {
