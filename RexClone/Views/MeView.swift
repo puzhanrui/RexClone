@@ -163,7 +163,6 @@ struct MeView: View {
         case .subscriptions: return subscriptionStore.subscriptions.isEmpty
         case .downloads: return downloadManager.visibleTasks.isEmpty
         case .watching: return watchingRecords.isEmpty
-        case .trend1, .trend2: return last7Seconds().reduce(0, +) < 1
         default: return false
         }
     }
@@ -1319,6 +1318,7 @@ struct RexMyManageSheet: View {
 
     @State private var working: [RexMyModuleConfig] = []
     @State private var draggingID: String?
+    @State private var loaded = false
 
     var body: some View {
         ZStack {
@@ -1337,7 +1337,7 @@ struct RexMyManageSheet: View {
                     .padding(.top, 6)
                 }
 
-                Text("关闭的模块不在「我的」页显示。在看、订阅、下载与分类走势没有内容时也不显示。")
+                Text("关闭的模块不在「我的」页显示。在看、订阅与下载没有内容时也不显示。")
                     .font(.rex(11, .regular))
                     .foregroundColor(RexTheme.textSecondary)
                     .multilineTextAlignment(.leading)
@@ -1349,10 +1349,17 @@ struct RexMyManageSheet: View {
         }
         .onAppear {
             working = configStore.modules
+            loaded = true
         }
-        .onChange(of: working) { newValue in
-            configStore.replace(newValue)
+        .onDisappear {
+            commit()
         }
+    }
+
+    /// 只在关闭面板时一次性写回，避免拨动开关、拖动排序时反复重绘整页导致卡顿
+    private func commit() {
+        guard loaded else { return }
+        configStore.replace(working)
     }
 
     private var header: some View {
@@ -1363,6 +1370,7 @@ struct RexMyManageSheet: View {
 
             HStack {
                 Button {
+                    commit()
                     dismiss()
                 } label: {
                     Image(systemName: "xmark")

@@ -87,6 +87,7 @@ final class RexMyConfigStore: ObservableObject {
         for def in Self.defaults where !merged.contains(where: { $0.id == def.id }) {
             merged.append(def)
         }
+        guard merged != modules else { return }
         modules = merged
         persist()
     }
