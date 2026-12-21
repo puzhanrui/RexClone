@@ -245,7 +245,7 @@ struct RexHomeView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(RexPressStyle())
-            .contextMenu { continueMenu(rec) } preview: {
+            .modifier(RexHomeContextPreview(menu: continueMenu(rec)) {
                 VStack(spacing: 8) {
                     RexHomeContinueCard(record: rec)
                     Text(rec.episodeBadge.isEmpty ? rec.title : "\(rec.title) · \(rec.episodeBadge)")
@@ -255,7 +255,7 @@ struct RexHomeView: View {
                 .padding(14)
                 .frame(width: 330)
                 .background(Color.white)
-            }
+            })
 
             HStack(alignment: .top, spacing: 6) {
                 VStack(alignment: .leading, spacing: 2) {

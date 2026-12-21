@@ -147,7 +147,7 @@ struct RexHomeContinueActions {
 
     @MainActor
     static func openDetail(_ record: RexWatchRecord, router: RexRouter) {
-        if let id = record.mediaID, RexCatalog.item(id: id) != nil {
+        if let id = record.mediaID, RexCatalog.all.contains(where: { $0.id == id }) {
             router.push(.detail(id))
             return
         }
@@ -200,19 +200,17 @@ struct RexHomeContinuePage: View {
                                 RexHomeContinueCard(record: rec)
                             }
                             .buttonStyle(RexPressStyle())
-                            .contextMenu {
-                                continueMenu(rec)
-                            } preview: {
+                            .modifier(RexHomeContextPreview(menu: continueMenu(rec)) {
                                 VStack(spacing: 10) {
                                     RexHomeContinueCard(record: rec)
-                                    Text(record.episodeBadge.isEmpty ? record.title : "\(record.title) · \(record.episodeBadge)")
+                                    Text(rec.episodeBadge.isEmpty ? rec.title : "\(rec.title) · \(rec.episodeBadge)")
                                         .font(.system(size: 13, weight: .semibold))
                                         .foregroundColor(RexTheme.textPrimary)
                                 }
                                 .padding(14)
                                 .frame(width: 330)
                                 .background(Color.white)
-                            }
+                            })
                         }
                     }
                     Spacer(minLength: 100)
@@ -538,5 +536,26 @@ struct RexHomePersonPage: View {
             .foregroundColor(RexTheme.textSecondary)
         }
         .padding(.top, 6)
+    }
+}
+
+// MARK: - 长按菜单 + 预览（iOS 16+ 才有 preview，iOS 15 回退为普通长按菜单）
+
+struct RexHomeContextPreview<Menu: View, Preview: View>: ViewModifier {
+    let menu: Menu
+    let preview: Preview
+
+    init(menu: Menu, @ViewBuilder preview: () -> Preview) {
+        self.menu = menu
+        self.preview = preview()
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.contextMenu { menu } preview: { preview }
+        } else {
+            content.contextMenu { menu }
+        }
     }
 }
