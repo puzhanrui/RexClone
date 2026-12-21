@@ -4,14 +4,7 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var resourceStore = RexResourceStore.shared
-    @ObservedObject private var subscriptionStore = RexSubscriptionStore.shared
     @State private var isEditing = false
-    @State private var showSortSheet = false
-
-    private var enabledWidgets: [RexSubscriptionWidget] {
-        let enabled = subscriptionStore.allWidgets.map { $0.widget }.filter { subscriptionStore.isEnabled($0) }
-        return subscriptionStore.orderedWidgets(enabled)
-    }
 
     var body: some View {
         ZStack {
@@ -56,139 +49,13 @@ struct LibraryView: View {
                         }
                     }
 
-                    moduleSection
+                    RexLibraryModulesSection()
 
                     Spacer(minLength: 120)
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
             }
-        }
-        .sheet(isPresented: $showSortSheet) {
-            ModuleSortSheet(widgets: enabledWidgets)
-        }
-    }
-
-    @ViewBuilder
-    private var moduleSection: some View {
-        if !enabledWidgets.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Text("模块")
-                        .font(.rex(17, .bold))
-                        .foregroundColor(RexTheme.textPrimary)
-                    Button {
-                        showSortSheet = true
-                    } label: {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(RexTheme.textSecondary)
-                            .frame(width: 26, height: 26)
-                            .background(Circle().fill(RexTheme.surfaceStyle(0.55)))
-                    }
-                    .buttonStyle(.plain)
-                    Spacer()
-                    Button {
-                        router.push(.subscriptions)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "gearshape")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text("管理")
-                                .font(.rex(12.5, .semibold))
-                        }
-                        .foregroundColor(RexTheme.accent)
-                        .padding(.horizontal, 10)
-                        .frame(height: 28)
-                        .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.top, 4)
-
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(Array(enabledWidgets.enumerated()), id: \.element.id) { index, widget in
-                        Button {
-                            openModuleEntry(widget)
-                        } label: {
-                            moduleCard(widget, index: index)
-                        }
-                        .buttonStyle(RexPressStyle())
-                    }
-                }
-            }
-        }
-    }
-
-    /// 模块卡片：按 Rex 资源库的纵向卡片样式（左上图标、右上角标、标题、副标题、版本号）。
-    private func moduleCard(_ widget: RexSubscriptionWidget, index: Int) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top) {
-                RexWidgetIcon(widget: widget)
-                    .frame(width: 40, height: 40)
-                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                Spacer(minLength: 4)
-                Text("\(index + 1)")
-                    .font(.rex(11, .semibold))
-                    .foregroundColor(RexTheme.textSecondary)
-                    .frame(width: 22, height: 22)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(RexTheme.surface(0.38))
-                    )
-            }
-            Spacer(minLength: 10)
-            Text(widget.title.isEmpty ? widget.id : widget.title)
-                .font(.rex(14.5, .bold))
-                .foregroundColor(RexTheme.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
-                .multilineTextAlignment(.leading)
-            Text(widgetSummaryLine(widget))
-                .font(.rex(11.5, .regular))
-                .foregroundColor(RexTheme.textSecondary)
-                .lineLimit(1)
-                .padding(.top, 3)
-            Text(widgetVersionLine(widget))
-                .font(.rex(10.5, .regular))
-                .foregroundColor(RexTheme.textTertiary)
-                .lineLimit(1)
-                .padding(.top, 2)
-        }
-        .padding(13)
-        .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(RexTheme.surfaceStyle(0.82))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
-        )
-        .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 4)
-    }
-
-    private func widgetSummaryLine(_ widget: RexSubscriptionWidget) -> String {
-        if CatSourceResolver.looksLikeCatSourceURL(widget.url) { return "猫源 · 点击进入设置" }
-        if !widget.summary.isEmpty { return widget.summary }
-        if !widget.author.isEmpty { return widget.author }
-        return "模块"
-    }
-
-    /// 第三行固定占位，保证同排卡片等高。
-    private func widgetVersionLine(_ widget: RexSubscriptionWidget) -> String {
-        if !widget.version.isEmpty { return "v\(widget.version)" }
-        if !widget.author.isEmpty { return widget.author }
-        return " "
-    }
-
-    /// 模块卡片：猫源条目（唐三 / 豆儿）直接进入猫源详情页，其余进入模块详情页。
-    private func openModuleEntry(_ widget: RexSubscriptionWidget) {
-        let title = widget.title.isEmpty ? widget.id : widget.title
-        if let resource = CatSourceResolver.catSourceResource(forURL: widget.url, title: title) {
-            router.push(.catSourceDetail(resource))
-        } else {
-            router.push(.widgetDetail(widget.url))
         }
     }
 
@@ -293,13 +160,12 @@ struct LibraryView: View {
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(RexTheme.surfaceStyle(0.82))
+                .fill(RexTheme.surfaceStyle(0.9))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
         )
-        .shadow(color: Color.black.opacity(0.05), radius: 10, x: 0, y: 4)
     }
 
     private func statusColor(_ status: CatSourceStatus) -> Color {
@@ -312,16 +178,182 @@ struct LibraryView: View {
     }
 }
 
+// MARK: - 资源库模块分区
+
+/// 资源库「模块」分区：单独观察订阅 store，模块元数据批量加载时不会重绘整个资源库页面；
+/// 标题旁的折叠按钮与搜索页一致，可一键收起/展开模块网格。
+private struct RexLibraryModulesSection: View {
+    @EnvironmentObject private var router: RexRouter
+    @ObservedObject private var store = RexSubscriptionStore.shared
+    @AppStorage("rex.library.modules.collapsed.v1") private var collapsed = false
+    @State private var showSortSheet = false
+
+    private var enabledWidgets: [RexSubscriptionWidget] {
+        let enabled = store.allWidgets.map { $0.widget }.filter { store.isEnabled($0) }
+        return store.orderedWidgets(enabled)
+    }
+
+    var body: some View {
+        content(widgets: enabledWidgets)
+    }
+
+    @ViewBuilder
+    private func content(widgets: [RexSubscriptionWidget]) -> some View {
+        if !widgets.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 4) {
+                    Text("模块")
+                        .font(.rex(17, .bold))
+                        .foregroundColor(RexTheme.textPrimary)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { collapsed.toggle() }
+                    } label: {
+                        Image(systemName: collapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(RexTheme.textPrimary.opacity(0.82))
+                            .frame(width: 30, height: 30)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(collapsed ? "展开模块" : "折叠模块")
+                    Button {
+                        showSortSheet = true
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(RexTheme.surfaceStyle(0.55)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("模块排序")
+                    Spacer(minLength: 6)
+                    if collapsed {
+                        Text("\(widgets.count) 个模块")
+                            .font(.rex(12, .medium))
+                            .foregroundColor(RexTheme.textTertiary)
+                    }
+                    Button {
+                        router.push(.subscriptions)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("管理")
+                                .font(.rex(12.5, .semibold))
+                        }
+                        .foregroundColor(RexTheme.accent)
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 4)
+
+                if !collapsed {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                        ForEach(Array(widgets.enumerated()), id: \.element.id) { index, widget in
+                            Button {
+                                openModuleEntry(widget)
+                            } label: {
+                                moduleCard(widget, index: index)
+                            }
+                            .buttonStyle(RexPressStyle())
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showSortSheet) {
+                ModuleSortSheet(widgets: widgets)
+            }
+        }
+    }
+
+    /// 模块卡片：按 Rex 资源库的纵向卡片样式（左上图标、右上角标、标题、副标题、版本号）。
+    /// 滚动列表内不使用 shadow，避免离屏渲染导致滑动掉帧。
+    private func moduleCard(_ widget: RexSubscriptionWidget, index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top) {
+                RexWidgetIcon(widget: widget)
+                    .frame(width: 40, height: 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                Spacer(minLength: 4)
+                Text("\(index + 1)")
+                    .font(.rex(11, .semibold))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(RexTheme.surface(0.38))
+                    )
+            }
+            Spacer(minLength: 10)
+            Text(widget.title.isEmpty ? widget.id : widget.title)
+                .font(.rex(14.5, .bold))
+                .foregroundColor(RexTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+                .multilineTextAlignment(.leading)
+            Text(widgetSummaryLine(widget))
+                .font(.rex(11.5, .regular))
+                .foregroundColor(RexTheme.textSecondary)
+                .lineLimit(1)
+                .padding(.top, 3)
+            Text(widgetVersionLine(widget))
+                .font(.rex(10.5, .regular))
+                .foregroundColor(RexTheme.textTertiary)
+                .lineLimit(1)
+                .padding(.top, 2)
+        }
+        .padding(13)
+        .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(RexTheme.surfaceStyle(0.9))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
+        )
+    }
+
+    private func widgetSummaryLine(_ widget: RexSubscriptionWidget) -> String {
+        if CatSourceResolver.looksLikeCatSourceURL(widget.url) { return "猫源 · 点击进入设置" }
+        if !widget.summary.isEmpty { return widget.summary }
+        if !widget.author.isEmpty { return widget.author }
+        return "模块"
+    }
+
+    /// 第三行固定占位，保证同排卡片等高。
+    private func widgetVersionLine(_ widget: RexSubscriptionWidget) -> String {
+        if !widget.version.isEmpty { return "v\(widget.version)" }
+        if !widget.author.isEmpty { return widget.author }
+        return " "
+    }
+
+    /// 模块卡片：猫源条目（唐三 / 豆儿）直接进入猫源详情页，其余进入模块详情页。
+    private func openModuleEntry(_ widget: RexSubscriptionWidget) {
+        let title = widget.title.isEmpty ? widget.id : widget.title
+        if let resource = CatSourceResolver.catSourceResource(forURL: widget.url, title: title) {
+            router.push(.catSourceDetail(resource))
+        } else {
+            router.push(.widgetDetail(widget.url))
+        }
+    }
+}
+
 /// 模块图标：优先用模块脚本元数据（WidgetMetadata）里的 logo/icon，
 /// 没取到或为空时再回退到订阅清单里的 widget.icon。
+/// 不订阅整个订阅 store，避免元数据批量加载时所有图标一起重绘；图标按 240px 下采样解码。
 struct RexWidgetIcon: View {
     let widget: RexSubscriptionWidget
-    @ObservedObject private var store = RexSubscriptionStore.shared
     @State private var loadedURL: String?
 
     var body: some View {
-        RexRemoteImage(urlString: displayURL)
+        RexRemoteImage(urlString: displayURL, maxPixel: 240)
             .task(id: widget.url) {
+                let store = RexSubscriptionStore.shared
                 if let cached = store.metadataCache[widget.url] {
                     let url = cached.displayIconURL
                     if !url.isEmpty {
@@ -338,7 +370,7 @@ struct RexWidgetIcon: View {
 
     private var displayURL: String {
         if let loadedURL = loadedURL, !loadedURL.isEmpty { return loadedURL }
-        if let cached = store.metadataCache[widget.url] {
+        if let cached = RexSubscriptionStore.shared.metadataCache[widget.url] {
             let url = cached.displayIconURL
             if !url.isEmpty { return url }
         }
