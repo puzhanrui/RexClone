@@ -236,6 +236,22 @@ struct PlaybackSettingsView: View {
                         RexToggleRow(title: "服务器预处理", subtitle: "开启后，会优先使用服务器预先处理好的缩略图进行展示。", isOn: $serverPreprocess)
                     }
 
+                    RexSettingsSectionTitle(text: "弹幕")
+
+                    RexSettingsGroup {
+                        RexToggleRow(title: "启用弹幕", subtitle: "自动匹配并显示当前影片的弹幕，需要先在猫源配置中心配置弹幕接口。", isOn: bind(\.danmakuEnabled))
+                        RexDivider()
+                        RexSettingsPickerRow(title: "不透明度", options: RexPlayerSettings.danmakuOpacityTitles, selection: bind(\.danmakuOpacityIndex))
+                        RexDivider()
+                        RexSettingsPickerRow(title: "字号", options: RexPlayerSettings.danmakuFontTitles, selection: bind(\.danmakuFontIndex))
+                        RexDivider()
+                        RexSettingsPickerRow(title: "显示区域", options: RexPlayerSettings.danmakuAreaTitles, selection: bind(\.danmakuAreaIndex))
+                        RexDivider()
+                        RexSettingsPickerRow(title: "滚动速度", options: RexPlayerSettings.danmakuSpeedTitles, selection: bind(\.danmakuSpeedIndex))
+                    }
+
+                    RexSettingsNote(text: "弹幕接口在「猫源配置中心 → 弹幕服务」里配置，支持弹弹play 兼容接口；在接口地址后附带 appId、appSecret 参数即可自动签名调用官方接口。")
+
                     RexSettingsSectionTitle(text: "来源")
 
                     RexSettingsGroup {

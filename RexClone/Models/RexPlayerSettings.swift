@@ -210,4 +210,60 @@ final class RexPlayerSettings: ObservableObject {
         get { boolean("autoPiP", false) }
         set { store(newValue, "autoPiP") }
     }
+
+    // MARK: - 弹幕
+
+    /// 弹幕开关
+    var danmakuEnabled: Bool {
+        get { boolean("danmakuEnabled", true) }
+        set { store(newValue, "danmakuEnabled") }
+    }
+
+    static let danmakuOpacityTitles = ["40%", "60%", "80%", "100%"]
+    static let danmakuOpacityValues: [Double] = [0.4, 0.6, 0.8, 1.0]
+
+    var danmakuOpacityIndex: Int {
+        get { clamp(integer("danmakuOpacityIndex", 2), 0, 3) }
+        set { store(clamp(newValue, 0, 3), "danmakuOpacityIndex") }
+    }
+
+    var danmakuOpacity: Double {
+        RexPlayerSettings.danmakuOpacityValues[danmakuOpacityIndex]
+    }
+
+    static let danmakuFontTitles = ["小", "中", "大"]
+    static let danmakuFontValues: [CGFloat] = [12, 14, 17]
+
+    var danmakuFontIndex: Int {
+        get { clamp(integer("danmakuFontIndex", 1), 0, 2) }
+        set { store(clamp(newValue, 0, 2), "danmakuFontIndex") }
+    }
+
+    var danmakuFontSize: CGFloat {
+        RexPlayerSettings.danmakuFontValues[danmakuFontIndex]
+    }
+
+    static let danmakuAreaTitles = ["1/4 屏", "1/2 屏", "3/4 屏", "全屏"]
+    static let danmakuAreaValues: [Double] = [0.25, 0.5, 0.75, 1.0]
+
+    var danmakuAreaIndex: Int {
+        get { clamp(integer("danmakuAreaIndex", 1), 0, 3) }
+        set { store(clamp(newValue, 0, 3), "danmakuAreaIndex") }
+    }
+
+    var danmakuAreaFraction: Double {
+        RexPlayerSettings.danmakuAreaValues[danmakuAreaIndex]
+    }
+
+    static let danmakuSpeedTitles = ["慢", "中", "快"]
+    static let danmakuSpeedFactors: [Double] = [0.75, 1.0, 1.35]
+
+    var danmakuSpeedIndex: Int {
+        get { clamp(integer("danmakuSpeedIndex", 1), 0, 2) }
+        set { store(clamp(newValue, 0, 2), "danmakuSpeedIndex") }
+    }
+
+    var danmakuSpeedFactor: Double {
+        RexPlayerSettings.danmakuSpeedFactors[danmakuSpeedIndex]
+    }
 }

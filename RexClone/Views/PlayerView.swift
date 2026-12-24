@@ -322,15 +322,16 @@ private enum PlayerHud {
 /// 监听 AVPlayerItem 状态：加载失败时主动上报，避免只看到转圈没有任何提示
 private final class RexPlayerItemMonitor: ObservableObject {
     private var statusObservation: NSKeyValueObservation?
-    private var onFailed: ((String) -> Void)?
+    private var onFailed: ((String, Error?) -> Void)?
 
-    func observe(_ item: AVPlayerItem, onFailed: @escaping (String) -> Void) {
+    func observe(_ item: AVPlayerItem, onFailed: @escaping (String, Error?) -> Void) {
         statusObservation?.invalidate()
         self.onFailed = onFailed
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             guard observed.status == .failed else { return }
             let message = observed.error?.localizedDescription ?? "视频加载失败"
-            DispatchQueue.main.async { self?.onFailed?(message) }
+            let error = observed.error
+            DispatchQueue.main.async { self?.onFailed?(message, error) }
         }
     }
 
@@ -415,6 +416,16 @@ struct PlayerView: View {
     @State private var notice: String?
     @State private var sourceInfoText: String?
     @State private var didShowSourceInfo = false
+    @State private var didLogReady = false
+    @State private var probeToken = UUID()
+
+    // 弹幕
+    @State private var danmakuComments: [RexDanmakuComment] = []
+    @State private var danmakuItems: [RexDanmakuTrackItem] = []
+    @State private var danmakuLoading = false
+    @State private var danmakuFailedMessage: String?
+    @State private var danmakuAnchor = Date()
+    @State private var danmakuTask: Task<Void, Never>?
 
     @State private var hud: PlayerHud?
     @State private var hudToken = UUID()
@@ -454,6 +465,22 @@ struct PlayerView: View {
             if let activePlayer = player {
                 PlayerSurfaceView(player: activePlayer, fitMode: settings.fitMode, controller: surface)
                     .ignoresSafeArea()
+            }
+
+            if settings.danmakuEnabled, !danmakuItems.isEmpty, !isLocked, player != nil, !loadFailed {
+                RexDanmakuOverlay(
+                    items: danmakuItems,
+                    baseTime: displayedTime,
+                    anchorDate: danmakuAnchor,
+                    isPlaying: isPlaying && !isSeeking && !isScrubbing,
+                    rate: Double(rate),
+                    opacity: settings.danmakuOpacity,
+                    fontSize: settings.danmakuFontSize,
+                    areaFraction: settings.danmakuAreaFraction,
+                    topInset: 36,
+                    bottomInset: 58
+                )
+                .ignoresSafeArea()
             }
 
             if player != nil && !loadFailed {
@@ -528,6 +555,7 @@ struct PlayerView: View {
         .onDisappear {
             persistProgress(force: true)
             removeTimeObserver()
+            danmakuTask?.cancel()
             player?.pause()
             surface.stop()
             if settings.adjustBrightness {
@@ -575,6 +603,17 @@ struct PlayerView: View {
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             playbackWatchdogTick()
         }
+        .onChange(of: settings.danmakuEnabled) { enabled in
+            if enabled {
+                if danmakuItems.isEmpty { reloadDanmaku(announce: true) }
+            } else {
+                danmakuTask?.cancel()
+                danmakuLoading = false
+            }
+        }
+        .onChange(of: settings.danmakuFontIndex) { _ in rebuildDanmakuLayout() }
+        .onChange(of: settings.danmakuAreaIndex) { _ in rebuildDanmakuLayout() }
+        .onChange(of: settings.danmakuSpeedIndex) { _ in rebuildDanmakuLayout() }
         .task(id: lastInteraction) {
             guard controlsVisible, isPlaying else { return }
             try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -970,6 +1009,13 @@ struct PlayerView: View {
                 }
 
                 Spacer(minLength: 0)
+
+                bottomTextButton("弹幕", isActive: settings.danmakuEnabled) {
+                    showControls()
+                    settings.danmakuEnabled.toggle()
+                    flashHUD(.text(settings.danmakuEnabled ? "弹幕已开启" : "弹幕已关闭"), duration: 0.8)
+                }
+                .accessibilityLabel("弹幕")
 
                 if !subtitleOptions.isEmpty {
                     bottomTextButton("subtitle", isActive: selectedSubtitleID != nil) {
@@ -1462,6 +1508,7 @@ struct PlayerView: View {
                             activeHeaders = fresh.headers
                             load(urlString: fresh.url, title: title, startAt: start)
                         } else {
+                            RexLog.warn(.app, "播放诊断(重解析失败) 本地代理地址重新解析为空 · \(currentStreamURL)")
                             failWith("播放地址已失效，无法重新解析\n请返回详情页重新选择片源")
                         }
                     }
@@ -1513,8 +1560,8 @@ struct PlayerView: View {
             attachTimeObserver(to: p)
         }
         p.replaceCurrentItem(with: item)
-        itemMonitor.observe(item) { message in
-            handlePlaybackFailure(message)
+        itemMonitor.observe(item) { message, error in
+            handlePlaybackFailure(message, rawError: error)
         }
         currentStreamURL = trimmed
         currentTime = max(0, startAt)
@@ -1537,7 +1584,19 @@ struct PlayerView: View {
         // 记录当前播放的集数 / 起始进度，保证「在看」「继续播放」立刻能反映
         persistProgress(force: true)
         RexLog.info(.app, "开始播放 \(title) · \(url.host ?? "") \(headers.isEmpty ? "" : "带请求头")")
+        RexLog.info(.app, "播放诊断(起播) \(RexPlaybackDiagnostics.startSummary(url: trimmed, headers: headers, title: title, isLive: spec.isLive, replay: activeReplay, episodeIndex: currentIndex ?? spec.episodeIndex))")
+        didLogReady = false
+        let probe = UUID()
+        probeToken = probe
+        Task {
+            let summary = await RexPlaybackDiagnostics.probe(urlString: trimmed, headers: headers)
+            await MainActor.run {
+                guard probeToken == probe else { return }
+                RexLog.info(.app, "播放诊断(地址探测) \(summary)")
+            }
+        }
         scheduleLoadTimeout(trimmed: trimmed, token: UUID())
+        reloadDanmaku()
     }
 
     /// 12 秒内仍未进入可播放状态：判定为加载超时，显示错误面板而不是无限转圈
@@ -1549,6 +1608,7 @@ struct PlayerView: View {
             await MainActor.run {
                 guard loadToken == token, !loadFailed else { return }
                 guard let p = player, p.currentItem?.status != .readyToPlay else { return }
+                RexLog.warn(.app, "播放诊断(超时) \(RexPlaybackDiagnostics.timeoutSummary(item: p.currentItem, url: trimmed))")
                 handlePlaybackFailure(RexStreamProbe.isLocalHost(trimmed) ? "播放地址已失效，加载超时" : "加载超时，请检查网络或重新解析")
             }
         }
@@ -1558,7 +1618,11 @@ struct PlayerView: View {
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
         timeObserver = p.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
             if !isSeeking && !isScrubbing, time.seconds.isFinite {
-                currentTime = max(0, time.seconds)
+                let t = max(0, time.seconds)
+                if abs(t - currentTime) > 0.01 {
+                    currentTime = t
+                    danmakuAnchor = Date()
+                }
             }
             if let item = p.currentItem {
                 let d = item.duration.seconds
@@ -1579,6 +1643,10 @@ struct PlayerView: View {
                 if !didShowSourceInfo, item.status == .readyToPlay, item.presentationSize.width > 0 {
                     didShowSourceInfo = true
                     showSourceInfoIfNeeded(item: item)
+                }
+                if !didLogReady, item.status == .readyToPlay {
+                    didLogReady = true
+                    RexLog.info(.app, "播放诊断(就绪) \(RexPlaybackDiagnostics.readySummary(item: item, url: currentStreamURL))")
                 }
             }
             let playing = p.timeControlStatus != .paused
@@ -1689,6 +1757,7 @@ struct PlayerView: View {
                 p.seek(to: .zero)
                 currentTime = 0
             }
+            danmakuAnchor = Date()
             p.playImmediately(atRate: rate)
             isPlaying = true
         } else {
@@ -1712,6 +1781,7 @@ struct PlayerView: View {
         let target = max(0, min(limit, seconds))
         currentTime = target
         scrubTime = target
+        danmakuAnchor = Date()
         let time = CMTime(seconds: target, preferredTimescale: 600)
         let tolerance = settings.preciseSeek ? CMTime.zero : CMTime(seconds: 1, preferredTimescale: 600)
         player?.seek(to: time, toleranceBefore: tolerance, toleranceAfter: tolerance)
@@ -1732,6 +1802,7 @@ struct PlayerView: View {
                 await MainActor.run {
                     isResolvingEpisode = false
                     guard let resolved = resolved else {
+                        RexLog.warn(.app, "播放诊断(解析失败) 分集地址解析为空 · \(nextTitle) · 集=\(ep.name)")
                         showNotice("分集地址解析失败，请重试")
                         return
                     }
@@ -1757,8 +1828,19 @@ struct PlayerView: View {
         showControls()
     }
 
-    private func handlePlaybackFailure(_ message: String) {
+    private func handlePlaybackFailure(_ message: String, rawError: Error? = nil) {
         guard !loadFailed else { return }
+        let failedItem = player?.currentItem
+        RexLog.warn(.app, "播放诊断(失败) \(RexPlaybackDiagnostics.failureSummary(error: rawError ?? failedItem?.error, item: failedItem, url: currentStreamURL))")
+        if let failedItem = failedItem {
+            // errorLog / accessLog 往往在失败瞬间还没填充，延迟一秒再取一次
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                let detail = RexPlaybackDiagnostics.errorLogSummary(item: failedItem)
+                if !detail.isEmpty {
+                    RexLog.warn(.app, "播放诊断(错误日志) \(detail)")
+                }
+            }
+        }
         if spec.isLive {
             showNotice("播放中断：\(message)")
             return
@@ -1793,7 +1875,10 @@ struct PlayerView: View {
         let waiting = p.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if waiting && isPlaying {
             if let since = stallSince {
-                if Date().timeIntervalSince(since) > 14, currentTime > 0.5 || duration > 1 {
+                let stalled = Date().timeIntervalSince(since)
+                if stalled > 14, currentTime > 0.5 || duration > 1 {
+                    let access = p.currentItem.map { RexPlaybackDiagnostics.accessLogSummary(item: $0) } ?? ""
+                    RexLog.warn(.app, "播放诊断(卡顿) 卡住\(Int(stalled))秒 · 进度=\(String(format: "%.1f", currentTime))s · 缓冲=\(String(format: "%.1f", bufferedTime))s\(access.isEmpty ? "" : " · \(access)")")
                     handlePlaybackFailure("播放卡住了，请重试或重新解析")
                 }
             } else {
@@ -1981,6 +2066,71 @@ struct PlayerView: View {
                 }
             }
         }
+    }
+
+    // MARK: - 弹幕
+
+    private var currentEpisodeName: String? {
+        if let idx = currentIndex ?? spec.episodeIndex, episodes.indices.contains(idx) {
+            let name = episodes[idx].name
+            if !name.isEmpty { return name }
+        }
+        return spec.episodeName
+    }
+
+    /// 拉取当前影片/集数的弹幕并生成轨道布局；直播不加载弹幕。
+    private func reloadDanmaku(announce: Bool = false) {
+        danmakuTask?.cancel()
+        danmakuTask = nil
+        danmakuComments = []
+        danmakuItems = []
+        danmakuFailedMessage = nil
+        danmakuLoading = false
+        guard settings.danmakuEnabled, !spec.isLive else { return }
+        let title = spec.resolvedMediaTitle
+        guard !title.isEmpty else { return }
+        let epName = currentEpisodeName
+        let epIndex = currentIndex ?? spec.episodeIndex
+        let sourceName = spec.sourceName ?? spec.hit?.sourceName
+        let apis = RexDanmakuService.candidateAPIs(preferSourceName: sourceName)
+        danmakuLoading = true
+        danmakuTask = Task {
+            let result = await RexDanmakuService.fetchComments(title: title, episodeName: epName, episodeIndex: epIndex, apis: apis)
+            if Task.isCancelled { return }
+            await MainActor.run {
+                danmakuLoading = false
+                switch result {
+                case .success(let res):
+                    danmakuComments = res.comments
+                    rebuildDanmakuLayout()
+                    danmakuAnchor = Date()
+                    RexLog.info(.app, "弹幕: 已加载 \(res.comments.count) 条 · 来源=\(res.sourceLabel) · 匹配=\(res.episodeTitle)")
+                    if res.comments.isEmpty {
+                        if announce { showNotice("该集暂未匹配到弹幕") }
+                    } else if announce {
+                        showNotice("已加载 \(res.comments.count) 条弹幕")
+                    }
+                case .failure(let error):
+                    danmakuFailedMessage = error.localizedDescription
+                    RexLog.warn(.app, "弹幕: 加载失败 · \(error.localizedDescription)")
+                    if announce { showNotice("弹幕加载失败：\(error.localizedDescription)") }
+                }
+            }
+        }
+    }
+
+    private func rebuildDanmakuLayout() {
+        guard !danmakuComments.isEmpty else {
+            danmakuItems = []
+            return
+        }
+        danmakuItems = RexDanmakuLayout.makeItems(
+            comments: danmakuComments,
+            fontSize: settings.danmakuFontSize,
+            areaFraction: settings.danmakuAreaFraction,
+            speedFactor: settings.danmakuSpeedFactor
+        )
+        danmakuAnchor = Date()
     }
 
     private func showNotice(_ text: String) {
