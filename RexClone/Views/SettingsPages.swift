@@ -281,7 +281,7 @@ struct PlaybackSettingsView: View {
                         .buttonStyle(.plain)
                     }
 
-                    RexSettingsNote(text: "App 默认内置 5 个弹弹play 兼容弹幕接口（danmu_api 服务），无需配置即可使用；可在「弹幕接口」里添加、删除或单独关闭。接口地址后附带 appId、appSecret 参数时会自动按官方规则签名。")
+                    RexSettingsNote(text: "App 默认内置 5 个弹弹play 兼容弹幕接口（danmu_api 服务），无需配置即可使用；可在「弹幕接口」里添加、删除或单独关闭。接口地址后附带 appId、appSecret 参数时会自动按官方规则签名。播放时点顶部「弹」按钮可打开弹幕设置面板。")
 
                     RexSettingsSectionTitle(text: "来源")
 

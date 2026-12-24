@@ -267,6 +267,26 @@ final class RexPlayerSettings: ObservableObject {
         RexPlayerSettings.danmakuSpeedFactors[danmakuSpeedIndex]
     }
 
+    /// 弹幕类型过滤：滚动 / 顶部固定 / 底部固定
+    var danmakuShowScroll: Bool {
+        get { boolean("danmakuShowScroll", true) }
+        set { store(newValue, "danmakuShowScroll") }
+    }
+
+    var danmakuShowTop: Bool {
+        get { boolean("danmakuShowTop", true) }
+        set { store(newValue, "danmakuShowTop") }
+    }
+
+    var danmakuShowBottom: Bool {
+        get { boolean("danmakuShowBottom", true) }
+        set { store(newValue, "danmakuShowBottom") }
+    }
+
+    var danmakuTypeCount: Int {
+        (danmakuShowScroll ? 1 : 0) + (danmakuShowTop ? 1 : 0) + (danmakuShowBottom ? 1 : 0)
+    }
+
     // MARK: - 弹幕接口（独立于猫源配置）
 
     /// 弹幕接口列表；未改动过时返回内置的 5 个兼容接口。
