@@ -98,7 +98,7 @@ final class RexRemoteImageCache {
             if let referer = referer {
                 request.setValue(referer, forHTTPHeaderField: "Referer")
             }
-            request.timeoutInterval = 20
+            request.timeoutInterval = 12
             guard let (data, response) = try? await URLSession.shared.data(for: request),
                   let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode),
@@ -143,7 +143,7 @@ final class RexRemoteImageCache {
     }
 
     private static func writeDisk(key: String, data: Data) {
-        guard let path = diskPath(for: key), data.count < 4 * 1024 * 1024 else { return }
+        guard let path = diskPath(for: key), data.count < 8 * 1024 * 1024 else { return }
         diskQueue.async {
             try? data.write(to: path, options: .atomic)
             trimDiskIfNeeded()
@@ -186,11 +186,14 @@ struct RexRemoteImage: View {
     let urlString: String?
     /// 解码后的最长边像素；列表封面默认 1200 已足够清晰，全屏大图可传 4096
     let maxPixel: CGFloat
+    /// 下载或解码失败时回调（用于调用方回退本地封面 / 占位图）
+    let onFailure: (() -> Void)?
     @State private var image: UIImage?
 
-    init(urlString: String?, maxPixel: CGFloat = 1200) {
+    init(urlString: String?, maxPixel: CGFloat = 1200, onFailure: (() -> Void)? = nil) {
         self.urlString = urlString
         self.maxPixel = maxPixel
+        self.onFailure = onFailure
         if let key = urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
            !key.isEmpty,
            let cached = RexRemoteImageCache.shared.image(for: key, maxPixel: maxPixel) {
@@ -221,8 +224,20 @@ struct RexRemoteImage: View {
     private func load() async {
         guard let raw = urlString?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return }
         // 下载 + 下采样解码全部放到后台线程，避免滚动/刷新时在主线程序列化解码图片造成掉帧
-        guard let decoded = await RexRemoteImageCache.shared.load(raw, maxPixel: maxPixel), !Task.isCancelled else { return }
-        image = decoded
+        if let decoded = await RexRemoteImageCache.shared.load(raw, maxPixel: maxPixel), !Task.isCancelled {
+            image = decoded
+            return
+        }
+        // 首次失败（网络抖动 / 图床超时）后延迟重试一次
+        guard !Task.isCancelled else { return }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        guard !Task.isCancelled else { return }
+        if let decoded = await RexRemoteImageCache.shared.load(raw, maxPixel: maxPixel), !Task.isCancelled {
+            image = decoded
+            return
+        }
+        guard !Task.isCancelled else { return }
+        onFailure?()
     }
 }
 

@@ -124,6 +124,7 @@ struct DetailView: View {
     @State private var panItems: [PlayResourceItem] = []
     @State private var tmdbBackdropURL: String?
     @State private var tmdbPosterURL: String?
+    @State private var posterLoadFailed = false
     @State private var playResourceTab: PlayResourceTab = .pan
     @State private var liveSites: [CatSourceLiveSite] = []
     @State private var liveChannels: [CatSourceLiveChannel] = []
@@ -378,9 +379,10 @@ struct DetailView: View {
             } else if !isSeedPage {
                 tmdbBackdropURL = nil
             }
-            let largePoster = lookup?.posterLargeURL ?? lookup?.posterURL
-            if let largePoster = largePoster, !largePoster.isEmpty {
-                tmdbPosterURL = largePoster
+            // 封面用 w500（约几十 KB），不用 original 原图：原图常 1~3MB，弱网 / 代理下半天加载不出来
+            let poster = lookup?.posterURL ?? lookup?.posterLargeURL
+            if let poster = poster, !poster.isEmpty {
+                tmdbPosterURL = poster
             } else if !isSeedPage {
                 tmdbPosterURL = nil
             }
@@ -901,11 +903,14 @@ struct DetailView: View {
         .frame(height: 360)
     }
 
-    /// 竖版封面：TMDB poster（w500）优先，未配置时用本地 poster 兜底
+    /// 竖版封面：TMDB poster（w500）优先，未配置或加载失败时用本地 poster 兜底
     private var heroPoster: some View {
         Group {
-            if let url = tmdbPosterURL, !url.isEmpty {
-                RexRemoteImage(urlString: url)
+            if let url = tmdbPosterURL, !url.isEmpty, !posterLoadFailed {
+                RexRemoteImage(urlString: url, maxPixel: 600) {
+                    posterLoadFailed = true
+                    RexLog.warn(.network, "详情页封面加载失败，回退本地图 \"\(item.title)\"")
+                }
             } else {
                 RexArt(name: item.poster, contentMode: .fill)
             }
@@ -918,6 +923,7 @@ struct DetailView: View {
                 .stroke(Color.white.opacity(0.28), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.38), radius: 12, x: 0, y: 6)
+        .onChange(of: tmdbPosterURL) { _ in posterLoadFailed = false }
     }
 
     // MARK: - Top bar
