@@ -266,4 +266,36 @@ final class RexPlayerSettings: ObservableObject {
     var danmakuSpeedFactor: Double {
         RexPlayerSettings.danmakuSpeedFactors[danmakuSpeedIndex]
     }
+
+    // MARK: - 弹幕接口（独立于猫源配置）
+
+    /// 弹幕接口列表；未改动过时返回内置的 5 个兼容接口。
+    var danmakuSources: [RexDanmakuSource] {
+        get {
+            let k = key("danmakuSources")
+            guard let data = defaults.data(forKey: k),
+                  let list = try? JSONDecoder().decode([RexDanmakuSource].self, from: data) else {
+                return RexDanmakuSource.builtins
+            }
+            return list
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: key("danmakuSources"))
+            }
+            objectWillChange.send()
+        }
+    }
+
+    /// 当前启用且地址有效的弹幕接口地址（按列表顺序去重）
+    var enabledDanmakuAddresses: [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for source in danmakuSources where source.isEnabled {
+            let addr = source.trimmedAddress
+            guard !addr.isEmpty, seen.insert(addr).inserted else { continue }
+            out.append(addr)
+        }
+        return out
+    }
 }

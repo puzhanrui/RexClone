@@ -21,6 +21,10 @@ struct RexDanmakuEpisode {
     let episodeId: String
     let animeTitle: String
     let episodeTitle: String
+    /// 番剧类型（tvseries / movie / 电视剧 …），用于匹配时优先 TV 动画
+    var animeType: String = ""
+    /// 番剧 ID（部分接口返回 bangumiId）
+    var animeId: String = ""
 }
 
 struct RexDanmakuResult {
@@ -36,7 +40,7 @@ enum RexDanmakuError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noAPI: return "未配置弹幕接口，请在「猫源配置中心 → 弹幕服务」添加弹幕 API"
+        case .noAPI: return "未配置弹幕接口，请到「设置 → 播放 → 弹幕 → 弹幕接口」添加或启用"
         case .requestFailed(let message): return "弹幕接口请求失败：\(message)"
         case .noMatch(let title): return "没有找到「\(title)」的弹幕"
         }
@@ -155,6 +159,11 @@ enum RexDanmakuParser {
         var out: [RexDanmakuEpisode] = []
         for anime in animes {
             let animeTitle = (anime["animeTitle"] as? String) ?? (anime["title"] as? String) ?? ""
+            let animeType = (anime["type"] as? String) ?? (anime["typeDescription"] as? String) ?? ""
+            let animeId = (anime["animeId"] as? String)
+                ?? ((anime["animeId"] as? NSNumber)?.stringValue)
+                ?? (anime["bangumiId"] as? String)
+                ?? ""
             let eps = (anime["episodes"] as? [[String: Any]]) ?? []
             for ep in eps {
                 let epId = (ep["episodeId"] as? String)
@@ -162,7 +171,11 @@ enum RexDanmakuParser {
                     ?? ""
                 let epTitle = (ep["episodeTitle"] as? String) ?? (ep["title"] as? String) ?? ""
                 if epId.isEmpty { continue }
-                out.append(RexDanmakuEpisode(episodeId: epId, animeTitle: animeTitle, episodeTitle: epTitle))
+                out.append(RexDanmakuEpisode(episodeId: epId,
+                                             animeTitle: animeTitle,
+                                             episodeTitle: epTitle,
+                                             animeType: animeType,
+                                             animeId: animeId))
             }
         }
         return out
@@ -175,66 +188,111 @@ enum RexDanmakuService {
 
     // MARK: 接口地址收集（主线程读取本地配置）
 
-    /// 收集弹幕 API：优先当前播放来源对应的猫源配置，其次其它猫源配置，最后回退弹弹play 官方地址。
-    /// 读取本地资源与配置统一放到主线程，避免后台线程读 @Published 数组。
-    static func candidateAPIs(preferSourceName: String?) -> [String] {
+    /// 收集弹幕 API：只读「设置 → 播放 → 弹幕 → 弹幕接口」里启用的接口，不依赖猫源配置。
+    /// 读取设置统一放到主线程，避免后台线程读 @Published 数组。
+    static func candidateAPIs() -> [String] {
         if Thread.isMainThread {
-            return collectCandidateAPIs(preferSourceName: preferSourceName)
+            return RexPlayerSettings.shared.enabledDanmakuAddresses
         }
-        return DispatchQueue.main.sync { collectCandidateAPIs(preferSourceName: preferSourceName) }
-    }
-
-    private static func collectCandidateAPIs(preferSourceName: String?) -> [String] {
-        let resources = RexResourceStore.shared.resources.filter { $0.kind == .catSource }
-        let name = (preferSourceName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let preferred = name.isEmpty ? [] : resources.filter { $0.name == name }
-        let others = name.isEmpty ? resources : resources.filter { $0.name != name }
-        var ordered: [String] = []
-        for resource in preferred + others {
-            let key = CatSourceConfigStore.key(forAddress: resource.address)
-            let options = CatSourceConfigStore.shared.config(forKey: key).options
-            for api in options.danmuURLs {
-                let address = api.address.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !address.isEmpty { ordered.append(address) }
-            }
-            let single = options.danmuAPI.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !single.isEmpty { ordered.append(single) }
-        }
-        var seen = Set<String>()
-        let unique = ordered.filter { seen.insert($0).inserted }
-        return unique.isEmpty ? ["https://api.dandanplay.net"] : unique
+        return DispatchQueue.main.sync { RexPlayerSettings.shared.enabledDanmakuAddresses }
     }
 
     // MARK: 拉取弹幕
 
+    /// 并发请求所有启用的弹幕接口，取最先返回且带弹幕的结果；
+    /// 某个接口失败或匹配不到不会阻塞其它接口。
     static func fetchComments(title: String,
                               episodeName: String?,
                               episodeIndex: Int?,
                               apis: [String]) async -> Result<RexDanmakuResult, RexDanmakuError> {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty else { return .failure(.noMatch(title)) }
-        let onlyFallback = apis.count == 1 && apis.first == "https://api.dandanplay.net"
-        var lastError: RexDanmakuError = .noAPI
-        for rawAPI in apis {
-            if Task.isCancelled { break }
-            let label = hostLabel(rawAPI)
-            do {
-                let result = try await fetch(from: rawAPI, title: cleanTitle, episodeName: episodeName, episodeIndex: episodeIndex)
-                return .success(result)
-            } catch let error as RexDanmakuError {
-                lastError = error
-                RexLog.warn(.app, "弹幕: \(label) 失败 · \(error.localizedDescription)")
-            } catch {
-                lastError = .requestFailed(error.localizedDescription)
-                RexLog.warn(.app, "弹幕: \(label) 异常 · \(error.localizedDescription)")
+        guard !apis.isEmpty else { return .failure(.noAPI) }
+
+        let outcome: Result<RexDanmakuResult, RexDanmakuError> = await withTaskGroup(
+            of: Result<RexDanmakuResult, RexDanmakuError>.self,
+            returning: Result<RexDanmakuResult, RexDanmakuError>.self
+        ) { group in
+            for api in apis {
+                group.addTask {
+                    await fetchOne(api, title: cleanTitle, episodeName: episodeName, episodeIndex: episodeIndex)
+                }
             }
+            var emptyResult: RexDanmakuResult?
+            var failure: RexDanmakuError?
+            while let result = await group.next() {
+                switch result {
+                case .success(let res):
+                    if !res.comments.isEmpty {
+                        group.cancelAll()
+                        return .success(res)
+                    }
+                    if emptyResult == nil { emptyResult = res }
+                case .failure(let error):
+                    // 优先保留请求失败类错误，其次才是「没匹配到」
+                    if let current = failure {
+                        if case .noMatch = current, case .requestFailed = error {
+                            failure = error
+                        }
+                    } else {
+                        failure = error
+                    }
+                }
+            }
+            if let emptyResult = emptyResult { return .success(emptyResult) }
+            return .failure(failure ?? .noMatch(cleanTitle))
         }
-        // 只回退到官方地址且被鉴权拒绝：等价于还没配置弹幕接口
-        if onlyFallback, case .requestFailed(let message) = lastError,
-           message.contains("401") || message.contains("403") {
-            return .failure(.noAPI)
+        return outcome
+    }
+
+    private static func fetchOne(_ rawAPI: String,
+                                 title: String,
+                                 episodeName: String?,
+                                 episodeIndex: Int?) async -> Result<RexDanmakuResult, RexDanmakuError> {
+        let label = hostLabel(rawAPI)
+        do {
+            let result = try await fetch(from: rawAPI, title: title, episodeName: episodeName, episodeIndex: episodeIndex)
+            if result.comments.isEmpty {
+                RexLog.info(.app, "弹幕: \(label) 已匹配但无弹幕 · \(result.episodeTitle)")
+            } else {
+                RexLog.info(.app, "弹幕: \(label) 命中 \(result.comments.count) 条 · \(result.episodeTitle)")
+            }
+            return .success(result)
+        } catch let error as RexDanmakuError {
+            RexLog.warn(.app, "弹幕: \(label) 失败 · \(error.localizedDescription)")
+            return .failure(error)
+        } catch {
+            RexLog.warn(.app, "弹幕: \(label) 异常 · \(error.localizedDescription)")
+            return .failure(.requestFailed(error.localizedDescription))
         }
-        return .failure(lastError)
+    }
+
+    /// 测试接口连通性：请求搜索端点，返回可用的番剧结果数量（0 也代表接口可用）。
+    static func testSource(_ rawAddress: String) async -> Result<Int, RexDanmakuError> {
+        var value = rawAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return .failure(.requestFailed("接口地址为空")) }
+        if !value.lowercased().hasPrefix("http") { value = "https://" + value }
+        let creds = splitCredentials(value)
+        let base = normalizedBase(creds.base)
+        let path = "/api/v2/search/episodes"
+        let url = base + path + "?anime=" + percentEncode("进击的巨人")
+        do {
+            let data = try await getJSON(urlString: url,
+                                         headers: signedHeaders(appId: creds.appId, appSecret: creds.appSecret, path: path))
+            guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  obj["animes"] != nil || obj["success"] != nil else {
+                return .failure(.requestFailed("响应不是弹弹play 兼容接口"))
+            }
+            if let message = RexDanmakuParser.errorMessage(from: data), !message.isEmpty {
+                return .failure(.requestFailed(message))
+            }
+            let episodes = RexDanmakuParser.parseEpisodes(from: data)
+            return .success(episodes.count)
+        } catch let error as RexDanmakuError {
+            return .failure(error)
+        } catch {
+            return .failure(.requestFailed(error.localizedDescription))
+        }
     }
 
     private static func fetch(from rawAPI: String,
@@ -290,12 +348,12 @@ enum RexDanmakuService {
         guard let url = URL(string: urlString) else { throw RexDanmakuError.requestFailed("地址无效") }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 8
+        request.timeoutInterval = 6
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         for (k, v) in headers { request.setValue(v, forHTTPHeaderField: k) }
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 8
-        config.timeoutIntervalForResource = 10
+        config.timeoutIntervalForRequest = 6
+        config.timeoutIntervalForResource = 8
         config.httpCookieStorage = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         let session = URLSession(configuration: config)
@@ -390,15 +448,51 @@ enum RexDanmakuService {
         guard !episodes.isEmpty else { return nil }
         let target = RexTitleMatcher.normalize(title)
         let targetEp = episodeNumber(episodeName: episodeName, episodeIndex: episodeIndex)
+        let normEpisodeName = (episodeName ?? "").isEmpty ? "" : RexTitleMatcher.normalize(episodeName ?? "")
 
-        // 先挑番剧名最接近的一组
         let groups = Dictionary(grouping: episodes) { RexTitleMatcher.normalize($0.animeTitle) }
-        var candidates = episodes
-        if let bestKey = groups.keys.max(by: { score($0, target: target) < score($1, target: target) }),
-           score(bestKey, target: target) > 0,
-           let group = groups[bestKey] {
-            candidates = group
+
+        func episodeScore(_ group: [RexDanmakuEpisode]) -> Int {
+            if group.contains(where: { ep in
+                guard let n = RexEpisodeNumber.parse(ep.episodeTitle) else { return false }
+                return n == targetEp
+            }) { return 2 }
+            if !normEpisodeName.isEmpty,
+               group.contains(where: { RexTitleMatcher.normalize($0.episodeTitle).contains(normEpisodeName) }) { return 2 }
+            if let idx = episodeIndex, group.indices.contains(idx) { return 1 }
+            return 0
         }
+
+        /// TV / 动画优先，电影其次，未知类型居中
+        func typeScore(_ group: [RexDanmakuEpisode]) -> Int {
+            let types = group.map { $0.animeType.lowercased() }
+            if types.contains(where: { $0.contains("tv") || $0.contains("动画") || $0.contains("动漫") || $0.contains("series") || $0.contains("电视剧") }) { return 2 }
+            if types.contains(where: { $0.contains("movie") || $0.contains("电影") || $0.contains("剧场") }) { return 0 }
+            return 1
+        }
+
+        var best: (key: String, title: Int, type: Int, episode: Int)?
+        for (key, group) in groups {
+            let candidate = (key: key,
+                             title: score(key, target: target),
+                             type: typeScore(group),
+                             episode: episodeScore(group))
+            guard let current = best else {
+                best = candidate
+                continue
+            }
+            if candidate.title != current.title {
+                if candidate.title > current.title { best = candidate }
+            } else if candidate.type != current.type {
+                if candidate.type > current.type { best = candidate }
+            } else if candidate.episode > current.episode {
+                best = candidate
+            }
+        }
+
+        guard let chosen = best, let group = groups[chosen.key] else { return nil }
+        if chosen.title == 0 && groups.count > 1 { return nil }
+        let candidates = group
 
         // 再按集数匹配
         if let exact = candidates.first(where: { ep in
@@ -407,12 +501,9 @@ enum RexDanmakuService {
         }) {
             return exact
         }
-        if let name = episodeName, !name.isEmpty {
-            let normName = RexTitleMatcher.normalize(name)
-            if !normName.isEmpty,
-               let byName = candidates.first(where: { RexTitleMatcher.normalize($0.episodeTitle).contains(normName) }) {
-                return byName
-            }
+        if !normEpisodeName.isEmpty,
+           let byName = candidates.first(where: { RexTitleMatcher.normalize($0.episodeTitle).contains(normEpisodeName) }) {
+            return byName
         }
         if let idx = episodeIndex, candidates.indices.contains(idx) {
             return candidates[idx]

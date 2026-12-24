@@ -2083,8 +2083,7 @@ struct PlayerView: View {
         guard !title.isEmpty else { return }
         let epName = currentEpisodeName.isEmpty ? nil : currentEpisodeName
         let epIndex = currentIndex ?? spec.episodeIndex
-        let sourceName = spec.sourceName ?? spec.hit?.sourceName
-        let apis = RexDanmakuService.candidateAPIs(preferSourceName: sourceName)
+        let apis = RexDanmakuService.candidateAPIs()
         danmakuLoading = true
         danmakuTask = Task {
             let result = await RexDanmakuService.fetchComments(title: title, episodeName: epName, episodeIndex: epIndex, apis: apis)

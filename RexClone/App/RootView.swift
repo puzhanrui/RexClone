@@ -8,6 +8,7 @@ enum RexRoute: Equatable {
     case module(String)
     case stats
     case playbackSettings
+    case danmakuSources
     case appearance
     case dataResources
     case modulesSettings
@@ -240,6 +241,8 @@ struct RootView: View {
             StatsView()
         case .playbackSettings:
             PlaybackSettingsView()
+        case .danmakuSources:
+            DanmakuSourcesSettingsView()
         case .appearance:
             AppearanceView()
         case .dataResources:

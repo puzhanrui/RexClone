@@ -29,7 +29,7 @@ targets:
       properties:
         CFBundleDisplayName: RexClone
         CFBundleName: RexClone
-        CFBundleShortVersionString: "2.67"
+        CFBundleShortVersionString: "2.68"
         CFBundleVersion: "85"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
@@ -53,8 +53,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.rexclone
-        MARKETING_VERSION: "2.67"
-        CURRENT_PROJECT_VERSION: 85
+        MARKETING_VERSION: "2.68"
+        CURRENT_PROJECT_VERSION: 86
         SWIFT_VERSION: "5.0"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
         TARGETED_DEVICE_FAMILY: "1,2"

@@ -99,6 +99,7 @@ struct RexSettingsSectionTitle: View {
 // MARK: - Playback settings
 
 struct PlaybackSettingsView: View {
+    @EnvironmentObject private var router: RexRouter
     @State private var kernel = 0
     @ObservedObject private var playerSettings = RexPlayerSettings.shared
     @State private var startDirection = 0
@@ -136,6 +137,14 @@ struct PlaybackSettingsView: View {
 
     private func bind<T>(_ keyPath: ReferenceWritableKeyPath<RexPlayerSettings, T>) -> Binding<T> {
         Binding(get: { playerSettings[keyPath: keyPath] }, set: { playerSettings[keyPath: keyPath] = $0 })
+    }
+
+    private var enabledDanmakuCount: Int {
+        playerSettings.danmakuSources.filter { $0.isEnabled && !$0.trimmedAddress.isEmpty }.count
+    }
+
+    private var totalDanmakuCount: Int {
+        playerSettings.danmakuSources.count
     }
 
     private let kernels: [(String, String)] = [
@@ -239,7 +248,7 @@ struct PlaybackSettingsView: View {
                     RexSettingsSectionTitle(text: "弹幕")
 
                     RexSettingsGroup {
-                        RexToggleRow(title: "启用弹幕", subtitle: "自动匹配并显示当前影片的弹幕，需要先在猫源配置中心配置弹幕接口。", isOn: bind(\.danmakuEnabled))
+                        RexToggleRow(title: "启用弹幕", subtitle: "自动匹配并显示当前影片的弹幕，接口在下方「弹幕接口」里管理。", isOn: bind(\.danmakuEnabled))
                         RexDivider()
                         RexSettingsPickerRow(title: "不透明度", options: RexPlayerSettings.danmakuOpacityTitles, selection: bind(\.danmakuOpacityIndex))
                         RexDivider()
@@ -248,9 +257,31 @@ struct PlaybackSettingsView: View {
                         RexSettingsPickerRow(title: "显示区域", options: RexPlayerSettings.danmakuAreaTitles, selection: bind(\.danmakuAreaIndex))
                         RexDivider()
                         RexSettingsPickerRow(title: "滚动速度", options: RexPlayerSettings.danmakuSpeedTitles, selection: bind(\.danmakuSpeedIndex))
+                        RexDivider()
+                        Button {
+                            router.push(.danmakuSources)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("弹幕接口")
+                                        .font(.rex(15, .medium))
+                                        .foregroundColor(RexTheme.textPrimary)
+                                    Text("已启用 \(enabledDanmakuCount)/\(totalDanmakuCount) 个 · 不依赖猫源")
+                                        .font(.rex(11.5, .regular))
+                                        .foregroundColor(RexTheme.textSecondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(RexTheme.textTertiary)
+                            }
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
 
-                    RexSettingsNote(text: "弹幕接口在「猫源配置中心 → 弹幕服务」里配置，支持弹弹play 兼容接口；在接口地址后附带 appId、appSecret 参数即可自动签名调用官方接口。")
+                    RexSettingsNote(text: "App 默认内置 5 个弹弹play 兼容弹幕接口（danmu_api 服务），无需配置即可使用；可在「弹幕接口」里添加、删除或单独关闭。接口地址后附带 appId、appSecret 参数时会自动按官方规则签名。")
 
                     RexSettingsSectionTitle(text: "来源")
 
