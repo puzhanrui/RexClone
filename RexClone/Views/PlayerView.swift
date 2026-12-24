@@ -553,6 +553,7 @@ struct PlayerView: View {
                 noticeOverlay(notice)
             }
         }
+        .modifier(RexHideSystemOverlaysModifier())
         .onAppear {
             OrientationManager.shared.enterPlayer(followDevice: settings.followDeviceRotation)
             if !didSetup {
@@ -919,27 +920,14 @@ struct PlayerView: View {
             withAnimation(.easeOut(duration: 0.2)) { showDanmakuSettings = true }
         } label: {
             Text("弹")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundColor(enabled ? .white : .white.opacity(0.85))
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(enabled ? Color(hex: 0xD6CBFF) : .white.opacity(0.9))
                 .frame(width: 36, height: 36)
-                .background(
-                    Group {
-                        if enabled {
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(LinearGradient(colors: [RexTheme.accent, Color(hex: 0x9A6BFF)],
-                                                     startPoint: .topLeading,
-                                                     endPoint: .bottomTrailing))
-                        } else {
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(Color.black.opacity(0.35))
-                        }
-                    }
-                )
+                .background(Circle().fill(Color.black.opacity(0.35)))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(Color.white.opacity(enabled ? 0.35 : 0.18), lineWidth: 1)
+                    Circle()
+                        .strokeBorder(Color(hex: 0xC7B6FF).opacity(enabled ? 0.5 : 0), lineWidth: 1)
                 )
-                .shadow(color: enabled ? RexTheme.accent.opacity(0.55) : .clear, radius: 8, x: 0, y: 3)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("弹幕设置")
@@ -1030,7 +1018,7 @@ struct PlayerView: View {
             }
 
             HStack(spacing: 18) {
-                bottomTextButton(isLocked ? "lock.fill" : "lock.open") {
+                bottomIconButton(isLocked ? "lock.fill" : "lock.open") {
                     lockScreen()
                 }
                 .accessibilityLabel("锁定屏幕")
@@ -1058,7 +1046,7 @@ struct PlayerView: View {
                 Spacer(minLength: 0)
 
                 if !subtitleOptions.isEmpty {
-                    bottomTextButton("subtitle", isActive: selectedSubtitleID != nil) {
+                    bottomTextButton("字幕", isActive: selectedSubtitleID != nil) {
                         showControls()
                         showSubtitles = true
                     }
@@ -2204,7 +2192,7 @@ struct PlayerView: View {
     private var danmakuSettingsPanel: some View {
         GeometryReader { geo in
             ZStack(alignment: .bottom) {
-                Color.black.opacity(0.22)
+                Color.black.opacity(0.05)
                     .ignoresSafeArea()
                     .onTapGesture { closeDanmakuSettings() }
 
@@ -2221,7 +2209,11 @@ struct PlayerView: View {
                 .frame(maxWidth: .infinity)
                 .background(
                     RexTopRoundedShape(radius: 24)
-                        .fill(Color(hex: 0x14161E).opacity(0.985))
+                        .fill(.ultraThinMaterial)
+                        .overlay(
+                            RexTopRoundedShape(radius: 24)
+                                .fill(Color(hex: 0x14161E).opacity(0.32))
+                        )
                 )
             }
             .ignoresSafeArea(edges: .bottom)
@@ -2315,7 +2307,7 @@ struct PlayerView: View {
                         .frame(height: 36)
                         .background(
                             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(Color(hex: 0x222633))
+                                .fill(Color(hex: 0x222633).opacity(0.52))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -2357,7 +2349,7 @@ struct PlayerView: View {
         .padding(.vertical, 9)
         .background(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(Color(hex: 0x1C1F2A))
+                .fill(Color(hex: 0x1C1F2A).opacity(0.52))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
@@ -2410,7 +2402,7 @@ struct PlayerView: View {
             .padding(3)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color(hex: 0x1C1F2A))
+                    .fill(Color(hex: 0x1C1F2A).opacity(0.52))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -2527,7 +2519,7 @@ struct PlayerView: View {
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(Color(hex: 0x1C1F2A))
+                    .fill(Color(hex: 0x1C1F2A).opacity(0.52))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
@@ -2583,4 +2575,35 @@ private struct RexTopRoundedShape: Shape {
                                 cornerRadii: CGSize(width: radius, height: radius))
         return Path(path.cgPath)
     }
+}
+
+/// 播放页隐藏系统覆盖层（底部 Home 指示条），避免白条遮挡画面与字幕。
+private struct RexHideSystemOverlaysModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.persistentSystemOverlays(.hidden)
+        } else {
+            content.background(
+                RexHomeIndicatorHider()
+                    .frame(width: 1, height: 1)
+                    .opacity(0.001)
+                    .allowsHitTesting(false)
+            )
+        }
+    }
+}
+
+private struct RexHomeIndicatorHider: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        RexHomeIndicatorHidingController()
+    }
+
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
+        uiViewController.setNeedsUpdateOfHomeIndicatorAutoHidden()
+        uiViewController.parent?.setNeedsUpdateOfHomeIndicatorAutoHidden()
+    }
+}
+
+private final class RexHomeIndicatorHidingController: UIViewController {
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
 }
