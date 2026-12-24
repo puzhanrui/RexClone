@@ -2070,14 +2070,6 @@ struct PlayerView: View {
 
     // MARK: - 弹幕
 
-    private var currentEpisodeName: String? {
-        if let idx = currentIndex ?? spec.episodeIndex, episodes.indices.contains(idx) {
-            let name = episodes[idx].name
-            if !name.isEmpty { return name }
-        }
-        return spec.episodeName
-    }
-
     /// 拉取当前影片/集数的弹幕并生成轨道布局；直播不加载弹幕。
     private func reloadDanmaku(announce: Bool = false) {
         danmakuTask?.cancel()
@@ -2089,7 +2081,7 @@ struct PlayerView: View {
         guard settings.danmakuEnabled, !spec.isLive else { return }
         let title = spec.resolvedMediaTitle
         guard !title.isEmpty else { return }
-        let epName = currentEpisodeName
+        let epName = currentEpisodeName.isEmpty ? nil : currentEpisodeName
         let epIndex = currentIndex ?? spec.episodeIndex
         let sourceName = spec.sourceName ?? spec.hit?.sourceName
         let apis = RexDanmakuService.candidateAPIs(preferSourceName: sourceName)

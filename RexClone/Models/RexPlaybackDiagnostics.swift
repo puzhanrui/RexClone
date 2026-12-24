@@ -175,7 +175,7 @@ enum RexPlaybackDiagnostics {
             var seg: [String] = []
             if !event.errorComment.isEmpty { seg.append(event.errorComment) }
             seg.append("status=\(event.errorStatusCode)")
-            if !event.errorDomain.isEmpty { seg.append("domain=\(event.errorDomain)") }
+            if let domain = event.errorDomain, !domain.isEmpty { seg.append("domain=\(domain)") }
             if let server = event.serverAddress, !server.isEmpty { seg.append("server=\(server)") }
             if let uri = event.uri, !uri.isEmpty, let host = URL(string: uri)?.host { seg.append("host=\(host)") }
             parts.append("错误日志=\(seg.joined(separator: ","))")
@@ -193,8 +193,8 @@ enum RexPlaybackDiagnostics {
         if event.observedBitrate > 0 {
             parts.append(String(format: "码率=%.0fkbps", event.observedBitrate / 1000))
         }
-        if event.bytesTransferred > 0 {
-            parts.append("已传输=\(event.bytesTransferred / 1024)KB")
+        if event.numberOfBytesTransferred > 0 {
+            parts.append("已传输=\(event.numberOfBytesTransferred / 1024)KB")
         }
         if let server = event.serverAddress, !server.isEmpty { parts.append("服务器=\(server)") }
         if event.durationWatched > 0 {
