@@ -480,6 +480,7 @@ struct PlayerView: View {
                     opacity: settings.danmakuOpacity,
                     fontSize: settings.danmakuFontSize,
                     areaFraction: settings.danmakuAreaFraction,
+                    delay: settings.danmakuDelay,
                     topInset: 36,
                     bottomInset: 58
                 )
@@ -544,8 +545,11 @@ struct PlayerView: View {
                 subtitlePanel
             }
             if showDanmakuSettings {
+                let isLandscapePanel = UIScreen.main.bounds.width > UIScreen.main.bounds.height
                 danmakuSettingsPanel
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition((isLandscapePanel
+                                 ? AnyTransition.move(edge: .trailing)
+                                 : AnyTransition.move(edge: .bottom)).combined(with: .opacity))
                     .zIndex(30)
             }
 
@@ -553,8 +557,9 @@ struct PlayerView: View {
                 noticeOverlay(notice)
             }
         }
-        .modifier(RexHideSystemOverlaysModifier())
         .onAppear {
+            RexHomeIndicatorState.shared.setPlayerActive(true)
+            syncHomeIndicator()
             OrientationManager.shared.enterPlayer(followDevice: settings.followDeviceRotation)
             if !didSetup {
                 didSetup = true
@@ -562,6 +567,7 @@ struct PlayerView: View {
             }
         }
         .onDisappear {
+            RexHomeIndicatorState.shared.setPlayerActive(false)
             persistProgress(force: true)
             removeTimeObserver()
             danmakuTask?.cancel()
@@ -620,12 +626,15 @@ struct PlayerView: View {
                 danmakuLoading = false
             }
         }
-        .onChange(of: settings.danmakuFontIndex) { _ in rebuildDanmakuLayout() }
-        .onChange(of: settings.danmakuAreaIndex) { _ in rebuildDanmakuLayout() }
-        .onChange(of: settings.danmakuSpeedIndex) { _ in rebuildDanmakuLayout() }
+        .onChange(of: settings.danmakuFontPercent) { _ in rebuildDanmakuLayout() }
+        .onChange(of: settings.danmakuAreaPercent) { _ in rebuildDanmakuLayout() }
+        .onChange(of: settings.danmakuSpeedQuarter) { _ in rebuildDanmakuLayout() }
         .onChange(of: settings.danmakuShowScroll) { _ in rebuildDanmakuLayout() }
         .onChange(of: settings.danmakuShowTop) { _ in rebuildDanmakuLayout() }
         .onChange(of: settings.danmakuShowBottom) { _ in rebuildDanmakuLayout() }
+        // 方案 A：白条跟随控制栏与弹幕面板一起显隐（不点屏幕自动淡出，点屏幕回来）
+        .onChange(of: controlsVisible) { _ in syncHomeIndicator() }
+        .onChange(of: showDanmakuSettings) { _ in syncHomeIndicator() }
         .task(id: lastInteraction) {
             guard controlsVisible, isPlaying else { return }
             try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -2189,297 +2198,293 @@ struct PlayerView: View {
         return spec.isLive ? "直播不加载弹幕" : "暂未加载弹幕"
     }
 
+    // MARK: - 弹幕设置面板（横屏右侧抽屉 / 竖屏底部抽屉）
+
     private var danmakuSettingsPanel: some View {
         GeometryReader { geo in
-            ZStack(alignment: .bottom) {
-                Color.black.opacity(0.05)
+            let landscape = geo.size.width > geo.size.height
+            ZStack {
+                Color.black.opacity(0.04)
                     .ignoresSafeArea()
                     .onTapGesture { closeDanmakuSettings() }
 
-                Group {
-                    if geo.size.height < 620 {
-                        ScrollView(showsIndicators: false) {
-                            danmakuPanelContent
-                        }
-                        .frame(maxHeight: geo.size.height * 0.92)
-                    } else {
-                        danmakuPanelContent
+                if landscape {
+                    HStack {
+                        Spacer(minLength: 0)
+                        danmakuSideDrawer(panelHeight: max(260, geo.size.height - 20))
                     }
+                    .padding(.vertical, 10)
+                    .padding(.trailing, 10)
+                } else {
+                    VStack {
+                        Spacer(minLength: 0)
+                        danmakuBottomDrawer(availableHeight: geo.size.height)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .ignoresSafeArea(edges: .bottom)
                 }
-                .frame(maxWidth: .infinity)
-                .background(
-                    RexTopRoundedShape(radius: 24)
-                        .fill(.ultraThinMaterial)
-                        .overlay(
-                            RexTopRoundedShape(radius: 24)
-                                .fill(Color(hex: 0x14161E).opacity(0.32))
-                        )
-                )
             }
-            .ignoresSafeArea(edges: .bottom)
         }
     }
 
-    private var danmakuPanelContent: some View {
-        VStack(spacing: 0) {
+    /// 横屏：集中在右侧弹出的窄抽屉，列表装不下时可上下滑动
+    private func danmakuSideDrawer(panelHeight: CGFloat) -> some View {
+        let panelWidth = min(380, max(288, panelHeight * 0.86))
+        return VStack(spacing: 0) {
+            danmakuPanelHeader()
+            danmakuPanelScroll(maxHeight: max(180, panelHeight - 52))
+        }
+        .frame(width: panelWidth, height: panelHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(Color(hex: 0x15161E).opacity(0.58))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
+                )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    /// 竖屏：底部抽出一半高度左右的抽屉，同样可滑动
+    private func danmakuBottomDrawer(availableHeight: CGFloat) -> some View {
+        let scrollHeight = min(max(220, availableHeight * 0.5), 460)
+        return VStack(spacing: 0) {
             Capsule()
                 .fill(Color.white.opacity(0.22))
-                .frame(width: 38, height: 4)
+                .frame(width: 36, height: 4)
                 .padding(.top, 8)
-                .padding(.bottom, 7)
-
-            HStack {
-                Text("弹幕设置")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(.white)
-                Spacer()
-                Button {
-                    closeDanmakuSettings()
-                } label: {
-                    Text("完成")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundColor(RexTheme.accentSoft)
-                        .padding(.horizontal, 12)
-                        .frame(height: 30)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(RexTheme.accent.opacity(0.18))
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.bottom, 9)
-
-            danmakuEnabledCard
-                .padding(.bottom, 8)
-
-            HStack(alignment: .top, spacing: 10) {
-                danmakuSegGroup(title: "弹幕字号",
-                                options: RexPlayerSettings.danmakuFontTitles,
-                                selected: settings.danmakuFontIndex) { settings.danmakuFontIndex = $0 }
-                danmakuSegGroup(title: "滚动速度",
-                                options: RexPlayerSettings.danmakuSpeedTitles,
-                                selected: settings.danmakuSpeedIndex) { settings.danmakuSpeedIndex = $0 }
-            }
-            .padding(.bottom, 8)
-
-            danmakuSegGroup(title: "显示区域",
-                            options: RexPlayerSettings.danmakuAreaTitles,
-                            selected: settings.danmakuAreaIndex) { settings.danmakuAreaIndex = $0 }
-                .padding(.bottom, 8)
-
-            danmakuOpacityGroup
-                .padding(.bottom, 8)
-
-            danmakuTypeGroup
-                .padding(.bottom, 8)
-
-            danmakuSourceRow
-                .padding(.bottom, 8)
-
-            HStack(spacing: 9) {
-                Button {
-                    reloadDanmaku(announce: true)
-                } label: {
-                    Text("重新加载弹幕")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundColor(Color(hex: 0xC7B6FF))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .background(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(RexTheme.accent.opacity(0.16))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(RexTheme.accent.opacity(0.35), lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    openDanmakuSources()
-                } label: {
-                    Text("管理弹幕接口")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundColor(Color(hex: 0xC9CEDD))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .background(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(Color(hex: 0x222633).opacity(0.52))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.06), lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.bottom, 8)
-
-            Text(danmakuStatusText)
-                .font(.system(size: 10))
-                .foregroundColor(Color(hex: 0x666C7D))
-                .lineLimit(1)
+            danmakuPanelHeader()
+            danmakuPanelScroll(maxHeight: scrollHeight)
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 26)
+        .frame(maxWidth: .infinity)
+        .background(
+            RexTopRoundedShape(radius: 24)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RexTopRoundedShape(radius: 24)
+                        .fill(Color(hex: 0x15161E).opacity(0.58))
+                )
+        )
     }
 
-    private var danmakuEnabledCard: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("显示弹幕")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundColor(.white)
-                Text("自动匹配当前影片并显示")
-                    .font(.system(size: 10.5))
-                    .foregroundColor(Color(hex: 0x8A90A2))
-            }
-            Spacer(minLength: 8)
+    private func danmakuPanelHeader() -> some View {
+        HStack(spacing: 7) {
+            Text("弹幕设置")
+                .font(.system(size: 16.5, weight: .bold))
+                .foregroundColor(.white)
+            Text("显示")
+                .font(.system(size: 12))
+                .foregroundColor(Color(hex: 0x9AA0B2))
+                .padding(.leading, 4)
             Toggle("", isOn: Binding(
                 get: { settings.danmakuEnabled },
                 set: { settings.danmakuEnabled = $0 }
             ))
             .labelsHidden()
             .toggleStyle(SwitchToggleStyle(tint: RexTheme.accent))
+            .scaleEffect(0.8, anchor: .leading)
+            .frame(width: 44, height: 30, alignment: .leading)
+            Spacer(minLength: 4)
+            Button {
+                closeDanmakuSettings()
+            } label: {
+                ZStack {
+                    Circle().fill(Color.white.opacity(0.09))
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(.white.opacity(0.82))
+                }
+                .frame(width: 30, height: 30)
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 14)
+        .frame(height: 52)
+    }
+
+    private func danmakuPanelScroll(maxHeight: CGFloat) -> some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(spacing: 0) {
+                danmakuStepRow(title: "显示区域", value: "\(settings.danmakuAreaPercent)%",
+                               canMinus: settings.danmakuAreaPercent > 20,
+                               canPlus: settings.danmakuAreaPercent < 100,
+                               onMinus: { settings.danmakuAreaPercent -= 10 },
+                               onPlus: { settings.danmakuAreaPercent += 10 })
+                danmakuRowDivider()
+
+                danmakuStepRow(title: "不透明度", value: "\(settings.danmakuOpacityPercent)%",
+                               canMinus: settings.danmakuOpacityPercent > 40,
+                               canPlus: settings.danmakuOpacityPercent < 100,
+                               onMinus: { settings.danmakuOpacityPercent -= 10 },
+                               onPlus: { settings.danmakuOpacityPercent += 10 })
+                danmakuRowDivider()
+
+                danmakuStepRow(title: "字体大小", value: "\(settings.danmakuFontPercent)%",
+                               canMinus: settings.danmakuFontPercent > 70,
+                               canPlus: settings.danmakuFontPercent < 150,
+                               onMinus: { settings.danmakuFontPercent -= 10 },
+                               onPlus: { settings.danmakuFontPercent += 10 })
+                danmakuRowDivider()
+
+                danmakuStepRow(title: "弹幕延迟", value: settings.danmakuDelayText,
+                               canMinus: settings.danmakuDelay > RexPlayerSettings.danmakuDelayMin + 0.01,
+                               canPlus: settings.danmakuDelay < RexPlayerSettings.danmakuDelayMax - 0.01,
+                               onMinus: { settings.danmakuDelay -= 0.5 },
+                               onPlus: { settings.danmakuDelay += 0.5 })
+                danmakuRowDivider()
+
+                danmakuStepRow(title: "弹幕速度", value: settings.danmakuSpeedText,
+                               canMinus: settings.danmakuSpeedQuarter > 2,
+                               canPlus: settings.danmakuSpeedQuarter < 8,
+                               onMinus: { settings.danmakuSpeedQuarter -= 1 },
+                               onPlus: { settings.danmakuSpeedQuarter += 1 })
+                danmakuRowDivider()
+
+                danmakuTypeGroup
+                danmakuRowDivider()
+
+                danmakuSourceRow
+                danmakuRowDivider()
+
+                danmakuReloadRow
+
+                Text(danmakuStatusText)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(Color(hex: 0x6F7586))
+                    .lineLimit(1)
+                    .padding(.top, 7)
+                    .padding(.bottom, 30)
+            }
+            .padding(.horizontal, 14)
+        }
+        .frame(maxHeight: maxHeight)
+        .mask(
+            LinearGradient(stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 0.94),
+                .init(color: .clear, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        )
+    }
+
+    private func danmakuStepRow(title: String,
+                                value: String,
+                                canMinus: Bool,
+                                canPlus: Bool,
+                                onMinus: @escaping () -> Void,
+                                onPlus: @escaping () -> Void) -> some View {
+        HStack(spacing: 4) {
+            Text("\(title)：")
+                .font(.system(size: 13.8))
+                .foregroundColor(Color(hex: 0xB9BECC))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Text(value)
+                .font(.system(size: 14.5, weight: .semibold).monospacedDigit())
+                .foregroundColor(.white)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            danmakuStepper(canMinus: canMinus, canPlus: canPlus, onMinus: onMinus, onPlus: onPlus)
+        }
+        .frame(height: 52)
+    }
+
+    private func danmakuStepper(canMinus: Bool,
+                                canPlus: Bool,
+                                onMinus: @escaping () -> Void,
+                                onPlus: @escaping () -> Void) -> some View {
+        HStack(spacing: 0) {
+            Button(action: onMinus) {
+                Image(systemName: "minus")
+                    .font(.system(size: 12, weight: .bold))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canMinus)
+            .opacity(canMinus ? 1 : 0.3)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.12))
+                .frame(width: 1, height: 15)
+
+            Button(action: onPlus) {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .bold))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canPlus)
+            .opacity(canPlus ? 1 : 0.3)
+        }
+        .foregroundColor(.white.opacity(0.92))
+        .frame(width: 112, height: 32)
         .background(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(Color(hex: 0x1C1F2A).opacity(0.52))
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.white.opacity(0.075))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.055), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.8)
         )
     }
 
-    private func danmakuSegGroup(title: String,
-                                 options: [String],
-                                 selected: Int,
-                                 onSelect: @escaping (Int) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 12.5))
-                    .foregroundColor(Color(hex: 0xA9AEBE))
-                Spacer(minLength: 4)
-                if options.indices.contains(selected) {
-                    Text(options[selected])
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color(hex: 0xB9A8FF))
-                }
-            }
-            HStack(spacing: 2) {
-                ForEach(Array(options.enumerated()), id: \.offset) { idx, option in
-                    Button {
-                        onSelect(idx)
-                    } label: {
-                        Text(option)
-                            .font(.system(size: 12.5, weight: idx == selected ? .semibold : .regular))
-                            .foregroundColor(idx == selected ? .white : Color(hex: 0x9BA1B3))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.78)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 30)
-                            .background(
-                                Group {
-                                    if idx == selected {
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(LinearGradient(colors: [RexTheme.accent, Color(hex: 0x6A4AE8)],
-                                                                 startPoint: .topLeading,
-                                                                 endPoint: .bottomTrailing))
-                                    }
-                                }
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(3)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color(hex: 0x1C1F2A).opacity(0.52))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.055), lineWidth: 1)
-            )
-        }
-    }
-
-    private var danmakuOpacityGroup: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                Text("不透明度")
-                    .font(.system(size: 12.5))
-                    .foregroundColor(Color(hex: 0xA9AEBE))
-                Spacer()
-                Text(RexPlayerSettings.danmakuOpacityTitles[min(max(settings.danmakuOpacityIndex, 0), 3)])
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(hex: 0xB9A8FF))
-            }
-            Slider(value: Binding(
-                get: { Double(settings.danmakuOpacityIndex) },
-                set: { settings.danmakuOpacityIndex = Int($0.rounded()) }
-            ), in: 0...3, step: 1)
-            .tint(RexTheme.accent)
-
-            HStack {
-                ForEach(Array(RexPlayerSettings.danmakuOpacityTitles.enumerated()), id: \.offset) { idx, t in
-                    Text(t)
-                        .font(.system(size: 9.5, weight: idx == settings.danmakuOpacityIndex ? .semibold : .regular))
-                        .foregroundColor(idx == settings.danmakuOpacityIndex ? Color(hex: 0xB9A8FF) : Color(hex: 0x6F7586))
-                    if idx < RexPlayerSettings.danmakuOpacityTitles.count - 1 {
-                        Spacer(minLength: 0)
-                    }
-                }
-            }
-        }
+    private func danmakuRowDivider() -> some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.06))
+            .frame(height: 0.6)
     }
 
     private var danmakuTypeGroup: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("弹幕类型")
-                    .font(.system(size: 12.5))
-                    .foregroundColor(Color(hex: 0xA9AEBE))
-                Spacer()
-                Text("已选 \(settings.danmakuTypeCount) 项")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(hex: 0xB9A8FF))
-            }
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
+                Text("弹幕类型")
+                    .font(.system(size: 13.8))
+                    .foregroundColor(Color(hex: 0xB9BECC))
+                Text("已选 \(settings.danmakuTypeCount) 项")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(Color(hex: 0xB9A8FF))
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 7) {
                 danmakuTypeChip("滚动", isOn: settings.danmakuShowScroll) { settings.danmakuShowScroll.toggle() }
                 danmakuTypeChip("顶部", isOn: settings.danmakuShowTop) { settings.danmakuShowTop.toggle() }
                 danmakuTypeChip("底部", isOn: settings.danmakuShowBottom) { settings.danmakuShowBottom.toggle() }
             }
         }
+        .padding(.vertical, 12)
     }
 
     private func danmakuTypeChip(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 if isOn {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                 }
                 Text(title)
-                    .font(.system(size: 12, weight: isOn ? .semibold : .regular))
+                    .font(.system(size: 12.5, weight: isOn ? .semibold : .regular))
+                    .lineLimit(1)
             }
             .foregroundColor(isOn ? Color(hex: 0xD6CBFF) : Color(hex: 0x9BA1B3))
             .frame(maxWidth: .infinity)
-            .frame(height: 32)
+            .frame(height: 30)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isOn ? RexTheme.accent.opacity(0.2) : Color(hex: 0x1C1F2A))
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isOn ? RexTheme.accent.opacity(0.22) : Color.white.opacity(0.055))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(isOn ? RexTheme.accent.opacity(0.65) : Color.white.opacity(0.07), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(isOn ? RexTheme.accent.opacity(0.6) : Color.white.opacity(0.05), lineWidth: 0.8)
             )
         }
         .buttonStyle(.plain)
@@ -2491,19 +2496,19 @@ struct PlayerView: View {
         } label: {
             HStack(spacing: 9) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(LinearGradient(colors: [RexTheme.accent, Color(hex: 0xC05CFF)],
                                              startPoint: .topLeading,
                                              endPoint: .bottomTrailing))
                     Text("弹")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 10.5, weight: .bold))
                         .foregroundColor(.white)
                 }
-                .frame(width: 28, height: 28)
+                .frame(width: 25, height: 25)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("弹幕接口")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundColor(.white)
                     Text(danmakuSourceDetail)
                         .font(.system(size: 10))
@@ -2512,21 +2517,32 @@ struct PlayerView: View {
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(Color(hex: 0x6B7183))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(Color(hex: 0x1C1F2A).opacity(0.52))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.055), lineWidth: 1)
-            )
+            .frame(height: 50)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private var danmakuReloadRow: some View {
+        Button {
+            reloadDanmaku(announce: true)
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text(danmakuLoading ? "正在加载弹幕…" : "重新加载弹幕")
+                    .font(.system(size: 13, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundColor(Color(hex: 0xC7B6FF))
+            .frame(height: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(danmakuLoading)
     }
 
     private func closeDanmakuSettings() {
@@ -2550,6 +2566,12 @@ struct PlayerView: View {
     private func showControls() {
         controlsVisible = true
         lastInteraction = Date()
+    }
+
+    /// 方案 A：白条跟随控制栏显隐（不点屏幕控制栏隐藏时白条自动淡出，点屏幕回来）；
+    /// 弹幕设置面板打开时也隐藏，避免白条压在画面底部。
+    private func syncHomeIndicator() {
+        RexHomeIndicatorState.shared.setHidden(!controlsVisible || showDanmakuSettings)
     }
 
     private func formatTime(_ seconds: Double) -> String {
@@ -2577,33 +2599,3 @@ private struct RexTopRoundedShape: Shape {
     }
 }
 
-/// 播放页隐藏系统覆盖层（底部 Home 指示条），避免白条遮挡画面与字幕。
-private struct RexHideSystemOverlaysModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 16.0, *) {
-            content.persistentSystemOverlays(.hidden)
-        } else {
-            content.background(
-                RexHomeIndicatorHider()
-                    .frame(width: 1, height: 1)
-                    .opacity(0.001)
-                    .allowsHitTesting(false)
-            )
-        }
-    }
-}
-
-private struct RexHomeIndicatorHider: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> UIViewController {
-        RexHomeIndicatorHidingController()
-    }
-
-    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
-        uiViewController.setNeedsUpdateOfHomeIndicatorAutoHidden()
-        uiViewController.parent?.setNeedsUpdateOfHomeIndicatorAutoHidden()
-    }
-}
-
-private final class RexHomeIndicatorHidingController: UIViewController {
-    override var prefersHomeIndicatorAutoHidden: Bool { true }
-}

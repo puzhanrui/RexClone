@@ -85,13 +85,15 @@ struct RexDanmakuOverlay: View {
     let opacity: Double
     let fontSize: CGFloat
     let areaFraction: Double
+    /// 弹幕延迟（秒）：正值让弹幕更晚出现
+    let delay: Double
     let topInset: CGFloat
     let bottomInset: CGFloat
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying)) { timeline in
             Canvas { context, size in
-                let now = baseTime + (isPlaying ? timeline.date.timeIntervalSince(anchorDate) * rate : 0)
+                let now = baseTime + (isPlaying ? timeline.date.timeIntervalSince(anchorDate) * rate : 0) - delay
                 var ctx = context
                 draw(into: &ctx, size: size, now: now)
             }

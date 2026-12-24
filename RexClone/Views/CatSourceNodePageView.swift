@@ -324,7 +324,7 @@ private struct CatSourceNodeWebView: UIViewRepresentable {
                 .compactMap { $0 as? UIWindowScene }
                 .flatMap { $0.windows }
                 .first { $0.isKeyWindow }
-            var top = keyWindow?.rootViewController
+            var top = keyWindow?.rexTopViewController
             while let presented = top?.presentedViewController { top = presented }
             return top
         }

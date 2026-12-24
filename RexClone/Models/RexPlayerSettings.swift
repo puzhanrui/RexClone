@@ -219,52 +219,85 @@ final class RexPlayerSettings: ObservableObject {
         set { store(newValue, "danmakuEnabled") }
     }
 
-    static let danmakuOpacityTitles = ["40%", "60%", "80%", "100%"]
-    static let danmakuOpacityValues: [Double] = [0.4, 0.6, 0.8, 1.0]
+    // 下面五项都用步进器调节（播放页右侧抽屉 / 设置页共用同一份存储）。
 
-    var danmakuOpacityIndex: Int {
-        get { clamp(integer("danmakuOpacityIndex", 2), 0, 3) }
-        set { store(clamp(newValue, 0, 3), "danmakuOpacityIndex") }
-    }
+    /// 显示区域 20%~100%，步进 10%
+    static let danmakuAreaRange = 20...100
 
-    var danmakuOpacity: Double {
-        RexPlayerSettings.danmakuOpacityValues[danmakuOpacityIndex]
-    }
-
-    static let danmakuFontTitles = ["小", "中", "大"]
-    static let danmakuFontValues: [CGFloat] = [12, 14, 17]
-
-    var danmakuFontIndex: Int {
-        get { clamp(integer("danmakuFontIndex", 1), 0, 2) }
-        set { store(clamp(newValue, 0, 2), "danmakuFontIndex") }
-    }
-
-    var danmakuFontSize: CGFloat {
-        RexPlayerSettings.danmakuFontValues[danmakuFontIndex]
-    }
-
-    static let danmakuAreaTitles = ["1/4 屏", "1/2 屏", "3/4 屏", "全屏"]
-    static let danmakuAreaValues: [Double] = [0.25, 0.5, 0.75, 1.0]
-
-    var danmakuAreaIndex: Int {
-        get { clamp(integer("danmakuAreaIndex", 1), 0, 3) }
-        set { store(clamp(newValue, 0, 3), "danmakuAreaIndex") }
+    var danmakuAreaPercent: Int {
+        get { clamp(integer("danmakuAreaPercent", 30), 20, 100) }
+        set { store(clamp(newValue, 20, 100), "danmakuAreaPercent") }
     }
 
     var danmakuAreaFraction: Double {
-        RexPlayerSettings.danmakuAreaValues[danmakuAreaIndex]
+        Double(danmakuAreaPercent) / 100.0
     }
 
-    static let danmakuSpeedTitles = ["慢", "中", "快"]
-    static let danmakuSpeedFactors: [Double] = [0.75, 1.0, 1.35]
+    /// 不透明度 40%~100%，步进 10%
+    static let danmakuOpacityRange = 40...100
 
-    var danmakuSpeedIndex: Int {
-        get { clamp(integer("danmakuSpeedIndex", 1), 0, 2) }
-        set { store(clamp(newValue, 0, 2), "danmakuSpeedIndex") }
+    var danmakuOpacityPercent: Int {
+        get { clamp(integer("danmakuOpacityPercent", 70), 40, 100) }
+        set { store(clamp(newValue, 40, 100), "danmakuOpacityPercent") }
+    }
+
+    var danmakuOpacity: Double {
+        Double(danmakuOpacityPercent) / 100.0
+    }
+
+    /// 字体大小 70%~150%，步进 10%；100% = 15pt
+    static let danmakuFontRange = 70...150
+    static let danmakuFontBase: CGFloat = 15
+
+    var danmakuFontPercent: Int {
+        get { clamp(integer("danmakuFontPercent", 100), 70, 150) }
+        set { store(clamp(newValue, 70, 150), "danmakuFontPercent") }
+    }
+
+    var danmakuFontSize: CGFloat {
+        CGFloat(danmakuFontPercent) / 100.0 * RexPlayerSettings.danmakuFontBase
+    }
+
+    /// 弹幕延迟（秒），-5.0 ~ 10.0，步进 0.5；正值表示弹幕更晚出现
+    static let danmakuDelayMin = -5.0
+    static let danmakuDelayMax = 10.0
+    static let danmakuDelayStep = 0.5
+
+    var danmakuDelay: Double {
+        get {
+            let k = key("danmakuDelay")
+            guard defaults.object(forKey: k) != nil else { return 0 }
+            return min(max(defaults.double(forKey: k), Self.danmakuDelayMin), Self.danmakuDelayMax)
+        }
+        set {
+            let stepped = (newValue / Self.danmakuDelayStep).rounded() * Self.danmakuDelayStep
+            let clamped = min(max(stepped, Self.danmakuDelayMin), Self.danmakuDelayMax)
+            defaults.set(clamped, forKey: key("danmakuDelay"))
+            objectWillChange.send()
+        }
+    }
+
+    var danmakuDelayText: String {
+        String(format: "%.1fs", locale: Locale(identifier: "en_US_POSIX"), danmakuDelay)
+    }
+
+    /// 弹幕速度 0.5x ~ 2.0x，步进 0.25x（4 = 1x）
+    static let danmakuSpeedQuarterRange = 2...8
+
+    var danmakuSpeedQuarter: Int {
+        get { clamp(integer("danmakuSpeedQuarter", 4), 2, 8) }
+        set { store(clamp(newValue, 2, 8), "danmakuSpeedQuarter") }
     }
 
     var danmakuSpeedFactor: Double {
-        RexPlayerSettings.danmakuSpeedFactors[danmakuSpeedIndex]
+        Double(danmakuSpeedQuarter) / 4.0
+    }
+
+    var danmakuSpeedText: String {
+        var text = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), danmakuSpeedFactor)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text + "x"
     }
 
     /// 弹幕类型过滤：滚动 / 顶部固定 / 底部固定

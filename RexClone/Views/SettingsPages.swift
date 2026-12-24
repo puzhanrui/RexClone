@@ -41,6 +41,56 @@ struct RexSettingsPickerRow: View {
     }
 }
 
+/// 设置页数值步进行：左侧标题，右侧「当前值 + −/+ 步进器」，与播放页弹幕抽屉一致。
+struct RexSettingsStepperRow: View {
+    let title: String
+    let valueText: String
+    let canMinus: Bool
+    let canPlus: Bool
+    let onMinus: () -> Void
+    let onPlus: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.rex(15, .medium))
+                .foregroundColor(RexTheme.textPrimary)
+            Spacer(minLength: 8)
+            Text(valueText)
+                .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                .foregroundColor(RexTheme.textSecondary)
+            HStack(spacing: 0) {
+                stepperButton("minus", enabled: canMinus, action: onMinus)
+                Rectangle()
+                    .fill(RexTheme.textTertiary.opacity(0.25))
+                    .frame(width: 1, height: 15)
+                stepperButton("plus", enabled: canPlus, action: onPlus)
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(RexTheme.surfaceStyle(0.9))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(RexTheme.textTertiary.opacity(0.14), lineWidth: 0.8)
+            )
+        }
+        .padding(.vertical, 10)
+    }
+
+    private func stepperButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(RexTheme.textPrimary.opacity(enabled ? 1 : 0.28))
+                .frame(width: 34, height: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+}
+
 struct RexRadioRow: View {
     let title: String
     let subtitle: String?
@@ -250,13 +300,50 @@ struct PlaybackSettingsView: View {
                     RexSettingsGroup {
                         RexToggleRow(title: "启用弹幕", subtitle: "自动匹配并显示当前影片的弹幕，接口在下方「弹幕接口」里管理。", isOn: bind(\.danmakuEnabled))
                         RexDivider()
-                        RexSettingsPickerRow(title: "不透明度", options: RexPlayerSettings.danmakuOpacityTitles, selection: bind(\.danmakuOpacityIndex))
+                        RexSettingsStepperRow(
+                            title: "显示区域",
+                            valueText: "\(playerSettings.danmakuAreaPercent)%",
+                            canMinus: playerSettings.danmakuAreaPercent > 20,
+                            canPlus: playerSettings.danmakuAreaPercent < 100,
+                            onMinus: { playerSettings.danmakuAreaPercent -= 10 },
+                            onPlus: { playerSettings.danmakuAreaPercent += 10 }
+                        )
                         RexDivider()
-                        RexSettingsPickerRow(title: "字号", options: RexPlayerSettings.danmakuFontTitles, selection: bind(\.danmakuFontIndex))
+                        RexSettingsStepperRow(
+                            title: "不透明度",
+                            valueText: "\(playerSettings.danmakuOpacityPercent)%",
+                            canMinus: playerSettings.danmakuOpacityPercent > 40,
+                            canPlus: playerSettings.danmakuOpacityPercent < 100,
+                            onMinus: { playerSettings.danmakuOpacityPercent -= 10 },
+                            onPlus: { playerSettings.danmakuOpacityPercent += 10 }
+                        )
                         RexDivider()
-                        RexSettingsPickerRow(title: "显示区域", options: RexPlayerSettings.danmakuAreaTitles, selection: bind(\.danmakuAreaIndex))
+                        RexSettingsStepperRow(
+                            title: "字体大小",
+                            valueText: "\(playerSettings.danmakuFontPercent)%",
+                            canMinus: playerSettings.danmakuFontPercent > 70,
+                            canPlus: playerSettings.danmakuFontPercent < 150,
+                            onMinus: { playerSettings.danmakuFontPercent -= 10 },
+                            onPlus: { playerSettings.danmakuFontPercent += 10 }
+                        )
                         RexDivider()
-                        RexSettingsPickerRow(title: "滚动速度", options: RexPlayerSettings.danmakuSpeedTitles, selection: bind(\.danmakuSpeedIndex))
+                        RexSettingsStepperRow(
+                            title: "弹幕延迟",
+                            valueText: playerSettings.danmakuDelayText,
+                            canMinus: playerSettings.danmakuDelay > RexPlayerSettings.danmakuDelayMin + 0.01,
+                            canPlus: playerSettings.danmakuDelay < RexPlayerSettings.danmakuDelayMax - 0.01,
+                            onMinus: { playerSettings.danmakuDelay -= 0.5 },
+                            onPlus: { playerSettings.danmakuDelay += 0.5 }
+                        )
+                        RexDivider()
+                        RexSettingsStepperRow(
+                            title: "弹幕速度",
+                            valueText: playerSettings.danmakuSpeedText,
+                            canMinus: playerSettings.danmakuSpeedQuarter > 2,
+                            canPlus: playerSettings.danmakuSpeedQuarter < 8,
+                            onMinus: { playerSettings.danmakuSpeedQuarter -= 1 },
+                            onPlus: { playerSettings.danmakuSpeedQuarter += 1 }
+                        )
                         RexDivider()
                         Button {
                             router.push(.danmakuSources)
@@ -281,7 +368,7 @@ struct PlaybackSettingsView: View {
                         .buttonStyle(.plain)
                     }
 
-                    RexSettingsNote(text: "App 默认内置 5 个弹弹play 兼容弹幕接口（danmu_api 服务），无需配置即可使用；可在「弹幕接口」里添加、删除或单独关闭。接口地址后附带 appId、appSecret 参数时会自动按官方规则签名。播放时点顶部「弹」按钮可打开弹幕设置面板。")
+                    RexSettingsNote(text: "App 默认内置 5 个弹弹play 兼容弹幕接口（danmu_api 服务），无需配置即可使用；可在「弹幕接口」里添加、删除或单独关闭。接口地址后附带 appId、appSecret 参数时会自动按官方规则签名。播放时点顶部「弹」按钮可打开弹幕设置面板（横屏从右侧滑出，列表可上下滑动）。")
 
                     RexSettingsSectionTitle(text: "来源")
 
