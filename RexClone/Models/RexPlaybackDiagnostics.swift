@@ -173,9 +173,11 @@ enum RexPlaybackDiagnostics {
         var parts: [String] = []
         if let log = item.errorLog(), let event = log.events.last {
             var seg: [String] = []
-            if !event.errorComment.isEmpty { seg.append(event.errorComment) }
+            let comment: String? = event.errorComment
+            if let comment = comment, !comment.isEmpty { seg.append(comment) }
             seg.append("status=\(event.errorStatusCode)")
-            if let domain = event.errorDomain, !domain.isEmpty { seg.append("domain=\(domain)") }
+            let domain: String? = event.errorDomain
+            if let domain = domain, !domain.isEmpty { seg.append("domain=\(domain)") }
             if let server = event.serverAddress, !server.isEmpty { seg.append("server=\(server)") }
             if let uri = event.uri, !uri.isEmpty, let host = URL(string: uri)?.host { seg.append("host=\(host)") }
             parts.append("错误日志=\(seg.joined(separator: ","))")
