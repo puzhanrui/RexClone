@@ -557,9 +557,8 @@ struct PlayerView: View {
                 noticeOverlay(notice)
             }
         }
+        .modifier(RexHomeIndicatorModifier(hidden: !controlsVisible || showDanmakuSettings))
         .onAppear {
-            RexHomeIndicatorState.shared.setPlayerActive(true)
-            syncHomeIndicator()
             OrientationManager.shared.enterPlayer(followDevice: settings.followDeviceRotation)
             if !didSetup {
                 didSetup = true
@@ -567,7 +566,6 @@ struct PlayerView: View {
             }
         }
         .onDisappear {
-            RexHomeIndicatorState.shared.setPlayerActive(false)
             persistProgress(force: true)
             removeTimeObserver()
             danmakuTask?.cancel()
@@ -632,9 +630,6 @@ struct PlayerView: View {
         .onChange(of: settings.danmakuShowScroll) { _ in rebuildDanmakuLayout() }
         .onChange(of: settings.danmakuShowTop) { _ in rebuildDanmakuLayout() }
         .onChange(of: settings.danmakuShowBottom) { _ in rebuildDanmakuLayout() }
-        // 方案 A：白条跟随控制栏与弹幕面板一起显隐（不点屏幕自动淡出，点屏幕回来）
-        .onChange(of: controlsVisible) { _ in syncHomeIndicator() }
-        .onChange(of: showDanmakuSettings) { _ in syncHomeIndicator() }
         .task(id: lastInteraction) {
             guard controlsVisible, isPlaying else { return }
             try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -2568,12 +2563,6 @@ struct PlayerView: View {
         lastInteraction = Date()
     }
 
-    /// 方案 A：白条跟随控制栏显隐（不点屏幕控制栏隐藏时白条自动淡出，点屏幕回来）；
-    /// 弹幕设置面板打开时也隐藏，避免白条压在画面底部。
-    private func syncHomeIndicator() {
-        RexHomeIndicatorState.shared.setHidden(!controlsVisible || showDanmakuSettings)
-    }
-
     private func formatTime(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds > 0 else { return "00:00" }
         let total = Int(seconds)
@@ -2599,3 +2588,43 @@ private struct RexTopRoundedShape: Shape {
     }
 }
 
+
+/// 底部白条（Home Indicator）显隐：方案 A —— 跟随播放控制栏 / 弹幕面板。
+/// iOS 16+ 用官方 SwiftUI 修饰符动态切换；不触碰 window 根控制器，避免启动崩溃。
+struct RexHomeIndicatorModifier: ViewModifier {
+    let hidden: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.persistentSystemOverlays(hidden ? .hidden : .automatic)
+        } else {
+            content.background(
+                RexHomeIndicatorHider(hidden: hidden)
+                    .frame(width: 1, height: 1)
+                    .opacity(0.001)
+                    .allowsHitTesting(false)
+            )
+        }
+    }
+}
+
+private struct RexHomeIndicatorHider: UIViewControllerRepresentable {
+    let hidden: Bool
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        RexHomeIndicatorHidingController()
+    }
+
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
+        (uiViewController as? RexHomeIndicatorHidingController)?.hidden = hidden
+        uiViewController.setNeedsUpdateOfHomeIndicatorAutoHidden()
+        uiViewController.parent?.setNeedsUpdateOfHomeIndicatorAutoHidden()
+    }
+}
+
+private final class RexHomeIndicatorHidingController: UIViewController {
+    var hidden = false {
+        didSet { setNeedsUpdateOfHomeIndicatorAutoHidden() }
+    }
+    override var prefersHomeIndicatorAutoHidden: Bool { hidden }
+}

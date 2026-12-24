@@ -171,9 +171,6 @@ struct RootView: View {
         }
         .environmentObject(router)
         .preferredColorScheme(preferredScheme)
-        .onAppear {
-            RexHomeIndicatorState.shared.installIfNeeded()
-        }
         .onChange(of: router.tab) { _ in
             if dockMenuVisible { dockMenuVisible = false }
         }
@@ -474,7 +471,7 @@ private struct RexSwipeBackGesture: UIViewRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard parent.enabled, let view = gestureRecognizer.view else { return false }
             // 有弹层（sheet / alert）时不触发返回
-            if view.window?.rexHasPresentedModal == true { return false }
+            if view.window?.rootViewController?.presentedViewController != nil { return false }
             let point = touch.location(in: view)
             guard point.x <= 55 else { return false }
             // 左边缘起手时，让触摸点所在的所有滚动视图等待本手势失败，避免被 ScrollView 抢走
