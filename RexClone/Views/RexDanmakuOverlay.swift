@@ -15,50 +15,79 @@ struct RexDanmakuTrackItem: Identifiable {
 }
 
 /// 轨道分配：滚动弹幕按「上一条尾部离开右边缘」复用轨道，顶部/底部固定弹幕各占一半轨道。
+/// 关键点：轨道数量按「实际渲染区域尺寸」计算（横屏时高度只有 ~390pt），
+/// 否则会用竖屏高度算出 10+ 条轨道，绘制时再取模压到 3 条轨道上，导致严重重叠。
 enum RexDanmakuLayout {
+    struct Metrics {
+        let laneHeight: Double
+        let scrollLanes: Int
+        let fixedLanes: Int
+        let usableHeight: Double
+    }
+
+    static func metrics(viewSize: CGSize,
+                        fontSize: CGFloat,
+                        areaFraction: Double,
+                        topInset: CGFloat,
+                        bottomInset: CGFloat) -> Metrics {
+        let laneHeight = Double(fontSize) * 1.5
+        let available = max(laneHeight, Double(viewSize.height - topInset - bottomInset))
+        let usableHeight = available * max(0.2, min(1.0, areaFraction))
+        let scrollLanes = max(1, Int(usableHeight / laneHeight))
+        let fixedLanes = max(1, scrollLanes / 2)
+        return Metrics(laneHeight: laneHeight,
+                       scrollLanes: scrollLanes,
+                       fixedLanes: fixedLanes,
+                       usableHeight: usableHeight)
+    }
+
     static func makeItems(comments: [RexDanmakuComment],
+                          viewSize: CGSize,
                           fontSize: CGFloat,
                           areaFraction: Double,
-                          speedFactor: Double) -> [RexDanmakuTrackItem] {
-        guard !comments.isEmpty else { return [] }
+                          speedFactor: Double,
+                          density: Double,
+                          topInset: CGFloat,
+                          bottomInset: CGFloat) -> [RexDanmakuTrackItem] {
+        guard !comments.isEmpty, viewSize.width > 0, viewSize.height > 0 else { return [] }
+        let m = metrics(viewSize: viewSize,
+                        fontSize: fontSize,
+                        areaFraction: areaFraction,
+                        topInset: topInset,
+                        bottomInset: bottomInset)
         let sorted = comments.sorted { $0.time < $1.time }
-        let laneHeight = Double(fontSize) * 1.5
-        let screenHeight = max(320.0, Double(UIScreen.main.bounds.height))
-        let areaHeight = screenHeight * max(0.2, min(1.0, areaFraction))
-        let scrollLanes = max(1, Int(areaHeight / laneHeight))
-        let fixedLanes = max(1, scrollLanes / 2)
-        var scrollFree = [Double](repeating: 0, count: scrollLanes)
-        var topFree = [Double](repeating: 0, count: fixedLanes)
-        var bottomFree = [Double](repeating: 0, count: fixedLanes)
+        var scrollFree = [Double](repeating: 0, count: m.scrollLanes)
+        var topFree = [Double](repeating: 0, count: m.fixedLanes)
+        var bottomFree = [Double](repeating: 0, count: m.fixedLanes)
         let baseSpeed = 130.0 * max(0.5, min(2.0, speedFactor))
+        let clampedDensity = max(0.2, min(1.0, density))
+        // 密度越低，同一条轨道上两条弹幕之间的时间间隔越大
+        let gap = 0.25 + (1.0 - clampedDensity) * 2.5
         var items: [RexDanmakuTrackItem] = []
         items.reserveCapacity(sorted.count)
 
         for comment in sorted {
             let width = estimateWidth(comment.text, fontSize: fontSize)
             if comment.isTop {
-                let lane = pickLane(&topFree, at: comment.time, occupy: 4.0)
+                guard let lane = pickLane(&topFree, at: comment.time, occupy: 4.0) else { continue }
                 items.append(RexDanmakuTrackItem(id: comment.id, comment: comment, lane: lane, speed: 0, width: width, isTop: true, isBottom: false))
             } else if comment.isBottom {
-                let lane = pickLane(&bottomFree, at: comment.time, occupy: 4.0)
+                guard let lane = pickLane(&bottomFree, at: comment.time, occupy: 4.0) else { continue }
                 items.append(RexDanmakuTrackItem(id: comment.id, comment: comment, lane: lane, speed: 0, width: width, isTop: false, isBottom: true))
             } else {
-                let lane = pickLane(&scrollFree, at: comment.time, occupy: width / baseSpeed + 0.35)
+                let occupy = width / baseSpeed + gap
+                // 轨道都占满时直接丢弃，绝不硬塞到占用最少的轨道上造成重叠
+                guard let lane = pickLane(&scrollFree, at: comment.time, occupy: occupy) else { continue }
                 items.append(RexDanmakuTrackItem(id: comment.id, comment: comment, lane: lane, speed: baseSpeed, width: width, isTop: false, isBottom: false))
             }
         }
         return items
     }
 
-    private static func pickLane(_ free: inout [Double], at time: Double, occupy: Double) -> Int {
-        if let idx = free.firstIndex(where: { $0 <= time }) {
-            free[idx] = time + occupy
-            return idx
-        }
-        var best = 0
-        for i in 1..<free.count where free[i] < free[best] { best = i }
-        free[best] = time + occupy
-        return best
+    private static func pickLane(_ free: inout [Double], at time: Double, occupy: Double) -> Int? {
+        guard let idx = free.firstIndex(where: { $0 <= time }) else { return nil }
+        free[idx] = time + occupy
+        return idx
     }
 
     /// 估算文本宽度：CJK 约 1 个字宽，ASCII 约 0.56 个字宽
@@ -75,9 +104,38 @@ enum RexDanmakuLayout {
     }
 }
 
+/// 按「实际尺寸 + 参数」缓存轨道布局，尺寸变化（横竖屏切换）时才重算。
+private final class RexDanmakuLayoutStore {
+    private var key = ""
+    private var cached: [RexDanmakuTrackItem] = []
+
+    func items(for size: CGSize,
+               comments: [RexDanmakuComment],
+               fontSize: CGFloat,
+               areaFraction: Double,
+               speedFactor: Double,
+               density: Double,
+               topInset: CGFloat,
+               bottomInset: CGFloat) -> [RexDanmakuTrackItem] {
+        let newKey = "\(Int(size.width))x\(Int(size.height))|\(fontSize)|\(areaFraction)|\(speedFactor)|\(density)|\(topInset)|\(bottomInset)|\(comments.count)|\(comments.first?.id ?? "")|\(comments.last?.id ?? "")"
+        if newKey != key {
+            key = newKey
+            cached = RexDanmakuLayout.makeItems(comments: comments,
+                                                viewSize: size,
+                                                fontSize: fontSize,
+                                                areaFraction: areaFraction,
+                                                speedFactor: speedFactor,
+                                                density: density,
+                                                topInset: topInset,
+                                                bottomInset: bottomInset)
+        }
+        return cached
+    }
+}
+
 /// 弹幕覆盖层：TimelineView 30fps 驱动 Canvas 绘制，只画当前时间窗口内的弹幕。
 struct RexDanmakuOverlay: View {
-    let items: [RexDanmakuTrackItem]
+    let comments: [RexDanmakuComment]
     let baseTime: Double
     let anchorDate: Date
     let isPlaying: Bool
@@ -85,31 +143,48 @@ struct RexDanmakuOverlay: View {
     let opacity: Double
     let fontSize: CGFloat
     let areaFraction: Double
+    /// 滚动速度倍率
+    let speedFactor: Double
+    /// 弹幕密度 0.2...1.0
+    let density: Double
     /// 弹幕延迟（秒）：正值让弹幕更晚出现
     let delay: Double
     let topInset: CGFloat
     let bottomInset: CGFloat
 
+    @State private var store = RexDanmakuLayoutStore()
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying)) { timeline in
-            Canvas { context, size in
-                let now = baseTime + (isPlaying ? timeline.date.timeIntervalSince(anchorDate) * rate : 0) - delay
-                var ctx = context
-                draw(into: &ctx, size: size, now: now)
+        GeometryReader { geo in
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isPlaying)) { timeline in
+                Canvas { context, size in
+                    let items = store.items(for: size,
+                                            comments: comments,
+                                            fontSize: fontSize,
+                                            areaFraction: areaFraction,
+                                            speedFactor: speedFactor,
+                                            density: density,
+                                            topInset: topInset,
+                                            bottomInset: bottomInset)
+                    let now = baseTime + (isPlaying ? timeline.date.timeIntervalSince(anchorDate) * rate : 0) - delay
+                    var ctx = context
+                    draw(into: &ctx, size: size, items: items, now: now)
+                }
             }
         }
         .opacity(opacity)
         .allowsHitTesting(false)
     }
 
-    private func draw(into context: inout GraphicsContext, size: CGSize, now: Double) {
+    private func draw(into context: inout GraphicsContext, size: CGSize, items: [RexDanmakuTrackItem], now: Double) {
         guard size.width > 0, size.height > 0, !items.isEmpty else { return }
-        let laneHeight = fontSize * 1.5
-        let usableHeight = max(laneHeight, (size.height - topInset - bottomInset) * CGFloat(max(0.2, min(1.0, areaFraction))))
-        let scrollLanes = max(1, Int(usableHeight / laneHeight))
-        let fixedLanes = max(1, scrollLanes / 2)
+        let m = RexDanmakuLayout.metrics(viewSize: size,
+                                         fontSize: fontSize,
+                                         areaFraction: areaFraction,
+                                         topInset: topInset,
+                                         bottomInset: bottomInset)
         let maxLife = 16.0
-        var index = lowerBound(now - maxLife)
+        var index = lowerBound(items, time: now - maxLife)
         var drawn = 0
         let drawLimit = 180
         context.addFilter(.shadow(color: .black.opacity(0.8), radius: 1.4, x: 0, y: 1))
@@ -129,27 +204,27 @@ struct RexDanmakuOverlay: View {
                 .foregroundColor(color(from: item.comment.color))
             let resolved = context.resolve(text)
             if item.isTop {
-                let lane = item.lane % fixedLanes
-                let y = topInset + fontSize * 0.7 + CGFloat(lane) * laneHeight
+                let lane = item.lane % m.fixedLanes
+                let y = topInset + fontSize * 0.7 + CGFloat(lane) * CGFloat(m.laneHeight)
                 context.draw(resolved, at: CGPoint(x: size.width / 2, y: y), anchor: .center)
                 drawn += 1
             } else if item.isBottom {
-                let lane = item.lane % fixedLanes
-                let y = size.height - bottomInset - fontSize * 0.7 - CGFloat(lane) * laneHeight
+                let lane = item.lane % m.fixedLanes
+                let y = size.height - bottomInset - fontSize * 0.7 - CGFloat(lane) * CGFloat(m.laneHeight)
                 context.draw(resolved, at: CGPoint(x: size.width / 2, y: y), anchor: .center)
                 drawn += 1
             } else {
                 let x = Double(size.width) - elapsed * item.speed
                 guard x > -item.width else { continue }
-                let lane = item.lane % scrollLanes
-                let y = topInset + fontSize * 0.7 + CGFloat(lane) * laneHeight
+                let lane = item.lane % m.scrollLanes
+                let y = topInset + fontSize * 0.7 + CGFloat(lane) * CGFloat(m.laneHeight)
                 context.draw(resolved, at: CGPoint(x: CGFloat(x), y: y), anchor: .leading)
                 drawn += 1
             }
         }
     }
 
-    private func lowerBound(_ time: Double) -> Int {
+    private func lowerBound(_ items: [RexDanmakuTrackItem], time: Double) -> Int {
         var low = 0
         var high = items.count
         while low < high {

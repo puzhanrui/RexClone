@@ -300,6 +300,18 @@ final class RexPlayerSettings: ObservableObject {
         return text + "x"
     }
 
+    /// 弹幕密度 20% ~ 100%：越低同屏弹幕越稀疏（轨道间隔更大、超量弹幕丢弃）
+    static let danmakuDensityRange = 20...100
+
+    var danmakuDensityPercent: Int {
+        get { clamp(integer("danmakuDensityPercent", 50), 20, 100) }
+        set { store(clamp(newValue, 20, 100), "danmakuDensityPercent") }
+    }
+
+    var danmakuDensityFraction: Double {
+        Double(danmakuDensityPercent) / 100.0
+    }
+
     /// 弹幕类型过滤：滚动 / 顶部固定 / 底部固定
     var danmakuShowScroll: Bool {
         get { boolean("danmakuShowScroll", true) }

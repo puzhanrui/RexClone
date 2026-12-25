@@ -421,7 +421,7 @@ struct PlayerView: View {
 
     // 弹幕
     @State private var danmakuComments: [RexDanmakuComment] = []
-    @State private var danmakuItems: [RexDanmakuTrackItem] = []
+    @State private var danmakuVisibleComments: [RexDanmakuComment] = []
     @State private var danmakuLoading = false
     @State private var danmakuFailedMessage: String?
     @State private var danmakuAnchor = Date()
@@ -471,9 +471,9 @@ struct PlayerView: View {
                     .ignoresSafeArea()
             }
 
-            if settings.danmakuEnabled, !danmakuItems.isEmpty, !isLocked, player != nil, !loadFailed {
+            if settings.danmakuEnabled, !danmakuVisibleComments.isEmpty, !isLocked, player != nil, !loadFailed {
                 RexDanmakuOverlay(
-                    items: danmakuItems,
+                    comments: danmakuVisibleComments,
                     baseTime: displayedTime,
                     anchorDate: danmakuAnchor,
                     isPlaying: isPlaying && !isSeeking && !isScrubbing,
@@ -481,6 +481,8 @@ struct PlayerView: View {
                     opacity: settings.danmakuOpacity,
                     fontSize: settings.danmakuFontSize,
                     areaFraction: settings.danmakuAreaFraction,
+                    speedFactor: settings.danmakuSpeedFactor,
+                    density: settings.danmakuDensityFraction,
                     delay: settings.danmakuDelay,
                     topInset: 36,
                     bottomInset: 58
@@ -621,15 +623,12 @@ struct PlayerView: View {
         }
         .onChange(of: settings.danmakuEnabled) { enabled in
             if enabled {
-                if danmakuItems.isEmpty { reloadDanmaku(announce: true) }
+                if danmakuVisibleComments.isEmpty { reloadDanmaku(announce: true) }
             } else {
                 danmakuTask?.cancel()
                 danmakuLoading = false
             }
         }
-        .onChange(of: settings.danmakuFontPercent) { _ in rebuildDanmakuLayout() }
-        .onChange(of: settings.danmakuAreaPercent) { _ in rebuildDanmakuLayout() }
-        .onChange(of: settings.danmakuSpeedQuarter) { _ in rebuildDanmakuLayout() }
         .onChange(of: settings.danmakuShowScroll) { _ in rebuildDanmakuLayout() }
         .onChange(of: settings.danmakuShowTop) { _ in rebuildDanmakuLayout() }
         .onChange(of: settings.danmakuShowBottom) { _ in rebuildDanmakuLayout() }
@@ -2112,7 +2111,7 @@ struct PlayerView: View {
         danmakuTask?.cancel()
         danmakuTask = nil
         danmakuComments = []
-        danmakuItems = []
+        danmakuVisibleComments = []
         danmakuFailedMessage = nil
         danmakuLoading = false
         danmakuSourceLabel = ""
@@ -2153,7 +2152,7 @@ struct PlayerView: View {
 
     private func rebuildDanmakuLayout() {
         guard !danmakuComments.isEmpty else {
-            danmakuItems = []
+            danmakuVisibleComments = []
             return
         }
         // 按「弹幕类型」过滤：滚动 / 顶部固定 / 底部固定
@@ -2162,16 +2161,8 @@ struct PlayerView: View {
             if c.isBottom { return settings.danmakuShowBottom }
             return settings.danmakuShowScroll
         }
-        guard !visible.isEmpty else {
-            danmakuItems = []
-            return
-        }
-        danmakuItems = RexDanmakuLayout.makeItems(
-            comments: visible,
-            fontSize: settings.danmakuFontSize,
-            areaFraction: settings.danmakuAreaFraction,
-            speedFactor: settings.danmakuSpeedFactor
-        )
+        danmakuVisibleComments = visible
+        // 轨道布局在覆盖层里按实际画面尺寸计算（横竖屏各自正确），这里只负责筛选
         danmakuAnchor = Date()
     }
 
@@ -2363,6 +2354,13 @@ struct PlayerView: View {
                                canPlus: settings.danmakuAreaPercent < 100,
                                onMinus: { settings.danmakuAreaPercent -= 10 },
                                onPlus: { settings.danmakuAreaPercent += 10 })
+                danmakuRowDivider()
+
+                danmakuStepRow(title: "弹幕密度", value: "\(settings.danmakuDensityPercent)%",
+                               canMinus: settings.danmakuDensityPercent > 20,
+                               canPlus: settings.danmakuDensityPercent < 100,
+                               onMinus: { settings.danmakuDensityPercent -= 10 },
+                               onPlus: { settings.danmakuDensityPercent += 10 })
                 danmakuRowDivider()
 
                 danmakuStepRow(title: "不透明度", value: "\(settings.danmakuOpacityPercent)%",

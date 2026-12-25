@@ -310,6 +310,15 @@ struct PlaybackSettingsView: View {
                         )
                         RexDivider()
                         RexSettingsStepperRow(
+                            title: "弹幕密度",
+                            valueText: "\(playerSettings.danmakuDensityPercent)%",
+                            canMinus: playerSettings.danmakuDensityPercent > 20,
+                            canPlus: playerSettings.danmakuDensityPercent < 100,
+                            onMinus: { playerSettings.danmakuDensityPercent -= 10 },
+                            onPlus: { playerSettings.danmakuDensityPercent += 10 }
+                        )
+                        RexDivider()
+                        RexSettingsStepperRow(
                             title: "不透明度",
                             valueText: "\(playerSettings.danmakuOpacityPercent)%",
                             canMinus: playerSettings.danmakuOpacityPercent > 40,
