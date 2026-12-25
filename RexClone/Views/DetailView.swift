@@ -464,6 +464,20 @@ struct DetailView: View {
         tmdbEpisodes = list
         focusedEpisodeNumber = nil
         RexLog.info(.app, "详情页 TMDB 分集 \"\(item.title)\": \(list.count) 集（tv \(tvID)）")
+        // 预取首屏及当前集附近的剧照，滑到时直接命中内存缓存，避免逐个等待网络
+        let focus = highlightedEpisodeNumber > 0 ? highlightedEpisodeNumber : max(1, spec.episodeIndex + 1)
+        let lo = max(0, focus - 5)
+        let hi = min(list.count - 1, focus + 8)
+        if lo <= hi {
+            let prefetchURLs = list[lo...hi].compactMap { $0.stillURL }
+            Task.detached(priority: .utility) {
+                await withTaskGroup(of: Void.self) { group in
+                    for u in prefetchURLs {
+                        group.addTask { _ = await RexRemoteImageCache.shared.load(u, maxPixel: 480) }
+                    }
+                }
+            }
+        }
     }
 
     /// 某一集对应的 TMDB 信息
@@ -2523,18 +2537,23 @@ private struct DetailEpisodeStill: View {
                     .scaledToFill()
             }
         }
-        .task(id: "\(url ?? "")|\(fallbackURL ?? "")") {
-            image = nil
+        .task(id: "\(url ?? "")|\(fallbackURL ?? "")", priority: .userInitiated) {
             let candidates = [url, fallbackURL]
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
+            // 卡片显示尺寸 152×86pt，480px 解码足够（@3x 约 456×258），明显快于 780px
             for raw in candidates {
                 if Task.isCancelled { return }
-                if let loaded = await loadImage(raw, maxPixel: 780), !Task.isCancelled {
+                if let cached = RexRemoteImageCache.shared.image(for: raw, maxPixel: 480) {
+                    image = cached
+                    return
+                }
+                if let loaded = await loadImage(raw, maxPixel: 480), !Task.isCancelled {
                     image = loaded
                     return
                 }
             }
+            image = nil
         }
     }
 }

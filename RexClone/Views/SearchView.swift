@@ -43,9 +43,11 @@ enum DoubanSearchService {
 final class RexRemoteImageCache {
     static let shared = RexRemoteImageCache()
     private let cache = NSCache<NSString, UIImage>()
+    private let inFlightLock = NSLock()
+    private var inFlight: [String: Task<UIImage?, Never>] = [:]
 
     private init() {
-        cache.totalCostLimit = 180 * 1024 * 1024
+        cache.totalCostLimit = 260 * 1024 * 1024
     }
 
     /// 内存缓存键带上解码尺寸：同一张图按列表缩略图 / 全屏背景分别缓存，避免互相覆盖
@@ -53,22 +55,30 @@ final class RexRemoteImageCache {
         "\(key)#\(Int(maxPixel.rounded()))"
     }
 
-    func image(for key: String, maxPixel: CGFloat = 1200) -> UIImage? {
+    func image(for key: String, maxPixel: CGFloat = 600) -> UIImage? {
         cache.object(forKey: memoryKey(key, maxPixel: maxPixel) as NSString)
     }
 
-    func store(_ image: UIImage, for key: String, maxPixel: CGFloat = 1200) {
+    func store(_ image: UIImage, for key: String, maxPixel: CGFloat = 600) {
         let pixels = image.size.width * image.size.height * image.scale * image.scale
         cache.setObject(image, forKey: memoryKey(key, maxPixel: maxPixel) as NSString, cost: max(1, Int(pixels * 4)))
     }
 
     /// 后台线程读取磁盘缓存 / 下载 + 下采样解码，完成后写入内存与磁盘缓存；视图层只在主线程接收结果。
-    /// 默认 1200px 足够列表封面使用；全屏背景等大图传入更大的 maxPixel 以保持清晰度。
-    func load(_ raw: String, maxPixel: CGFloat = 1200) async -> UIImage? {
+    /// 同一 URL + 尺寸并发请求会复用同一个任务，避免列表里重复下载同一张图。
+    /// 默认 600px 足够列表封面（最大约 150pt@3x=450px）；全屏背景等大图传入更大的 maxPixel。
+    func load(_ raw: String, maxPixel: CGFloat = 600) async -> UIImage? {
         let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return nil }
-        if let cached = image(for: key, maxPixel: maxPixel) { return cached }
-        let decoded: UIImage? = await Task.detached(priority: .utility) { () -> UIImage? in
+        let mKey = memoryKey(key, maxPixel: maxPixel)
+        if let cached = cache.object(forKey: mKey as NSString) { return cached }
+
+        inFlightLock.lock()
+        if let existing = inFlight[mKey] {
+            inFlightLock.unlock()
+            return await existing.value
+        }
+        let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
             // 1. 先读磁盘缓存，秒出封面、离线也能显示
             if let diskData = Self.readDisk(key: key) {
                 let img = Self.downsample(data: diskData, maxPixel: maxPixel) ?? UIImage(data: diskData)
@@ -81,12 +91,21 @@ final class RexRemoteImageCache {
             guard let img = Self.downsample(data: payload, maxPixel: maxPixel) else { return nil }
             Self.writeDisk(key: key, data: payload)
             return img
-        }.value
+        }
+        inFlight[mKey] = task
+        inFlightLock.unlock()
+
+        let decoded = await task.value
+        inFlightLock.lock()
+        if inFlight[mKey] === task { inFlight.removeValue(forKey: mKey) }
+        inFlightLock.unlock()
+
         if let decoded = decoded {
             store(decoded, for: key, maxPixel: maxPixel)
         }
         return decoded
     }
+
 
     /// 仅对豆瓣图床带 Referer；其他站点（猫源 / TMDB 等）不带伪造 Referer，避免被防盗链拒绝；
     /// 带 Referer 的请求失败后再无 Referer 重试一次。
@@ -98,7 +117,7 @@ final class RexRemoteImageCache {
             if let referer = referer {
                 request.setValue(referer, forHTTPHeaderField: "Referer")
             }
-            request.timeoutInterval = 12
+            request.timeoutInterval = 8
             guard let (data, response) = try? await URLSession.shared.data(for: request),
                   let http = response as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode),
@@ -184,13 +203,14 @@ final class RexRemoteImageCache {
 
 struct RexRemoteImage: View {
     let urlString: String?
-    /// 解码后的最长边像素；列表封面默认 1200 已足够清晰，全屏大图可传 4096
+    /// 解码后的最长边像素；列表封面默认 600 已足够清晰，全屏大图可传 2200
     let maxPixel: CGFloat
     /// 下载或解码失败时回调（用于调用方回退本地封面 / 占位图）
     let onFailure: (() -> Void)?
     @State private var image: UIImage?
+    @State private var loadedURL: String?
 
-    init(urlString: String?, maxPixel: CGFloat = 1200, onFailure: (() -> Void)? = nil) {
+    init(urlString: String?, maxPixel: CGFloat = 600, onFailure: (() -> Void)? = nil) {
         self.urlString = urlString
         self.maxPixel = maxPixel
         self.onFailure = onFailure
@@ -216,24 +236,34 @@ struct RexRemoteImage: View {
                     .foregroundColor(Color.white.opacity(0.35))
             }
         }
-        .task(id: urlString) {
+        .task(id: urlString, priority: .userInitiated) {
             await load()
         }
     }
 
     private func load() async {
         guard let raw = urlString?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return }
+        // 已成功加载过同一地址，避免视图重算时重复走缓存查询
+        if loadedURL == raw && image != nil { return }
+        // 命中内存缓存先同步显示，避免闪一下占位图
+        if let cached = RexRemoteImageCache.shared.image(for: raw, maxPixel: maxPixel) {
+            image = cached
+            loadedURL = raw
+            return
+        }
         // 下载 + 下采样解码全部放到后台线程，避免滚动/刷新时在主线程序列化解码图片造成掉帧
         if let decoded = await RexRemoteImageCache.shared.load(raw, maxPixel: maxPixel), !Task.isCancelled {
             image = decoded
+            loadedURL = raw
             return
         }
-        // 首次失败（网络抖动 / 图床超时）后延迟重试一次
+        // 首次失败（网络抖动 / 图床超时）后短暂重试一次
         guard !Task.isCancelled else { return }
-        try? await Task.sleep(nanoseconds: 800_000_000)
+        try? await Task.sleep(nanoseconds: 300_000_000)
         guard !Task.isCancelled else { return }
         if let decoded = await RexRemoteImageCache.shared.load(raw, maxPixel: maxPixel), !Task.isCancelled {
             image = decoded
+            loadedURL = raw
             return
         }
         guard !Task.isCancelled else { return }

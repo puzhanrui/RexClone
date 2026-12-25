@@ -553,7 +553,7 @@ enum RexTMDBService {
     private static let seasonStillLock = NSLock()
     private static var seasonEpisodeCache: [String: [RexTMDBEpisodeInfo]] = [:]
 
-    /// 拉取 TMDB 某一季的全部分集（集名、still_path 剧照 w780、播出日期、时长）。
+    /// 拉取 TMDB 某一季的全部分集（集名、still_path 剧照 w500、播出日期、时长）。
     /// 按 host|key|tvID|season 缓存，失败时返回空数组。
     static func seasonEpisodes(tvID: Int, seasonNumber: Int) async -> [RexTMDBEpisodeInfo] {
         guard RexTMDBConfig.isConfigured, tvID > 0, seasonNumber > 0 else { return [] }
@@ -573,7 +573,7 @@ enum RexTMDBService {
         for ep in rawEpisodes {
             guard let number = ep.episodeNumber, number > 0 else { continue }
             let name = (ep.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let still = imageURL(path: ep.stillPath, size: "w780")
+            let still = imageURL(path: ep.stillPath, size: "w500")
             let air = (ep.airDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             list.append(RexTMDBEpisodeInfo(
                 number: number,
