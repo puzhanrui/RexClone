@@ -427,6 +427,7 @@ struct PlayerView: View {
     @State private var danmakuAnchor = Date()
     @State private var danmakuTask: Task<Void, Never>?
     @State private var showDanmakuSettings = false
+    @State private var showDanmakuSources = false
     @State private var danmakuSourceLabel = ""
     @State private var danmakuEpisodeTitle = ""
 
@@ -557,8 +558,9 @@ struct PlayerView: View {
                 noticeOverlay(notice)
             }
         }
-        .modifier(RexHomeIndicatorModifier(hidden: !controlsVisible || showDanmakuSettings))
         .onAppear {
+            RexHomeIndicatorState.shared.setPlayerActive(true)
+            syncHomeIndicator()
             OrientationManager.shared.enterPlayer(followDevice: settings.followDeviceRotation)
             if !didSetup {
                 didSetup = true
@@ -566,6 +568,7 @@ struct PlayerView: View {
             }
         }
         .onDisappear {
+            RexHomeIndicatorState.shared.setPlayerActive(false)
             persistProgress(force: true)
             removeTimeObserver()
             danmakuTask?.cancel()
@@ -630,6 +633,8 @@ struct PlayerView: View {
         .onChange(of: settings.danmakuShowScroll) { _ in rebuildDanmakuLayout() }
         .onChange(of: settings.danmakuShowTop) { _ in rebuildDanmakuLayout() }
         .onChange(of: settings.danmakuShowBottom) { _ in rebuildDanmakuLayout() }
+        .onChange(of: controlsVisible) { _ in syncHomeIndicator() }
+        .onChange(of: showDanmakuSettings) { _ in syncHomeIndicator() }
         .task(id: lastInteraction) {
             guard controlsVisible, isPlaying else { return }
             try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -2227,7 +2232,11 @@ struct PlayerView: View {
         let panelWidth = min(380, max(288, panelHeight * 0.86))
         return VStack(spacing: 0) {
             danmakuPanelHeader()
-            danmakuPanelScroll(maxHeight: max(180, panelHeight - 52))
+            if showDanmakuSources {
+                danmakuSourcesEmbeddedScroll(maxHeight: max(180, panelHeight - 52))
+            } else {
+                danmakuPanelScroll(maxHeight: max(180, panelHeight - 52))
+            }
         }
         .frame(width: panelWidth, height: panelHeight)
         .background(
@@ -2254,7 +2263,11 @@ struct PlayerView: View {
                 .frame(width: 36, height: 4)
                 .padding(.top, 8)
             danmakuPanelHeader()
-            danmakuPanelScroll(maxHeight: scrollHeight)
+            if showDanmakuSources {
+                danmakuSourcesEmbeddedScroll(maxHeight: scrollHeight)
+            } else {
+                danmakuPanelScroll(maxHeight: scrollHeight)
+            }
         }
         .frame(maxWidth: .infinity)
         .background(
@@ -2269,22 +2282,43 @@ struct PlayerView: View {
 
     private func danmakuPanelHeader() -> some View {
         HStack(spacing: 7) {
-            Text("弹幕设置")
-                .font(.system(size: 16.5, weight: .bold))
-                .foregroundColor(.white)
-            Text("显示")
-                .font(.system(size: 12))
-                .foregroundColor(Color(hex: 0x9AA0B2))
-                .padding(.leading, 4)
-            Toggle("", isOn: Binding(
-                get: { settings.danmakuEnabled },
-                set: { settings.danmakuEnabled = $0 }
-            ))
-            .labelsHidden()
-            .toggleStyle(SwitchToggleStyle(tint: RexTheme.accent))
-            .scaleEffect(0.8, anchor: .leading)
-            .frame(width: 44, height: 30, alignment: .leading)
-            Spacer(minLength: 4)
+            if showDanmakuSources {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) { showDanmakuSources = false }
+                } label: {
+                    ZStack {
+                        Circle().fill(Color.white.opacity(0.09))
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundColor(.white.opacity(0.88))
+                    }
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                Text("弹幕接口")
+                    .font(.system(size: 16.5, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.leading, 2)
+                Spacer(minLength: 4)
+            } else {
+                Text("弹幕设置")
+                    .font(.system(size: 16.5, weight: .bold))
+                    .foregroundColor(.white)
+                Text("显示")
+                    .font(.system(size: 12))
+                    .foregroundColor(Color(hex: 0x9AA0B2))
+                    .padding(.leading, 4)
+                Toggle("", isOn: Binding(
+                    get: { settings.danmakuEnabled },
+                    set: { settings.danmakuEnabled = $0 }
+                ))
+                .labelsHidden()
+                .toggleStyle(SwitchToggleStyle(tint: RexTheme.accent))
+                .scaleEffect(0.8, anchor: .leading)
+                .frame(width: 44, height: 30, alignment: .leading)
+                Spacer(minLength: 4)
+            }
             Button {
                 closeDanmakuSettings()
             } label: {
@@ -2301,6 +2335,24 @@ struct PlayerView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 52)
+    }
+
+    /// 抽屉内嵌的弹幕接口管理（不整屏弹出）
+    private func danmakuSourcesEmbeddedScroll(maxHeight: CGFloat) -> some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            DanmakuSourcesPanel(embedded: true, showsHeader: false)
+                .padding(.horizontal, 12)
+                .padding(.top, 2)
+                .padding(.bottom, 24)
+        }
+        .frame(maxHeight: maxHeight)
+        .mask(
+            LinearGradient(stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 0.94),
+                .init(color: .clear, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        )
     }
 
     private func danmakuPanelScroll(maxHeight: CGFloat) -> some View {
@@ -2540,13 +2592,19 @@ struct PlayerView: View {
         .disabled(danmakuLoading)
     }
 
+    /// 方案 A：白条跟随控制栏 / 弹幕面板（不点屏幕控制栏隐藏时白条淡出，点屏幕回来）
+    private func syncHomeIndicator() {
+        RexHomeIndicatorState.shared.setHidden(!controlsVisible || showDanmakuSettings)
+    }
+
     private func closeDanmakuSettings() {
+        showDanmakuSources = false
         withAnimation(.easeIn(duration: 0.18)) { showDanmakuSettings = false }
     }
 
+    /// 在右侧抽屉内切换到「弹幕接口」子页，不再整屏跳转
     private func openDanmakuSources() {
-        closeDanmakuSettings()
-        router.push(.danmakuSources)
+        withAnimation(.easeInOut(duration: 0.16)) { showDanmakuSources = true }
     }
 
     private func showNotice(_ text: String) {
@@ -2586,45 +2644,4 @@ private struct RexTopRoundedShape: Shape {
                                 cornerRadii: CGSize(width: radius, height: radius))
         return Path(path.cgPath)
     }
-}
-
-
-/// 底部白条（Home Indicator）显隐：方案 A —— 跟随播放控制栏 / 弹幕面板。
-/// iOS 16+ 用官方 SwiftUI 修饰符动态切换；不触碰 window 根控制器，避免启动崩溃。
-struct RexHomeIndicatorModifier: ViewModifier {
-    let hidden: Bool
-
-    func body(content: Content) -> some View {
-        if #available(iOS 16.0, *) {
-            content.persistentSystemOverlays(hidden ? .hidden : .automatic)
-        } else {
-            content.background(
-                RexHomeIndicatorHider(hidden: hidden)
-                    .frame(width: 1, height: 1)
-                    .opacity(0.001)
-                    .allowsHitTesting(false)
-            )
-        }
-    }
-}
-
-private struct RexHomeIndicatorHider: UIViewControllerRepresentable {
-    let hidden: Bool
-
-    func makeUIViewController(context: Context) -> UIViewController {
-        RexHomeIndicatorHidingController()
-    }
-
-    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
-        (uiViewController as? RexHomeIndicatorHidingController)?.hidden = hidden
-        uiViewController.setNeedsUpdateOfHomeIndicatorAutoHidden()
-        uiViewController.parent?.setNeedsUpdateOfHomeIndicatorAutoHidden()
-    }
-}
-
-private final class RexHomeIndicatorHidingController: UIViewController {
-    var hidden = false {
-        didSet { setNeedsUpdateOfHomeIndicatorAutoHidden() }
-    }
-    override var prefersHomeIndicatorAutoHidden: Bool { hidden }
 }
