@@ -97,7 +97,8 @@ final class RexRemoteImageCache {
 
         let decoded = await task.value
         inFlightLock.lock()
-        if inFlight[mKey] === task { inFlight.removeValue(forKey: mKey) }
+        // 同一 key 在任务存续期间只会有一个条目，直接移除即可
+        inFlight.removeValue(forKey: mKey)
         inFlightLock.unlock()
 
         if let decoded = decoded {
