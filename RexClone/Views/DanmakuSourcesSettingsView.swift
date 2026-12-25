@@ -46,7 +46,7 @@ struct DanmakuSourcesPanel: View {
     private var titleColor: Color { embedded ? .white : RexTheme.textPrimary }
     private var secondaryColor: Color { embedded ? Color(hex: 0x9AA0B2) : RexTheme.textSecondary }
     private var tertiaryColor: Color { embedded ? Color(hex: 0x7C8294) : RexTheme.textTertiary }
-    private var fieldBackground: Color { embedded ? Color.white.opacity(0.075) : RexTheme.surfaceStyle(0.85) }
+    private var fieldBackground: AnyShapeStyle { embedded ? AnyShapeStyle(Color.white.opacity(0.075)) : RexTheme.surfaceStyle(0.85) }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -224,7 +224,7 @@ struct DanmakuSourcesPanel: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: embedded ? 34 : 46)
                         .background(RoundedRectangle(cornerRadius: embedded ? 9 : 14, style: .continuous)
-                            .fill(embedded ? Color.white.opacity(0.075) : RexTheme.surfaceStyle(0.8)))
+                            .fill(embedded ? AnyShapeStyle(Color.white.opacity(0.075)) : RexTheme.surfaceStyle(0.8)))
                 }
                 .buttonStyle(RexPressStyle())
             }
@@ -397,7 +397,7 @@ struct DanmakuSourcesPanel: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: embedded ? 34 : 46)
                         .background(RoundedRectangle(cornerRadius: embedded ? 9 : 14, style: .continuous)
-                            .fill(embedded ? Color.white.opacity(0.075) : RexTheme.surfaceStyle(0.8)))
+                            .fill(embedded ? AnyShapeStyle(Color.white.opacity(0.075)) : RexTheme.surfaceStyle(0.8)))
                 }
                 .buttonStyle(RexPressStyle())
 

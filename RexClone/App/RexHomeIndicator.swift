@@ -22,8 +22,8 @@ final class RexHomeIndicatorState {
     func installIfNeeded() {
         guard !installed else { return }
         installed = true
-        let original = #selector(UIViewController.prefersHomeIndicatorAutoHidden)
-        let replacement = #selector(UIViewController.rex_prefersHomeIndicatorAutoHidden)
+        let original = NSSelectorFromString("prefersHomeIndicatorAutoHidden")
+        let replacement = NSSelectorFromString("rex_prefersHomeIndicatorAutoHidden")
         guard let m1 = class_getInstanceMethod(UIViewController.self, original),
               let m2 = class_getInstanceMethod(UIViewController.self, replacement) else { return }
         method_exchangeImplementations(m1, m2)
