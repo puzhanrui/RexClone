@@ -105,6 +105,16 @@ final class CatSourceNodeRuntime {
             }
             let runnerURL = root.appendingPathComponent("runner.js")
             try Self.runnerScript.write(to: runnerURL, atomically: true, encoding: .utf8)
+            // 正则属性转义兼容表（把 \p{...} 展开成显式码点区间用），随 runner 一起落到源目录
+            if let propsURL = Bundle.main.url(forResource: "regex-props", withExtension: "json") {
+                let propsDst = root.appendingPathComponent("regex-props.json")
+                let oldProps = try? Data(contentsOf: propsDst)
+                let newProps = try? Data(contentsOf: propsURL)
+                if oldProps != newProps {
+                    try? fm.removeItem(at: propsDst)
+                    try? fm.copyItem(at: propsURL, to: propsDst)
+                }
+            }
         }.value
 
         let control = try await ensureBooted()
@@ -305,6 +315,259 @@ final class CatSourceNodeRuntime {
     let current = { key: null, mod: null, port: 0, page: '' };
     const loaded = new Map();
 
+    // ---- 兼容层：展开正则里的 \p{...} ----
+    // 内嵌 NodeMobile 没有 ICU 属性表，脚本里 /[\s\p{P}\p{S}]+/gu 这种字面量会直接抛
+    // "Invalid property name in character class"，整个 index.js 加载失败（唐三就是这种写法）。
+    // 这里把 \p{...} / \P{...} 展开成等价的 \uXXXX 区间，只在运行时检测到不支持时才启用。
+    const HAS_UNICODE_PROPS = (function () {
+      try { new RegExp('\\p{P}', 'u'); return true; } catch (e) { return false; }
+    })();
+    const COMPAT_ACTIVE = !HAS_UNICODE_PROPS || process.env.REX_COMPAT_FORCE === '1';
+
+    const GC_ALIASES = {
+      Letter: 'L', Cased_Letter: 'LC', Uppercase_Letter: 'Lu', Lowercase_Letter: 'Ll', Titlecase_Letter: 'Lt',
+      Modifier_Letter: 'Lm', Other_Letter: 'Lo', Mark: 'M', Spacing_Mark: 'Mc', Enclosing_Mark: 'Me',
+      Nonspacing_Mark: 'Mn', Number: 'N', Decimal_Number: 'Nd', Letter_Number: 'Nl', Other_Number: 'No',
+      Punctuation: 'P', Connector_Punctuation: 'Pc', Dash_Punctuation: 'Pd', Close_Punctuation: 'Pe',
+      Final_Punctuation: 'Pf', Initial_Punctuation: 'Pi', Other_Punctuation: 'Po', Open_Punctuation: 'Ps',
+      Symbol: 'S', Currency_Symbol: 'Sc', Modifier_Symbol: 'Sk', Math_Symbol: 'Sm', Other_Symbol: 'So',
+      Separator: 'Z', Line_Separator: 'Zl', Paragraph_Separator: 'Zp', Space_Separator: 'Zs',
+      Other: 'C', Control: 'Cc', Format: 'Cf', Unassigned: 'Cn', Private_Use: 'Co', Surrogate: 'Cs'
+    };
+    let propTable = null;
+    function loadPropTable() {
+      if (propTable) return propTable;
+      propTable = {};
+      try {
+        const raw = JSON.parse(fs.readFileSync(path.join(root, 'regex-props.json'), 'utf8'));
+        Object.keys(raw).forEach(function (k) {
+          propTable[k] = raw[k].trim().split(/\s+/).map(function (seg) {
+            const parts = seg.split('-');
+            return [parseInt(parts[0], 16), parseInt(parts[1], 16)];
+          });
+        });
+      } catch (e) {
+        log('regex props table missing', e && e.message || e);
+        propTable = {};
+      }
+      return propTable;
+    }
+    function cpEscape(cp) {
+      if (cp <= 0xFFFF) return '\\u' + cp.toString(16).toUpperCase().padStart(4, '0');
+      return '\\u{' + cp.toString(16).toUpperCase() + '}';
+    }
+    function rangesToSource(ranges) {
+      let s = '';
+      for (let i = 0; i < ranges.length; i++) {
+        const a = ranges[i][0], b = ranges[i][1];
+        if (a === b) s += cpEscape(a);
+        else if (b === a + 1) s += cpEscape(a) + cpEscape(b);
+        else s += cpEscape(a) + '-' + cpEscape(b);
+      }
+      return s;
+    }
+    function complementRanges(ranges) {
+      const out = [];
+      let cursor = 0;
+      for (let i = 0; i < ranges.length; i++) {
+        const a = ranges[i][0], b = ranges[i][1];
+        if (a > cursor) out.push([cursor, a - 1]);
+        cursor = Math.max(cursor, b + 1);
+      }
+      if (cursor <= 0x10FFFF) out.push([cursor, 0x10FFFF]);
+      return out;
+    }
+    function lookupProperty(name) {
+      let key = name.trim();
+      const eq = key.indexOf('=');
+      if (eq > 0) {
+        const prop = key.slice(0, eq).trim();
+        const val = key.slice(eq + 1).trim();
+        if (!/^(gc|General_Category)$/.test(prop)) return null;
+        key = val;
+      }
+      if (GC_ALIASES[key]) key = GC_ALIASES[key];
+      return loadPropTable()[key] || null;
+    }
+    function expandProp(name, negate, inClass) {
+      const ranges = lookupProperty(name);
+      if (!ranges) return null;
+      if (inClass) return rangesToSource(negate ? complementRanges(ranges) : ranges);
+      return '[' + (negate ? '^' : '') + rangesToSource(ranges) + ']';
+    }
+    // 轻量词法扫描：跳过字符串/注释/模板，识别正则字面量，只改正则里的属性转义，其余原样拷贝
+    function expandPropertyEscapes(src) {
+      if (Object.keys(loadPropTable()).length === 0) return null;
+      if (src.indexOf('\\p{') < 0 && src.indexOf('\\P{') < 0) return null;
+      const n = src.length;
+      let i = 0;
+      let out = '';
+      let changed = false;
+      let last = 'start';
+      const REGEX_OK_KEYWORDS = {
+        'return': 1, 'typeof': 1, 'instanceof': 1, 'in': 1, 'of': 1, 'new': 1, 'delete': 1,
+        'void': 1, 'throw': 1, 'case': 1, 'do': 1, 'else': 1, 'yield': 1, 'await': 1
+      };
+      function regexAllowed() {
+        if (last === 'start' || last === 'kw') return true;
+        if (last === 'id' || last === 'num' || last === 'str' || last === 're') return false;
+        if (last === ')' || last === ']' || last === 'incdec') return false;
+        return true;
+      }
+      const codeStack = [];
+      let inTemplate = false;
+      function copyString(quote) {
+        let j = i + 1;
+        while (j < n) {
+          const ch = src[j];
+          if (ch === '\\') { j += 2; continue; }
+          if (ch === quote) { j++; break; }
+          if (ch === '\n') break;
+          j++;
+        }
+        out += src.slice(i, j);
+        i = j;
+        last = 'str';
+      }
+      function scanRegex(start) {
+        let j = start + 1;
+        let body = '';
+        let inClass = false;
+        while (j < n) {
+          const ch = src[j];
+          if (ch === '\n' || ch === '\r') return null;
+          if (ch === '\\') {
+            const nxt = src[j + 1];
+            if ((nxt === 'p' || nxt === 'P') && src[j + 2] === '{') {
+              const end = src.indexOf('}', j + 3);
+              if (end > 0 && end - j <= 48) {
+                const rep = expandProp(src.slice(j + 3, end), nxt === 'P', inClass);
+                if (rep != null) {
+                  body += rep;
+                  changed = true;
+                  j = end + 1;
+                  continue;
+                }
+              }
+            }
+            body += ch + (src[j + 1] === undefined ? '' : src[j + 1]);
+            j += 2;
+            continue;
+          }
+          if (ch === '[' && !inClass) { inClass = true; body += ch; j++; continue; }
+          if (ch === ']' && inClass) { inClass = false; body += ch; j++; continue; }
+          if (ch === '/' && !inClass) {
+            j++;
+            let flags = '';
+            while (j < n && /[a-z]/i.test(src[j])) { flags += src[j]; j++; }
+            return { body: body, flags: flags, next: j };
+          }
+          body += ch;
+          j++;
+        }
+        return null;
+      }
+      while (i < n) {
+        const c = src[i];
+        if (inTemplate) {
+          if (c === '\\') { out += src.slice(i, i + 2); i += 2; continue; }
+          if (c === '`') { out += c; i++; inTemplate = false; last = 'str'; continue; }
+          if (c === '$' && src[i + 1] === '{') {
+            out += '${'; i += 2; inTemplate = false; codeStack.push(1); last = 'start';
+            continue;
+          }
+          out += c; i++;
+          continue;
+        }
+        if (c === '/' && src[i + 1] === '/') {
+          let j = src.indexOf('\n', i);
+          if (j < 0) j = n;
+          out += src.slice(i, j); i = j; continue;
+        }
+        if (c === '/' && src[i + 1] === '*') {
+          let j = src.indexOf('*/', i + 2);
+          j = j < 0 ? n : j + 2;
+          out += src.slice(i, j); i = j; continue;
+        }
+        if (c === '"' || c === "'") { copyString(c); continue; }
+        if (c === '`') { out += c; i++; inTemplate = true; continue; }
+        if (c === '/' && regexAllowed()) {
+          const r = scanRegex(i);
+          if (r) {
+            if (r.flags.indexOf('u') >= 0 || r.flags.indexOf('v') >= 0) out += '/' + r.body + '/' + r.flags;
+            else out += src.slice(i, r.next);
+            i = r.next;
+            last = 're';
+            continue;
+          }
+          out += c; i++; last = 'punct'; continue;
+        }
+        if (/[A-Za-z_$]/.test(c)) {
+          let j = i + 1;
+          while (j < n && /[A-Za-z0-9_$]/.test(src[j])) j++;
+          const word = src.slice(i, j);
+          out += word; i = j;
+          last = REGEX_OK_KEYWORDS[word] ? 'kw' : 'id';
+          continue;
+        }
+        if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(src[i + 1] || ''))) {
+          let j = i + 1;
+          while (j < n && /[0-9a-zA-Z_.]/.test(src[j])) {
+            if ((src[j] === 'e' || src[j] === 'E') && (src[j + 1] === '+' || src[j + 1] === '-')) j += 2;
+            else j++;
+          }
+          out += src.slice(i, j); i = j; last = 'num';
+          continue;
+        }
+        if (c === '}' && codeStack.length) {
+          codeStack[codeStack.length - 1]--;
+          if (codeStack[codeStack.length - 1] === 0) {
+            codeStack.pop();
+            out += c; i++;
+            inTemplate = true;
+            continue;
+          }
+          out += c; i++; last = 'punct';
+          continue;
+        }
+        if (c === '{' && codeStack.length) {
+          codeStack[codeStack.length - 1]++;
+          out += c; i++; last = 'punct';
+          continue;
+        }
+        if ((c === '+' && src[i + 1] === '+') || (c === '-' && src[i + 1] === '-')) {
+          out += c + c; i += 2; last = 'incdec'; continue;
+        }
+        if (c === ' ' || c === '\n' || c === '\r' || c === '\t') { out += c; i++; continue; }
+        out += c; i++;
+        last = (c === ')' || c === ']') ? c : 'punct';
+      }
+      if (!changed) return null;
+      return out;
+    }
+    function loadSourceModule(indexFile) {
+      if (!COMPAT_ACTIVE) return require(indexFile);
+      let out = null;
+      try {
+        out = expandPropertyEscapes(fs.readFileSync(indexFile, 'utf8'));
+      } catch (e) {
+        log('compat read failed', e && e.message || e);
+      }
+      if (!out) return require(indexFile);
+      try {
+        const Module = require('module');
+        const m = new Module(indexFile, null);
+        m.filename = indexFile;
+        m.paths = Module._nodeModulePaths(path.dirname(indexFile));
+        m._compile(out, indexFile);
+        log('compat: expanded \\p{...} in', path.basename(path.dirname(indexFile)));
+        return m.exports;
+      } catch (e) {
+        log('compat load failed, fallback', e && e.message || e);
+        return require(indexFile);
+      }
+    }
+
     // 串行化 /start：并发请求排队执行，后一个执行时若源已启动会直接复用（避免绑定两个端口）
     let startQueue = Promise.resolve();
     function enqueueStart(task) {
@@ -370,7 +633,7 @@ final class CatSourceNodeRuntime {
       let mod = loaded.get(key);
       if (!mod) {
         log('loading', key, 'port', port);
-        mod = require(indexFile);
+        mod = loadSourceModule(indexFile);
         loaded.set(key, mod);
       }
       if (!mod || typeof mod.start !== 'function') throw new Error('source has no start()');
