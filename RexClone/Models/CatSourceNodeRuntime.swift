@@ -19,6 +19,8 @@ final class CatSourceNodeRuntime {
     private var waiters: [(Result<Int, Error>) -> Void] = []
     /// Node 运行时同一时刻只驻留一个猫源；记录当前已启动源的端口，重复调用不再走 /start 触发切换
     private var activeSource: (key: String, signature: Int, port: Int, page: String)?
+    /// 串行化「启动猫源」流程的异步互斥锁
+    private let startMutex = AsyncMutex()
 
     private let rootDir: URL = {
         let fm = FileManager.default
@@ -58,12 +60,37 @@ final class CatSourceNodeRuntime {
     private func prepareSource(sourceKey: String, script: String) async throws -> (key: String, port: Int, page: String) {
         let key = Self.sanitized(key: sourceKey)
         let signature = script.hashValue
+
+        // 快速路径：当前源已由上一次启动流程拉起
         lock.lock()
         if let active = activeSource, active.key == key, active.signature == signature {
             lock.unlock()
             return (key, active.port, active.page)
         }
         lock.unlock()
+
+        // 串行启动：打开详情页时会同步源配置、紧接着点「设置 / 配置中心」又会请求页面，
+        // 两边并发打到 /start 会让源进程绑定两个端口，其中一次等 90 秒后报 "port not listening"。
+        await startMutex.lock()
+        do {
+            let result = try await startSource(key: key, signature: signature, script: script)
+            await startMutex.unlock()
+            return result
+        } catch {
+            await startMutex.unlock()
+            throw error
+        }
+    }
+
+    private func startSource(key: String, signature: Int, script: String) async throws -> (key: String, port: Int, page: String) {
+        // 排到自己时，前一个等待者可能刚把同一个源启动完，直接复用
+        lock.lock()
+        if let active = activeSource, active.key == key, active.signature == signature {
+            lock.unlock()
+            return (key, active.port, active.page)
+        }
+        lock.unlock()
+
         let root = rootDir
         let fileURL = root.appendingPathComponent("sources", isDirectory: true).appendingPathComponent(key, isDirectory: true)
         let logURL = root.appendingPathComponent("node.log")
@@ -278,6 +305,14 @@ final class CatSourceNodeRuntime {
     let current = { key: null, mod: null, port: 0, page: '' };
     const loaded = new Map();
 
+    // 串行化 /start：并发请求排队执行，后一个执行时若源已启动会直接复用（避免绑定两个端口）
+    let startQueue = Promise.resolve();
+    function enqueueStart(task) {
+      const run = startQueue.then(task, task);
+      startQueue = run.then(function () {}, function () {});
+      return run;
+    }
+
     function getFreePort() {
       return new Promise(function (resolve, reject) {
         const s = net.createServer();
@@ -365,7 +400,9 @@ final class CatSourceNodeRuntime {
         if (u.pathname === '/start') {
           const key = u.searchParams.get('key') || '';
           if (!/^[a-zA-Z0-9_-]+$/.test(key)) return reply(400, { ok: false, error: 'bad key' });
-          const result = await startSource(key, path.join(root, 'sources', key));
+          const result = await enqueueStart(function () {
+            return startSource(key, path.join(root, 'sources', key));
+          });
           return reply(200, result);
         }
         if (u.pathname === '/stop') { await stopCurrent(); return reply(200, { ok: true }); }
@@ -382,4 +419,29 @@ final class CatSourceNodeRuntime {
       log('control listening', p);
     });
     """#
+}
+
+/// 极简异步互斥锁：用于把「启动猫源」流程串行化（不能用 DispatchSemaphore，会阻塞协作线程）。
+private actor AsyncMutex {
+    private var locked = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func lock() async {
+        if !locked {
+            locked = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func unlock() {
+        if waiters.isEmpty {
+            locked = false
+        } else {
+            let next = waiters.removeFirst()
+            next.resume()
+        }
+    }
 }
