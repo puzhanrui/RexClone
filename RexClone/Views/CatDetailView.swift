@@ -121,7 +121,7 @@ struct CatDetailView: View {
                     episodes: episodes,
                     resolvingID: resolvingResourceID,
                     onPick: { ep in
-                        playResourceEpisode(res, ep)
+                        playResourceEpisode(res, ep, allEpisodes: episodes)
                     },
                     onDownload: { chosen in
                         enqueueResourceDownloads(res: res, episodes: chosen)
@@ -469,7 +469,7 @@ struct CatDetailView: View {
                 if fetched.episodes.count > 1 {
                     showSheet(.resourceEpisodes(res, fetched.episodes))
                 } else if let first = fetched.episodes.first {
-                    playResourceEpisode(res, first)
+                    playResourceEpisode(res, first, allEpisodes: fetched.episodes)
                 } else if let web = fetched.fallbackWebURL, let url = URL(string: web) {
                     showSheet(.web(title: res.panName.isEmpty ? res.title : res.panName, url: url))
                 } else {
@@ -491,7 +491,7 @@ struct CatDetailView: View {
         }
     }
 
-    private func playResourceEpisode(_ res: CatSourcePlayResource, _ episode: CatSourceResourceEpisode) {
+    private func playResourceEpisode(_ res: CatSourcePlayResource, _ episode: CatSourceResourceEpisode, allEpisodes: [CatSourceResourceEpisode] = []) {
         guard resolvingResourceID == nil else { return }
         resolvingResourceID = episode.id
         Task {
@@ -530,6 +530,7 @@ struct CatDetailView: View {
                         startPosition: startPosition,
                         isLive: false,
                         episodes: [],
+                        resourceEpisodes: allEpisodes,
                         replay: .resource(res, episode: episode)
                     )
                     if hadSheet {

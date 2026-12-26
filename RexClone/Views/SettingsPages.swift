@@ -280,6 +280,8 @@ struct PlaybackSettingsView: View {
                     RexSettingsSectionTitle(text: "播放习惯")
 
                     RexSettingsGroup {
+                        RexToggleRow(title: "自动播放下一集", isOn: bind(\.autoNextEpisode))
+                        RexDivider()
                         RexToggleRow(title: "每次从头播放", isOn: bind(\.playFromStart))
                         RexDivider()
                         RexToggleRow(title: "精确定位进度", subtitle: "更准确地跳转到指定位置，跳转时可能需要多等片刻。", isOn: bind(\.preciseSeek))

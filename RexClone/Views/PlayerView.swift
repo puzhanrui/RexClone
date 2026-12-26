@@ -376,7 +376,7 @@ struct PlayerView: View {
     private var title: String { spec.title }
     private var headers: [String: String] { activeHeaders }
     private var hit: CatSourceHit? { spec.hit }
-    private var episodes: [CatSourceEpisode] { spec.episodes }
+    private var episodes: [CatSourceEpisode] { episodeList.isEmpty ? spec.episodes : episodeList }
     private var episodeIndex: Int? { spec.episodeIndex }
 
     @State private var player: AVPlayer?
@@ -389,8 +389,14 @@ struct PlayerView: View {
     @State private var isResolvingStream = false
     @State private var loadToken = UUID()
     @State private var stallSince: Date?
+    @State private var stallBufferedSnapshot: Double = 0
+    @State private var autoRecoverAttempts = 0
     @StateObject private var itemMonitor = RexPlayerItemMonitor()
     @State private var isResolvingEpisode = false
+    /// 播放页补全的剧集列表（猫源网盘/采集资源进来时可能为空，按 replay 自动补全）
+    @State private var episodeList: [CatSourceEpisode] = []
+    @State private var resourceEpisodes: [CatSourceResourceEpisode] = []
+    @State private var isFetchingEpisodes = false
 
     @State private var controlsVisible = true
     @State private var lastInteraction = Date()
@@ -604,7 +610,7 @@ struct PlayerView: View {
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { note in
             guard let item = note.object as? AVPlayerItem,
                   item === player?.currentItem else { return }
-            if let index = currentIndex, index + 1 < episodes.count {
+            if settings.autoNextEpisode, let index = currentIndex, index + 1 < episodes.count {
                 selectEpisode(index + 1)
             } else {
                 if duration > 0.5 { currentTime = duration }
@@ -1521,11 +1527,15 @@ struct PlayerView: View {
     // MARK: - 播放控制
 
     private func setup() {
+        episodeList = spec.episodes
+        resourceEpisodes = spec.resourceEpisodes
         currentIndex = episodeIndex
         currentTitle = title
         currentStreamURL = urlString
         activeHeaders = spec.headers
         activeReplay = spec.replay
+        autoRecoverAttempts = 0
+        ensureEpisodesAvailable()
         rate = settings.defaultSpeed
         brightnessBeforePlayer = UIScreen.main.brightness
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
@@ -1570,6 +1580,7 @@ struct PlayerView: View {
         loadFailed = false
         failureMessage = nil
         stallSince = nil
+        stallBufferedSnapshot = 0
 
         let asset: AVAsset
         if preloadedURL == trimmed, let cached = preloadedAsset {
@@ -1585,6 +1596,8 @@ struct PlayerView: View {
             asset = AVURLAsset(url: url, options: options.isEmpty ? nil : options)
         }
         let item = AVPlayerItem(asset: asset)
+        // 更积极 buffering：起播时只需少量缓冲即可开播，减少「转圈等待」，慢速源也不易堆积到卡死
+        item.preferredForwardBufferDuration = 2
         let p: AVPlayer
         if let existing = player {
             p = existing
@@ -1595,6 +1608,7 @@ struct PlayerView: View {
             player = p
             attachTimeObserver(to: p)
         }
+        p.automaticallyWaitsToMinimizeStalling = true
         p.replaceCurrentItem(with: item)
         itemMonitor.observe(item) { message, error in
             handlePlaybackFailure(message, rawError: error)
@@ -1635,11 +1649,11 @@ struct PlayerView: View {
         reloadDanmaku()
     }
 
-    /// 12 秒内仍未进入可播放状态：判定为加载超时，显示错误面板而不是无限转圈
+    /// 18 秒内仍未进入可播放状态：判定为加载超时，显示错误面板而不是无限转圈
     private func scheduleLoadTimeout(trimmed: String, token: UUID) {
         loadToken = token
         Task {
-            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            try? await Task.sleep(nanoseconds: 18_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard loadToken == token, !loadFailed else { return }
@@ -1824,13 +1838,128 @@ struct PlayerView: View {
         showControls()
     }
 
+    /// 猫源网盘/采集资源进来时 episodes 可能为空，按 replay 异步补全整季剧集，
+    /// 让「选集」与「自动播放下一集」对所有入口都生效。
+    private func ensureEpisodesAvailable() {
+        // 入口已带完整剧集列表：本地直接映射，秒出选集与自动下一集，无需再次请求
+        if !spec.resourceEpisodes.isEmpty {
+            resourceEpisodes = spec.resourceEpisodes
+            episodeList = spec.resourceEpisodes.map { ep in
+                CatSourceEpisode(
+                    id: ep.id,
+                    name: ep.episodeLabel.isEmpty ? ep.displayName : ep.episodeLabel,
+                    url: "catres|\(ep.index)"
+                )
+            }
+            var matched = activeReplay?.resourceEpisode.flatMap { r in episodeList.firstIndex { $0.id == r.id } }
+            if matched == nil, let idx = spec.episodeIndex, idx > 0, episodeList.indices.contains(idx - 1) {
+                matched = idx - 1
+            }
+            if let matched = matched { currentIndex = matched }
+            return
+        }
+        guard let replay = activeReplay else { return }
+        let needsFetch: Bool
+        switch replay.kind {
+        case .catSourceVod:
+            needsFetch = episodeList.isEmpty
+        case .catSourceResource:
+            needsFetch = resourceEpisodes.isEmpty
+        }
+        guard needsFetch, !isFetchingEpisodes else { return }
+        isFetchingEpisodes = true
+        Task {
+            var list: [CatSourceEpisode] = []
+            var resEps: [CatSourceResourceEpisode] = []
+            switch replay.kind {
+            case .catSourceVod:
+                if let hit = replay.hit?.asHit {
+                    list = hit.episodes
+                }
+            case .catSourceResource:
+                guard let res = replay.resource else { break }
+                let catResources = await MainActor.run {
+                    RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+                }
+                let fetched = await CatSourceResourceService.shared.fetchEpisodes(resource: res, catResources: catResources)
+                if !fetched.episodes.isEmpty {
+                    resEps = fetched.episodes
+                    list = fetched.episodes.map { ep in
+                        CatSourceEpisode(
+                            id: ep.id,
+                            name: ep.episodeLabel.isEmpty ? ep.displayName : ep.episodeLabel,
+                            url: "catres|\(ep.index)"
+                        )
+                    }
+                }
+            }
+            await MainActor.run {
+                isFetchingEpisodes = false
+                guard !list.isEmpty else { return }
+                resourceEpisodes = resEps
+                episodeList = list
+                // 定位当前集：优先按 replay 记录的集 id / 集名，其次按传入的 1-based 序号
+                var matched: Int?
+                switch replay.kind {
+                case .catSourceVod:
+                    if let id = replay.vodEpisode?.id {
+                        matched = list.firstIndex { $0.id == id }
+                    }
+                    if matched == nil, let name = replay.vodEpisode?.name {
+                        matched = list.firstIndex { $0.name == name }
+                    }
+                case .catSourceResource:
+                    if let id = replay.resourceEpisode?.id {
+                        matched = list.firstIndex { $0.id == id }
+                    }
+                    if matched == nil, let name = replay.resourceEpisode?.episodeLabel {
+                        matched = list.firstIndex { $0.name == name }
+                    }
+                }
+                if matched == nil, let idx = spec.episodeIndex, idx > 0, list.indices.contains(idx - 1) {
+                    matched = idx - 1
+                }
+                // 资源剧集列表的 index 是 1-based，而 currentIndex 是数组下标，统一按匹配结果校正
+                if let matched = matched {
+                    currentIndex = matched
+                }
+            }
+        }
+    }
+
     private func selectEpisode(_ index: Int) {
         guard episodes.indices.contains(index) else { return }
+        autoRecoverAttempts = 0
         let ep = episodes[index]
         showEpisodes = false
         persistProgress(force: true)
         let nextTitle = [spec.resolvedMediaTitle, ep.name].filter { !$0.isEmpty }.joined(separator: " ")
-        if ep.url.hasPrefix("catvod|") {
+        if ep.url.hasPrefix("catres|") {
+            // 猫源网盘/采集资源剧集：按 replay 重新解析该集直链与请求头
+            guard let res = activeReplay?.resource ?? spec.replay?.resource,
+                  let epNumber = Int(String(ep.url.dropFirst("catres|".count))),
+                  let resEp = resourceEpisodes.first(where: { $0.index == epNumber }),
+                  !isResolvingEpisode else { return }
+            isResolvingEpisode = true
+            showControls()
+            let catResources = RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+            Task {
+                let result = await CatSourceResourceService.shared.playEpisode(resource: res, episode: resEp, catResources: catResources)
+                await MainActor.run {
+                    isResolvingEpisode = false
+                    guard case .stream(let resolved, let headers) = result, !resolved.isEmpty else {
+                        RexLog.warn(.app, "播放诊断(解析失败) 资源分集地址解析为空 · \(nextTitle) · 集=\(ep.name)")
+                        showNotice("分集地址解析失败，请重试")
+                        return
+                    }
+                    activeReplay = .resource(res, episode: resEp)
+                    activeHeaders = headers
+                    currentIndex = index
+                    currentTitle = nextTitle
+                    load(urlString: resolved, title: nextTitle)
+                }
+            }
+        } else if ep.url.hasPrefix("catvod|") {
             guard let hit = hit, !isResolvingEpisode else { return }
             isResolvingEpisode = true
             Task {
@@ -1842,6 +1971,7 @@ struct PlayerView: View {
                         showNotice("分集地址解析失败，请重试")
                         return
                     }
+                    activeReplay = .vod(hit: hit, episode: ep)
                     currentIndex = index
                     currentTitle = nextTitle
                     load(urlString: resolved, title: nextTitle)
@@ -1911,17 +2041,45 @@ struct PlayerView: View {
         let waiting = p.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if waiting && isPlaying {
             if let since = stallSince {
+                // 缓冲仍在缓慢推进（只是网速慢）时重置计时，不误判为卡死
+                if bufferedTime > stallBufferedSnapshot + 0.5 {
+                    stallBufferedSnapshot = bufferedTime
+                    stallSince = Date()
+                    return
+                }
                 let stalled = Date().timeIntervalSince(since)
-                if stalled > 14, currentTime > 0.5 || duration > 1 {
+                // 连续 24 秒缓冲完全不动才处理，先自动恢复一次，仍不行才弹失败面板
+                if stalled > 24 {
                     let access = p.currentItem.map { RexPlaybackDiagnostics.accessLogSummary(item: $0) } ?? ""
                     RexLog.warn(.app, "播放诊断(卡顿) 卡住\(Int(stalled))秒 · 进度=\(String(format: "%.1f", currentTime))s · 缓冲=\(String(format: "%.1f", bufferedTime))s\(access.isEmpty ? "" : " · \(access)")")
-                    handlePlaybackFailure("播放卡住了，请重试或重新解析")
+                    if autoRecoverAttempts == 0 {
+                        autoRecoverAttempts = 1
+                        stallSince = Date()
+                        stallBufferedSnapshot = bufferedTime
+                        recoverFromStall()
+                    } else {
+                        handlePlaybackFailure("播放卡住了，请重试或重新解析")
+                    }
                 }
             } else {
                 stallSince = Date()
+                stallBufferedSnapshot = bufferedTime
             }
         } else if !waiting {
             stallSince = nil
+        }
+    }
+
+    /// 卡顿自动恢复：优先重新解析最新地址（网盘/代理直链常会过期或限速），否则从当前位置重新拉流
+    private func recoverFromStall() {
+        guard !isResolvingStream, !loadFailed else { return }
+        RexLog.info(.app, "播放诊断(卡顿自动恢复) 第 1 次 · \(canReplayFromSource ? "重新解析地址" : "重新拉流")")
+        if canReplayFromSource {
+            retryFromReplay(auto: true)
+        } else {
+            let target = max(0, currentTime - 0.5)
+            player?.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            player?.playImmediately(atRate: rate)
         }
     }
 
@@ -1947,16 +2105,17 @@ struct PlayerView: View {
         return false
     }
 
-    private func retryFromReplay() {
+    private func retryFromReplay(auto: Bool = false) {
         guard !isResolvingStream else { return }
         guard canReplayFromSource else {
             retryLoad()
             return
         }
         isResolvingStream = true
-        loadFailed = false
+        if !auto { loadFailed = false }
         failureMessage = nil
         stallSince = nil
+        stallBufferedSnapshot = 0
         let resumeAt = currentTime > 1 ? currentTime : spec.startPosition
         let replay = activeReplay
         let hit = spec.hit
@@ -1977,7 +2136,15 @@ struct PlayerView: View {
                     else { activeHeaders = activeHeaders.merging(fresh.headers) { _, new in new } }
                     load(urlString: fresh.url, title: currentTitle.isEmpty ? title : currentTitle, startAt: resumeAt)
                 } else {
-                    failWith("重新解析失败，片源可能已不可用")
+                    if auto {
+                        // 自动恢复解析失败：不打断用户，交回看门狗继续判断
+                        RexLog.warn(.app, "播放诊断(卡顿自动恢复) 重新解析失败，等待看门狗兜底")
+                        stallSince = Date()
+                        stallBufferedSnapshot = bufferedTime
+                        autoRecoverAttempts = 1
+                    } else {
+                        failWith("重新解析失败，片源可能已不可用")
+                    }
                 }
             }
         }
@@ -2003,7 +2170,10 @@ struct PlayerView: View {
             guard abs(pos - lastSavedPosition) >= 2 else { return }
         }
         lastSavedPosition = pos
-        let eps = episodes.map { RexHistoryEpisode(id: $0.id, name: $0.name, url: $0.url) }
+        // catres| 是资源剧集的占位地址，由 replay 在进播放页时重新解析，不写入历史
+        let eps = episodes.contains(where: { $0.url.hasPrefix("catres|") })
+            ? []
+            : episodes.map { RexHistoryEpisode(id: $0.id, name: $0.name, url: $0.url) }
         let existingDuration = RexWatchHistoryStore.shared.records.first(where: { $0.id == key })?.duration ?? 0
         let effectiveDuration = duration > 0 ? duration : existingDuration
         let record = RexWatchRecord(

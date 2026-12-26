@@ -380,6 +380,8 @@ struct RexPlayerSpec: Equatable {
     var isLocal: Bool = false
     var hit: CatSourceHit? = nil
     var episodes: [CatSourceEpisode] = []
+    /// 猫源网盘/采集资源的完整剧集列表（用于播放页选集与自动下一集；切集时按 replay 重新解析）
+    var resourceEpisodes: [CatSourceResourceEpisode] = []
     /// 猫源资源重新解析信息（地址失效时可自动重新解析）
     var replay: RexReplayDescriptor? = nil
 

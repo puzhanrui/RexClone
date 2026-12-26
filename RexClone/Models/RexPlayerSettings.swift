@@ -82,6 +82,12 @@ final class RexPlayerSettings: ObservableObject {
         set { store(newValue, "nextEpisodeButton") }
     }
 
+    /// 播完自动播放下一集
+    var autoNextEpisode: Bool {
+        get { boolean("autoNextEpisode", true) }
+        set { store(newValue, "autoNextEpisode") }
+    }
+
     var seekButtons: Bool {
         get { boolean("seekButtons", true) }
         set { store(newValue, "seekButtons") }

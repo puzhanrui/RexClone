@@ -297,7 +297,7 @@ struct DetailView: View {
                     episodes: episodes,
                     resolvingID: resolvingResourceID,
                     onPick: { ep in
-                        playEpisode(res, ep)
+                        playEpisode(res, ep, allEpisodes: episodes)
                     },
                     onDownload: { chosen in
                         enqueueResourceDownloads(res: res, episodes: chosen)
@@ -753,7 +753,7 @@ struct DetailView: View {
                 if fetched.episodes.count > 1 {
                     detailSheet = .resourceEpisodes(res, fetched.episodes)
                 } else if let first = fetched.episodes.first {
-                    playEpisode(res, first)
+                    playEpisode(res, first, allEpisodes: fetched.episodes)
                 } else if let web = fetched.fallbackWebURL, let url = URL(string: web) {
                     detailSheet = .web(title: res.panName.isEmpty ? res.title : res.panName, url: url)
                 } else {
@@ -808,7 +808,7 @@ struct DetailView: View {
     }
 
     /// 播放选中的某一集 / 文件
-    private func playEpisode(_ res: CatSourcePlayResource, _ episode: CatSourceResourceEpisode) {
+    private func playEpisode(_ res: CatSourcePlayResource, _ episode: CatSourceResourceEpisode, allEpisodes: [CatSourceResourceEpisode] = []) {
         guard resolvingResourceID == nil else { return }
         resolvingResourceID = episode.id
         Task {
@@ -847,6 +847,7 @@ struct DetailView: View {
                         startPosition: startPosition,
                         isLive: false,
                         episodes: [],
+                        resourceEpisodes: allEpisodes,
                         replay: .resource(res, episode: episode)
                     )
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
