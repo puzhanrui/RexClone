@@ -199,14 +199,19 @@ struct LibraryView: View {
 
     private func resourceRow(_ resource: RexResource) -> some View {
         HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(Color(hex: resource.kind.tintHex).opacity(0.14))
-                Image(systemName: resource.kind.symbol)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundColor(Color(hex: resource.kind.tintHex))
+            if resource.kind == .catSource {
+                // 猫源用「唐 / 豆」首字渐变徽标，替代加载不出的图标空块
+                catSourceAvatar(resource.name, size: 46)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(Color(hex: resource.kind.tintHex).opacity(0.14))
+                    Image(systemName: resource.kind.symbol)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(Color(hex: resource.kind.tintHex))
+                }
+                .frame(width: 46, height: 46)
             }
-            .frame(width: 46, height: 46)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -215,22 +220,31 @@ struct LibraryView: View {
                         .foregroundColor(RexTheme.textPrimary)
                         .lineLimit(1)
                     if resource.kind == .catSource, let status = resource.catStatus {
+                        Circle()
+                            .fill(statusColor(status))
+                            .frame(width: 6, height: 6)
                         Text(status.rawValue)
-                            .font(.rex(10.5, .semibold))
+                            .font(.rex(11.5, .medium))
                             .foregroundColor(statusColor(status))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(statusColor(status).opacity(0.12)))
                     }
                 }
-                Text("\(resource.kind.rawValue) · \(resource.displayAddress)")
-                    .font(.rex(11.5, .regular))
-                    .foregroundColor(RexTheme.textSecondary)
-                    .lineLimit(1)
-                if resource.kind == .catSource, let md5 = resource.md5 {
-                    Text("MD5 \(md5)")
-                        .font(.rex(10, .regular))
-                        .foregroundColor(RexTheme.textTertiary)
+                if resource.kind == .catSource {
+                    // 只显示域名，不再把完整 URL 截断；MD5 收进详情页，这里只留校验提示
+                    HStack(spacing: 4) {
+                        Text(hostOf(resource.address))
+                            .font(.rex(11.5, .regular))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .lineLimit(1)
+                        if let md5 = resource.md5, !md5.isEmpty {
+                            Text("· MD5 已校验")
+                                .font(.rex(10.5, .regular))
+                                .foregroundColor(RexTheme.textTertiary)
+                        }
+                    }
+                } else {
+                    Text("\(resource.kind.rawValue) · \(resource.displayAddress)")
+                        .font(.rex(11.5, .regular))
+                        .foregroundColor(RexTheme.textSecondary)
                         .lineLimit(1)
                 }
             }
@@ -250,6 +264,33 @@ struct LibraryView: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
         )
+    }
+
+    /// 猫源首字渐变徽标：取名称首字（如「唐」「豆」），紫粉渐变，两个猫源一眼可分。
+    private func catSourceAvatar(_ name: String, size: CGFloat) -> some View {
+        let initial = name.first.map { String($0) } ?? "猫"
+        return ZStack {
+            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                .fill(LinearGradient(
+                    colors: [Color(hex: 0x8B6CFF), Color(hex: 0xFF5CA8)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ))
+            Text(initial)
+                .font(.rex(size * 0.43, .bold))
+                .foregroundColor(.white)
+        }
+        .frame(width: size, height: size)
+    }
+
+    /// 从地址里提取域名（去掉协议、路径与账号密码），用于列表简洁展示。
+    private func hostOf(_ address: String) -> String {
+        for candidate in [address, "https://" + address] {
+            if let comps = URLComponents(string: candidate), let host = comps.host, !host.isEmpty {
+                return host
+            }
+        }
+        return address
     }
 
     private func statusColor(_ status: CatSourceStatus) -> Color {
@@ -351,10 +392,11 @@ private struct RexLibraryModulesSection: View {
                     .frame(width: 40, height: 40)
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 Spacer(minLength: 4)
-                Text("\(index + 1)")
-                    .font(.rex(11, .semibold))
+                Text(widgetCategoryTag(widget))
+                    .font(.rex(10, .semibold))
                     .foregroundColor(RexTheme.textSecondary)
-                    .frame(width: 22, height: 22)
+                    .padding(.horizontal, 7)
+                    .frame(height: 22)
                     .background(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(RexTheme.surface(0.38))
@@ -388,6 +430,22 @@ private struct RexLibraryModulesSection: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
         )
+    }
+
+    /// 模块卡右上角的分类标签（网盘 / 影视 / 音乐 / 猫源），替代无意义的序号角标。
+    private func widgetCategoryTag(_ widget: RexSubscriptionWidget) -> String {
+        if CatSourceResolver.looksLikeCatSourceURL(widget.url) { return "猫源" }
+        let text = (widget.title.isEmpty ? widget.id : widget.title) + " " + widget.summary
+        if text.contains("网盘") || text.contains("云盘") || text.contains("TG") || text.contains("115") || text.contains("提取") {
+            return "网盘"
+        }
+        if text.contains("影视") || text.contains("剧") || text.contains("片") || text.contains("视频") || text.contains("搜索") {
+            return "影视"
+        }
+        if text.contains("音乐") || text.contains("听书") || text.contains("播客") || text.contains("有声") {
+            return "音乐"
+        }
+        return "模块"
     }
 
     private func widgetSummaryLine(_ widget: RexSubscriptionWidget) -> String {
