@@ -107,31 +107,45 @@ struct LibraryView: View {
                     .padding(.vertical, 12)
             } else {
                 VStack(spacing: 12) {
-                    ForEach(visibleResources) { resource in
-                        Group {
-                            if resource.kind == .catSource {
-                                Button {
-                                    router.push(.catSourceDetail(resource))
-                                } label: {
-                                    resourceRow(resource)
+                    // 猫源：与模块同规格的两列方块卡（方案 B），保留长按拖动换位
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                        ForEach(visibleResources.filter { $0.kind == .catSource }) { resource in
+                            Button {
+                                router.push(.catSourceDetail(resource))
+                            } label: {
+                                catSourceCard(resource)
+                            }
+                            .buttonStyle(RexPressStyle())
+                            .onDrag {
+                                draggingResource = resource
+                                return NSItemProvider(object: resource.id.uuidString as NSString)
+                            }
+                            .onDrop(of: [UTType.text], delegate: ResourceReorderDropDelegate(
+                                item: resource,
+                                dragging: $draggingResource
+                            ) { source, target in
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    resourceStore.move(source, to: target)
                                 }
-                                .buttonStyle(RexPressStyle())
-                            } else {
-                                resourceRow(resource)
-                            }
+                            })
                         }
-                        .onDrag {
-                            draggingResource = resource
-                            return NSItemProvider(object: resource.id.uuidString as NSString)
-                        }
-                        .onDrop(of: [UTType.text], delegate: ResourceReorderDropDelegate(
-                            item: resource,
-                            dragging: $draggingResource
-                        ) { source, target in
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                resourceStore.move(source, to: target)
+                    }
+
+                    // 其余已添加资源（网盘 / 媒体服务器等）：保持横条不变
+                    ForEach(visibleResources.filter { $0.kind != .catSource }) { resource in
+                        resourceRow(resource)
+                            .onDrag {
+                                draggingResource = resource
+                                return NSItemProvider(object: resource.id.uuidString as NSString)
                             }
-                        })
+                            .onDrop(of: [UTType.text], delegate: ResourceReorderDropDelegate(
+                                item: resource,
+                                dragging: $draggingResource
+                            ) { source, target in
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    resourceStore.move(source, to: target)
+                                }
+                            })
                     }
                 }
             }
@@ -266,18 +280,100 @@ struct LibraryView: View {
         )
     }
 
-    /// 猫源首字渐变徽标：取名称首字（如「唐」「豆」），紫粉渐变，两个猫源一眼可分。
+    /// 猫源方块卡（方案 B）：与模块卡同宽同圆角的两列网格卡，
+    /// 首字渐变徽标 + 名称/状态 + 域名 + 底部「配置中心 · 设置」入口，整卡点击进入详情。
+    private func catSourceCard(_ resource: RexResource) -> some View {
+        let isDou = resource.name.contains("豆")
+        let glow: Color = isDou ? Color(hex: 0x5C6BF5) : Color(hex: 0x7A5CF0)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top) {
+                catSourceAvatar(resource.name, size: 42)
+                Spacer(minLength: 0)
+                Text("···")
+                    .font(.rex(13, .bold))
+                    .foregroundColor(RexTheme.textTertiary)
+                    .padding(.top, 2)
+            }
+            HStack(spacing: 5) {
+                Text(resource.name)
+                    .font(.rex(14, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(1)
+                if let status = resource.catStatus {
+                    Circle()
+                        .fill(statusColor(status))
+                        .frame(width: 5.5, height: 5.5)
+                    Text(status.rawValue)
+                        .font(.rex(9.5, .semibold))
+                        .foregroundColor(statusColor(status))
+                }
+            }
+            .padding(.top, 11)
+            Text(hostOf(resource.address))
+                .font(.rex(10.5, .regular))
+                .foregroundColor(RexTheme.textSecondary)
+                .lineLimit(1)
+                .padding(.top, 3)
+            if let md5 = resource.md5, !md5.isEmpty {
+                Text("MD5 已校验")
+                    .font(.rex(9.5, .regular))
+                    .foregroundColor(RexTheme.textTertiary)
+                    .padding(.top, 2)
+            }
+            Spacer(minLength: 6)
+            HStack {
+                Text("配置中心 · 设置")
+                    .font(.rex(10, .semibold))
+                    .foregroundColor(Color(hex: 0xB9A7FF))
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+            .padding(.top, 9)
+            .overlay(
+                Rectangle()
+                    .fill(RexTheme.hairline(0.5))
+                    .frame(height: 0.8),
+                alignment: .top
+            )
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 158, alignment: .topLeading)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(RexTheme.surfaceStyle(0.95))
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(RadialGradient(
+                        colors: [glow.opacity(0.20), glow.opacity(0)],
+                        center: .topTrailing,
+                        startRadius: 4,
+                        endRadius: 110
+                    ))
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(glow.opacity(0.22), lineWidth: 0.9)
+        )
+    }
+
+    /// 猫源首字渐变徽标：取名称首字（如「唐」「豆」），唐紫粉 / 豆蓝紫，两个猫源一眼可分。
     private func catSourceAvatar(_ name: String, size: CGFloat) -> some View {
         let initial = name.first.map { String($0) } ?? "猫"
+        let colors: [Color] = name.contains("豆")
+            ? [Color(hex: 0x2C8CFF), Color(hex: 0x5C6BF5), Color(hex: 0x8B5CF0)]
+            : [Color(hex: 0x8B6CFF), Color(hex: 0x7A5CF0), Color(hex: 0xFF5CA8)]
         return ZStack {
-            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+            RoundedRectangle(cornerRadius: size * 0.31, style: .continuous)
                 .fill(LinearGradient(
-                    colors: [Color(hex: 0x8B6CFF), Color(hex: 0xFF5CA8)],
+                    colors: colors,
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ))
             Text(initial)
-                .font(.rex(size * 0.43, .bold))
+                .font(.rex(size * 0.41, .bold))
                 .foregroundColor(.white)
         }
         .frame(width: size, height: size)
