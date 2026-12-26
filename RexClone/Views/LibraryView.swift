@@ -4,8 +4,13 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var resourceStore = RexResourceStore.shared
-    @State private var isEditing = false
     @AppStorage("rex.library.resources.collapsed.v1") private var resourcesCollapsed = false
+    @State private var draggingResource: RexResource?
+
+    /// 分组页里没有被关闭的资源，隐藏的分组不出现在资源库
+    private var visibleResources: [RexResource] {
+        resourceStore.resources.filter { resourceStore.isGroupVisible($0.kind.category.rawValue) }
+    }
 
     var body: some View {
         ZStack {
@@ -31,11 +36,11 @@ struct LibraryView: View {
         }
     }
 
-    /// 资源（猫源 / 网盘等）分区：标题旁带折叠按钮，折叠后收拢为一行横向小卡片。
+    /// 猫源分区：标题旁带折叠按钮，折叠后收拢为一行横向小卡片；展开态支持长按拖动换位。
     private var resourcesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 4) {
-                Text("资源")
+                Text("猫源")
                     .font(.rex(17, .bold))
                     .foregroundColor(RexTheme.textPrimary)
                 Button {
@@ -48,22 +53,37 @@ struct LibraryView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(resourcesCollapsed ? "展开资源" : "折叠资源")
+                .accessibilityLabel(resourcesCollapsed ? "展开猫源" : "折叠猫源")
                 Spacer(minLength: 6)
                 if resourcesCollapsed {
-                    Text("\(resourceStore.resources.count) 个资源")
+                    Text("\(visibleResources.count) 个资源")
                         .font(.rex(12, .medium))
                         .foregroundColor(RexTheme.textTertiary)
                 }
+                Button {
+                    router.push(.libraryGroups)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("管理")
+                            .font(.rex(12.5, .semibold))
+                    }
+                    .foregroundColor(RexTheme.accent)
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
             }
             .padding(.top, 4)
 
             if resourcesCollapsed {
-                // 收拢：横向滚动小卡片（与搜索页收起效果一致）
+                // 收拢：横向滚动小卡片（折叠样式保持不变）
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 10) {
-                        ForEach(resourceStore.resources) { resource in
-                            if resource.kind == .catSource && !isEditing {
+                        ForEach(visibleResources) { resource in
+                            if resource.kind == .catSource {
                                 Button {
                                     router.push(.catSourceDetail(resource))
                                 } label: {
@@ -79,35 +99,39 @@ struct LibraryView: View {
                     .padding(.vertical, 2)
                 }
                 .padding(.horizontal, -18)
+            } else if visibleResources.isEmpty {
+                Text("当前分组已全部关闭，可在「管理」中重新打开")
+                    .font(.rex(12, .regular))
+                    .foregroundColor(RexTheme.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 12)
             } else {
-                if isEditing {
-                    HStack(spacing: 6) {
-                        Image(systemName: "info.circle.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text("编辑模式：点击左侧 − 可删除资源库")
-                            .font(.rex(11.5, .medium))
-                        Spacer()
-                    }
-                    .foregroundColor(RexTheme.textSecondary)
-                    .padding(.horizontal, 12)
-                    .frame(height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(RexTheme.surfaceStyle(0.55))
-                    )
-                }
                 VStack(spacing: 12) {
-                    ForEach(resourceStore.resources) { resource in
-                        if resource.kind == .catSource && !isEditing {
-                            Button {
-                                router.push(.catSourceDetail(resource))
-                            } label: {
+                    ForEach(visibleResources) { resource in
+                        Group {
+                            if resource.kind == .catSource {
+                                Button {
+                                    router.push(.catSourceDetail(resource))
+                                } label: {
+                                    resourceRow(resource)
+                                }
+                                .buttonStyle(RexPressStyle())
+                            } else {
                                 resourceRow(resource)
                             }
-                            .buttonStyle(RexPressStyle())
-                        } else {
-                            resourceRow(resource)
                         }
+                        .onDrag {
+                            draggingResource = resource
+                            return NSItemProvider(object: resource.id.uuidString as NSString)
+                        }
+                        .onDrop(of: [UTType.text], delegate: ResourceReorderDropDelegate(
+                            item: resource,
+                            dragging: $draggingResource
+                        ) { source, target in
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                resourceStore.move(source, to: target)
+                            }
+                        })
                     }
                 }
             }
@@ -143,15 +167,6 @@ struct LibraryView: View {
                 .font(.rex(34, .bold))
                 .foregroundColor(RexTheme.textPrimary)
             Spacer()
-            Button(isEditing ? "完成" : "编辑") {
-                withAnimation {
-                    isEditing.toggle()
-                    if isEditing { resourcesCollapsed = false }
-                }
-            }
-            .font(.rex(14.5, .semibold))
-            .foregroundColor(RexTheme.accent)
-            .buttonStyle(.plain)
         }
     }
 
@@ -184,18 +199,6 @@ struct LibraryView: View {
 
     private func resourceRow(_ resource: RexResource) -> some View {
         HStack(spacing: 12) {
-            if isEditing {
-                Button {
-                    withAnimation { resourceStore.remove(resource) }
-                } label: {
-                    Image(systemName: "minus.circle.fill")
-                        .font(.system(size: 20, weight: .regular))
-                        .foregroundColor(Color(hex: 0xE8687A))
-                }
-                .buttonStyle(.plain)
-                .transition(.move(edge: .leading).combined(with: .opacity))
-            }
-
             ZStack {
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
                     .fill(Color(hex: resource.kind.tintHex).opacity(0.14))
@@ -232,7 +235,7 @@ struct LibraryView: View {
                 }
             }
             Spacer(minLength: 0)
-            if resource.kind == .catSource && !isEditing {
+            if resource.kind == .catSource {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(RexTheme.textTertiary)
@@ -262,14 +265,17 @@ struct LibraryView: View {
 // MARK: - 资源库模块分区
 
 /// 资源库「模块」分区：单独观察订阅 store，模块元数据批量加载时不会重绘整个资源库页面；
-/// 标题旁的折叠按钮收起后只保留第一行的完整大卡片（其余淡出隐藏），与 Rex 视频里的收拢效果一致
-/// （模块排序入口已移到「管理」页）。
+/// 标题旁的折叠按钮收起后只保留第一行的完整大卡片（其余淡出隐藏），与 Rex 视频里的收拢效果一致；
+/// 展开态支持长按拖动换位，管理入口已移到「猫源」分区那一行。
 private struct RexLibraryModulesSection: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var store = RexSubscriptionStore.shared
+    @ObservedObject private var resourceStore = RexResourceStore.shared
     @AppStorage("rex.library.modules.collapsed.v1") private var collapsed = false
+    @State private var draggingWidget: RexSubscriptionWidget?
 
     private var enabledWidgets: [RexSubscriptionWidget] {
+        guard resourceStore.isGroupVisible("模块") else { return [] }
         let enabled = store.allWidgets.map { $0.widget }.filter { store.isEnabled($0) }
         return store.orderedWidgets(enabled)
     }
@@ -303,26 +309,11 @@ private struct RexLibraryModulesSection: View {
                             .font(.rex(12, .medium))
                             .foregroundColor(RexTheme.textTertiary)
                     }
-                    Button {
-                        router.push(.subscriptions)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "gearshape")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text("管理")
-                                .font(.rex(12.5, .semibold))
-                        }
-                        .foregroundColor(RexTheme.accent)
-                        .padding(.horizontal, 10)
-                        .frame(height: 28)
-                        .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
-                    }
-                    .buttonStyle(.plain)
                 }
                 .padding(.top, 4)
 
                 // 收拢时只保留第一行的完整大卡片（两列即前 2 个），其余卡片淡出隐藏；
-                // 展开时显示全部。与视频里 Rex 的收拢效果一致。
+                // 展开时显示全部并支持长按拖动换位。折叠样式与 Rex 视频里的收拢效果一致。
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     ForEach(Array(widgets.enumerated()), id: \.element.id) { index, widget in
                         if !collapsed || index < 2 {
@@ -333,6 +324,17 @@ private struct RexLibraryModulesSection: View {
                             }
                             .buttonStyle(RexPressStyle())
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                            .onDrag {
+                                draggingWidget = widget
+                                return NSItemProvider(object: widget.url as NSString)
+                            }
+                            .onDrop(of: [UTType.text], delegate: ModuleGridReorderDropDelegate(
+                                item: widget,
+                                widgets: widgets,
+                                dragging: $draggingWidget
+                            ) { order in
+                                store.saveWidgetOrder(order)
+                            })
                         }
                     }
                 }
@@ -584,6 +586,56 @@ private struct ModuleSortDropDelegate: DropDelegate {
             items.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
         }
         didReorder = true
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
+    }
+}
+
+// MARK: - 资源库内长按拖动换位
+
+private struct ResourceReorderDropDelegate: DropDelegate {
+    let item: RexResource
+    @Binding var dragging: RexResource?
+    let onReorder: (RexResource, RexResource) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let dragging = dragging, dragging.id != item.id else { return }
+        onReorder(dragging, item)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
+    }
+}
+
+private struct ModuleGridReorderDropDelegate: DropDelegate {
+    let item: RexSubscriptionWidget
+    let widgets: [RexSubscriptionWidget]
+    @Binding var dragging: RexSubscriptionWidget?
+    let onReorder: ([String]) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let dragging = dragging, dragging.url != item.url,
+              let from = widgets.firstIndex(where: { $0.url == dragging.url }),
+              let to = widgets.firstIndex(where: { $0.url == item.url }),
+              from != to else { return }
+        var order = widgets.map { $0.url }
+        order.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        withAnimation(.easeInOut(duration: 0.18)) {
+            onReorder(order)
+        }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {

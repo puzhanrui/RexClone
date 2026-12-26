@@ -5,116 +5,137 @@ import SwiftUI
 struct LibraryGroupsView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var store = RexResourceStore.shared
-    @State private var toast: String?
-    @State private var customGroups: [String] = []
+    @ObservedObject private var subStore = RexSubscriptionStore.shared
 
-    private let moduleGroupCount = RexCatalog.modules.count
+    /// 只列出已添加资源对应的分组 + 已启用的模块，没有添加的不显示。
+    private var groups: [LibraryGroupEntry] {
+        var result: [LibraryGroupEntry] = []
+        for category in RexResourceCategory.allCases {
+            let items = store.resources.filter { $0.kind.category == category }
+            guard !items.isEmpty else { continue }
+            let symbol: String
+            switch category {
+            case .cloud: symbol = "cloud.fill"
+            case .mediaServer: symbol = "play.tv.fill"
+            case .music: symbol = "music.note"
+            case .cat: symbol = "cat"
+            case .device: symbol = "folder.fill"
+            }
+            result.append(LibraryGroupEntry(
+                key: category.rawValue,
+                title: category.rawValue,
+                symbol: symbol,
+                count: items.count,
+                names: items.map { $0.name }
+            ))
+        }
+        let enabledCount = subStore.allWidgets.filter { subStore.isEnabled($0.widget) }.count
+        if enabledCount > 0 {
+            result.append(LibraryGroupEntry(
+                key: "模块",
+                title: "模块",
+                symbol: "square.grid.2x2.fill",
+                count: enabledCount,
+                names: []
+            ))
+        }
+        return result
+    }
 
     var body: some View {
         ZStack {
             RexPageBackground()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "资源库分组")
-
-                    groupCard(title: "网盘", symbol: "cloud.fill", count: store.resources.filter { $0.kind.category == .cloud }.count, names: store.resources.filter { $0.kind.category == .cloud }.map { $0.name })
-                    groupCard(title: "媒体服务器", symbol: "play.tv.fill", count: store.resources.filter { $0.kind.category == .mediaServer }.count, names: store.resources.filter { $0.kind.category == .mediaServer }.map { $0.name })
-                    groupCard(title: "音乐", symbol: "music.note", count: store.resources.filter { $0.kind.category == .music }.count, names: store.resources.filter { $0.kind.category == .music }.map { $0.name })
-                    groupCard(title: "模块", symbol: "square.grid.2x2.fill", count: moduleGroupCount, names: [])
-
-                    ForEach(Array(customGroups.enumerated()), id: \.offset) { idx, name in
-                        HStack(spacing: 12) {
-                            Image(systemName: "folder")
-                                .foregroundColor(RexTheme.accent)
-                            Text(name)
-                                .font(.rex(15, .semibold))
-                                .foregroundColor(RexTheme.textPrimary)
-                            Spacer()
-                            Button {
-                                customGroups.remove(at: idx)
-                                showToast("已删除 \(name)")
-                            } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(Color(hex: 0xE8687A))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(14)
-                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
+                    RexNavHeader(title: "资源库分组", trailing: "完成") {
+                        router.pop()
                     }
 
-                    Text("拖动排序；隐藏的分组不会出现在资源库。自定义分组删除后，内容会回到默认分组。")
+                    if groups.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "square.stack.3d.up")
+                                .font(.system(size: 26, weight: .medium))
+                                .foregroundColor(RexTheme.textTertiary)
+                            Text("还没有可管理的分组")
+                                .font(.rex(14, .medium))
+                                .foregroundColor(RexTheme.textSecondary)
+                            Text("点击右下角「+」添加资源库后，对应分组会出现在这里。")
+                                .font(.rex(12, .regular))
+                                .foregroundColor(RexTheme.textTertiary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 48)
+                    } else {
+                        VStack(spacing: 10) {
+                            ForEach(groups) { group in
+                                groupRow(group)
+                            }
+                        }
+                    }
+
+                    Text("关闭的分组不会出现在资源库。通过右下角「+」添加的网盘、WebDAV、媒体服务器等，会自动生成对应分组。")
                         .font(.rex(11.5, .regular))
                         .foregroundColor(RexTheme.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 6)
-
-                    Button {
-                        let next = "新分组 \(customGroups.count + 1)"
-                        customGroups.append(next)
-                        showToast("已添加 \(next)")
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "plus")
-                            Text("新分组")
-                        }
-                        .font(.rex(15, .semibold))
-                        .foregroundColor(RexTheme.accent)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 46)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
-                    }
-                    .buttonStyle(RexPressStyle())
 
                     Spacer(minLength: 60)
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
             }
-
-            if let toast = toast {
-                VStack { Spacer(); RexToast(text: toast).padding(.bottom, 48) }
-            }
         }
     }
 
-    private func groupCard(title: String, symbol: String, count: Int, names: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(RexTheme.accent)
-                    .frame(width: 34, height: 34)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.accent.opacity(0.14)))
-                Text(title)
+    private func groupRow(_ group: LibraryGroupEntry) -> some View {
+        let visible = store.isGroupVisible(group.key)
+        return HStack(spacing: 10) {
+            Image(systemName: group.symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(RexTheme.accent)
+                .frame(width: 34, height: 34)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.accent.opacity(0.14)))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(group.title)
                     .font(.rex(15.5, .semibold))
                     .foregroundColor(RexTheme.textPrimary)
-                Spacer()
-                Text("\(count)")
-                    .font(.rex(12, .semibold))
-                    .foregroundColor(RexTheme.textSecondary)
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(RexTheme.textTertiary)
+                if !group.names.isEmpty {
+                    Text(group.names.joined(separator: " · "))
+                        .font(.rex(11.5, .regular))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .lineLimit(2)
+                } else {
+                    Text("\(group.count) 个")
+                        .font(.rex(11.5, .regular))
+                        .foregroundColor(RexTheme.textSecondary)
+                }
             }
-            if !names.isEmpty {
-                Text(names.joined(separator: " · "))
-                    .font(.rex(11.5, .regular))
-                    .foregroundColor(RexTheme.textSecondary)
-                    .lineLimit(2)
-            }
+            Spacer(minLength: 6)
+            Toggle(isOn: Binding(
+                get: { visible },
+                set: { newValue in
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        store.setGroupVisible(group.key, visible: newValue)
+                    }
+                }
+            )) { EmptyView() }
+            .labelsHidden()
+            .tint(Color(hex: 0x34C759))
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
     }
+}
 
-    private func showToast(_ text: String) {
-        withAnimation { toast = text }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-            withAnimation { if toast == text { toast = nil } }
-        }
-    }
+private struct LibraryGroupEntry: Identifiable {
+    let key: String
+    let title: String
+    let symbol: String
+    let count: Int
+    let names: [String]
+    var id: String { key }
 }
 
 // MARK: - Self-hosted subscription

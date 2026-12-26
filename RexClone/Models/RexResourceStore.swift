@@ -277,11 +277,15 @@ final class RexResourceStore: ObservableObject {
     static let shared = RexResourceStore()
 
     @Published private(set) var resources: [RexResource] = []
+    /// 用户在「资源库分组」里关闭的分组（存 RexResourceCategory.rawValue 或 "模块"）
+    @Published private(set) var hiddenGroupKeys: Set<String> = []
 
     private let storageKeyBase = "rex.resources.v2"
+    private let hiddenGroupsKeyBase = "rex.library.hiddenGroups.v1"
     private var envObserver: NSObjectProtocol?
 
     private var storageKey: String { RexEnvironmentScope.key(storageKeyBase) }
+    private var hiddenGroupsKey: String { RexEnvironmentScope.key(hiddenGroupsKeyBase) }
 
     init() {
         load()
@@ -300,6 +304,11 @@ final class RexResourceStore: ObservableObject {
         guard let data = UserDefaults.standard.data(forKey: sourceKey) else { return }
         let targetKey = RexEnvironmentScope.key(storageKeyBase, environmentID: targetEnvID)
         UserDefaults.standard.set(data, forKey: targetKey)
+        let sourceHidden = RexEnvironmentScope.key(hiddenGroupsKeyBase, environmentID: sourceEnvID)
+        let targetHidden = RexEnvironmentScope.key(hiddenGroupsKeyBase, environmentID: targetEnvID)
+        if let hidden = UserDefaults.standard.stringArray(forKey: sourceHidden) {
+            UserDefaults.standard.set(hidden, forKey: targetHidden)
+        }
         if targetEnvID == RexEnvironmentScope.currentID {
             load()
         }
@@ -340,14 +349,44 @@ final class RexResourceStore: ObservableObject {
         persist()
     }
 
+    /// 长按拖动调整资源顺序：把 source 移到 target 所在的索引位置后持久化。
+    func move(_ source: RexResource, to target: RexResource) {
+        guard let from = resources.firstIndex(where: { $0.id == source.id }),
+              let to = resources.firstIndex(where: { $0.id == target.id }),
+              from != to else { return }
+        let moved = resources.remove(at: from)
+        resources.insert(moved, at: to)
+        persist()
+    }
+
+    /// 分组显隐开关（key 为 RexResourceCategory.rawValue 或 "模块"）
+    func isGroupVisible(_ key: String) -> Bool {
+        !hiddenGroupKeys.contains(key)
+    }
+
+    func setGroupVisible(_ key: String, visible: Bool) {
+        if visible {
+            hiddenGroupKeys.remove(key)
+        } else {
+            hiddenGroupKeys.insert(key)
+        }
+        persistHiddenGroups()
+    }
+
+    private func persistHiddenGroups() {
+        UserDefaults.standard.set(Array(hiddenGroupKeys), forKey: hiddenGroupsKey)
+    }
+
     private func load() {
         // 切换环境时重新读取该环境自己的资源库
         guard let data = UserDefaults.standard.data(forKey: storageKey),
               let saved = try? JSONDecoder().decode([RexResource].self, from: data) else {
             resources = []
+            hiddenGroupKeys = Set(UserDefaults.standard.stringArray(forKey: hiddenGroupsKey) ?? [])
             return
         }
         resources = saved
+        hiddenGroupKeys = Set(UserDefaults.standard.stringArray(forKey: hiddenGroupsKey) ?? [])
     }
 
     private func persist() {
