@@ -280,25 +280,27 @@ struct LibraryView: View {
         )
     }
 
-    /// 猫源方块卡（方案 B）：与模块卡同宽同圆角的两列网格卡，
-    /// 首字渐变徽标 + 名称/状态 + 域名 + 底部「配置中心 · 设置」入口，整卡点击进入详情。
+    /// 猫源方块卡：与模块卡完全同规格（同高同圆角同内边距），
+    /// 首字渐变徽标 + 名称/状态 + 域名 + MD5 提示，整卡点击进入详情。
     private func catSourceCard(_ resource: RexResource) -> some View {
         let isDou = resource.name.contains("豆")
         let glow: Color = isDou ? Color(hex: 0x5C6BF5) : Color(hex: 0x7A5CF0)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
-                catSourceAvatar(resource.name, size: 42)
-                Spacer(minLength: 0)
+                catSourceAvatar(resource.name, size: 40)
+                Spacer(minLength: 4)
                 Text("···")
                     .font(.rex(13, .bold))
                     .foregroundColor(RexTheme.textTertiary)
                     .padding(.top, 2)
             }
+            Spacer(minLength: 10)
             HStack(spacing: 5) {
                 Text(resource.name)
-                    .font(.rex(14, .bold))
+                    .font(.rex(14.5, .bold))
                     .foregroundColor(RexTheme.textPrimary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.82)
                 if let status = resource.catStatus {
                     Circle()
                         .fill(statusColor(status))
@@ -308,38 +310,22 @@ struct LibraryView: View {
                         .foregroundColor(statusColor(status))
                 }
             }
-            .padding(.top, 11)
             Text(hostOf(resource.address))
-                .font(.rex(10.5, .regular))
+                .font(.rex(11.5, .regular))
                 .foregroundColor(RexTheme.textSecondary)
                 .lineLimit(1)
                 .padding(.top, 3)
-            if let md5 = resource.md5, !md5.isEmpty {
-                Text("MD5 已校验")
-                    .font(.rex(9.5, .regular))
-                    .foregroundColor(RexTheme.textTertiary)
-                    .padding(.top, 2)
-            }
-            Spacer(minLength: 6)
-            HStack {
-                Text("配置中心 · 设置")
-                    .font(.rex(10, .semibold))
-                    .foregroundColor(Color(hex: 0xB9A7FF))
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(RexTheme.textTertiary)
-            }
-            .padding(.top, 9)
-            .overlay(
-                Rectangle()
-                    .fill(RexTheme.hairline(0.5))
-                    .frame(height: 0.8),
-                alignment: .top
-            )
+            Text({
+                if let md5 = resource.md5, !md5.isEmpty { return "MD5 已校验" }
+                return " "
+            }())
+                .font(.rex(10.5, .regular))
+                .foregroundColor(RexTheme.textTertiary)
+                .lineLimit(1)
+                .padding(.top, 2)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 158, alignment: .topLeading)
+        .padding(13)
+        .frame(maxWidth: .infinity, minHeight: 126, alignment: .topLeading)
         .background(
             ZStack {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
