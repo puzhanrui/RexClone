@@ -201,7 +201,11 @@ final class CatSourceResourceService {
     private var searchCache: [String: (items: [CatSourcePlayResource], at: Date)] = [:]
     private let cacheLock = NSLock()
     private let searchCacheTTL: TimeInterval = 180
-    private let maxStoredResources = 360
+    /// 总展示上限与单源上限：多猫源共存时保证每个源都能分到名额，
+    /// 不会再出现「前两个源把 360 条占满、后面新增的源一条都看不到」。
+    private let maxStoredResources = 720
+    private let maxPerSource = 180
+    private var changeObserver: NSObjectProtocol?
 
     private static let searchSiteWhitelist: Set<String> = [
         "pansou", "quanpansou", "tgsou", "tgchannel", "miniyingshi", "jjsou",
@@ -209,7 +213,22 @@ final class CatSourceResourceService {
         "pan123ziyuan", "fake115share", "sokaka"
     ]
 
-    private init() {}
+    private init() {
+        // 资源库增删或分组 / 单项开关变化后清空播放资源缓存，保证与资源库一致
+        changeObserver = NotificationCenter.default.addObserver(
+            forName: RexResourceStore.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.clearSearchCache()
+        }
+    }
+
+    func clearSearchCache() {
+        cacheLock.lock()
+        searchCache.removeAll()
+        cacheLock.unlock()
+    }
 
     // MARK: - 搜索
 
@@ -231,15 +250,33 @@ final class CatSourceResourceService {
         var all: [CatSourcePlayResource] = []
         var seen = Set<String>()
         var lastEmit = Date.distantPast
+        let sourceCap = maxPerSource
+        let totalCap = maxStoredResources
         for resource in resources {
             if Task.isCancelled { break }
-            let found = await searchSource(title: q, resource: resource)
-            for item in found where seen.insert(item.id).inserted {
-                all.append(item)
+            let sourceStarted = Date()
+            var perSource = 0
+            // 每个站点搜完就回传一批，界面能边搜边出结果，不必等整源或全部源跑完
+            await searchSource(title: q, resource: resource) { batch in
+                var added = 0
+                for item in batch {
+                    guard perSource < sourceCap, all.count < totalCap else { break }
+                    if seen.insert(item.id).inserted {
+                        all.append(item)
+                        perSource += 1
+                        added += 1
+                    }
+                }
+                if added > 0, Date().timeIntervalSince(lastEmit) >= 0.35 {
+                    lastEmit = Date()
+                    onUpdate?(all)
+                }
             }
-            if !found.isEmpty, Date().timeIntervalSince(lastEmit) >= 0.45 {
+            let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
+            RexLog.info(.cat, "播放资源搜索 \"\(q)\" [\(resource.name)]: \(perSource) 条 · \(ms)ms")
+            if !all.isEmpty, Date().timeIntervalSince(lastEmit) >= 0.35 {
                 lastEmit = Date()
-                onUpdate?(Array(all.prefix(maxStoredResources)))
+                onUpdate?(all)
             }
         }
         let stored = Array(all.prefix(maxStoredResources))
@@ -252,22 +289,31 @@ final class CatSourceResourceService {
         return stored
     }
 
-    private func searchSource(title: String, resource: RexResource) async -> [CatSourcePlayResource] {
-        guard let bundle = await CatSourceService.shared.bundle(for: resource) else { return [] }
+    private func searchSource(
+        title: String,
+        resource: RexResource,
+        onBatch: (([CatSourcePlayResource]) -> Void)? = nil
+    ) async {
+        guard let bundle = await CatSourceService.shared.bundle(for: resource) else { return }
         let sites = Self.searchSites(from: bundle)
-        guard !sites.isEmpty, !bundle.sourceScript.isEmpty else { return [] }
+        guard !sites.isEmpty, !bundle.sourceScript.isEmpty else {
+            RexLog.warn(.cat, "播放资源：\(resource.name) 未解析到可搜索站点")
+            return
+        }
+        RexLog.info(.cat, "播放资源：\(resource.name) 命中 \(sites.count) 个可搜索站点")
         let sourceKey = CatSourceConfigStore.key(forAddress: resource.address)
         let port: Int
         do {
             port = try await CatSourceNodeRuntime.shared.servicePort(sourceKey: sourceKey, script: bundle.sourceScript)
         } catch {
             RexLog.warn(.cat, "播放资源：猫源节点不可用 \(resource.name)：\(error.localizedDescription)")
-            return []
+            return
         }
         let sourceName = resource.name
-        // 限制每个源同时抓取的站点数量：站点很多时避免一次性打满 Node 与网络，减少详情页卡顿
-        let concurrency = 4
-        return await withTaskGroup(of: [CatSourcePlayResource].self) { group in
+        // 通用猫源可能有几十个站点：并发 8 个、整体限时 20 秒，避免个别慢站点拖死整个详情页
+        let concurrency = 8
+        let deadline = Date().addingTimeInterval(20)
+        await withTaskGroup(of: [CatSourcePlayResource].self) { group in
             var next = 0
             let initial = min(concurrency, sites.count)
             while next < initial {
@@ -277,11 +323,10 @@ final class CatSourceResourceService {
                     await self.searchSite(port: port, site: site, title: title, sourceKey: sourceKey, sourceName: sourceName)
                 }
             }
-            var out: [CatSourcePlayResource] = []
             while let list = await group.next() {
-                out.append(contentsOf: list)
+                if !list.isEmpty { onBatch?(list) }
                 if Task.isCancelled { break }
-                if next < sites.count {
+                if Date() < deadline, next < sites.count {
                     let site = sites[next]
                     next += 1
                     group.addTask {
@@ -289,8 +334,11 @@ final class CatSourceResourceService {
                     }
                 }
             }
+            let skipped = max(0, sites.count - next)
+            if skipped > 0, !Task.isCancelled {
+                RexLog.info(.cat, "播放资源：\(sourceName) 共 \(sites.count) 个站点，时间到点跳过 \(skipped) 个")
+            }
             if Task.isCancelled { group.cancelAll() }
-            return out
         }
     }
 
@@ -299,14 +347,14 @@ final class CatSourceResourceService {
         guard !rawKey.isEmpty else { return [] }
         let type = max(site.type, 0)
         let base = "http://127.0.0.1:\(port)/spider/\(rawKey)/\(type)"
-        guard let json = await Self.postJSON("\(base)/search", body: ["wd": title, "key": title, "page": 1], timeout: 12),
+        guard let json = await Self.postJSON("\(base)/search", body: ["wd": title, "key": title, "page": 1], timeout: 9),
               let items = Self.listItems(from: json), !items.isEmpty else { return [] }
 
         var out: [CatSourcePlayResource] = []
         var folders: [(id: String, name: String, panHint: String?)] = []
         var folderIDs = Set<String>()
 
-        for item in items.prefix(40) {
+        for item in items.prefix(60) {
             let id = Self.str(item, "vod_id") ?? ""
             let name = Self.str(item, "vod_name") ?? ""
             guard !id.isEmpty else { continue }
@@ -358,14 +406,14 @@ final class CatSourceResourceService {
         visited: Set<String>
     ) async -> [CatSourcePlayResource] {
         guard depth <= 2 else { return [] }
-        guard let json = await Self.postJSON("\(base)/category", body: ["id": folderID, "page": 1], timeout: 12),
+        guard let json = await Self.postJSON("\(base)/category", body: ["id": folderID, "page": 1], timeout: 9),
               let items = Self.listItems(from: json), !items.isEmpty else { return [] }
 
         var out: [CatSourcePlayResource] = []
         var subFolders: [(id: String, name: String, panHint: String?)] = []
         var subIDs = Set<String>()
 
-        for item in items.prefix(80) {
+        for item in items.prefix(100) {
             let id = Self.str(item, "vod_id") ?? ""
             guard !id.isEmpty else { continue }
             if Self.isFolder(item) {
@@ -423,24 +471,35 @@ final class CatSourceResourceService {
         return detected == "网盘" ? nil : detected
     }
 
+    /// 从任意猫源 bundle 里挑出可用于「播放资源」搜索的站点：
+    /// 不再依赖固定站点名单，凡是被识别为网盘 / 搜索类、或名字带「盘」「搜」「网盘」的站点都参与，
+    /// 这样彩豆（「盘」多多 / 木偶 / 花卷 …）和路遥（盘搜 / TG搜 …）这类新源无需单独适配。
+    /// 已知常用的站点（pansou / tgsou …）排在最前，首屏先出结果。
     static func searchSites(from bundle: CatSourceBundle) -> [CatSourceSite] {
-        var out: [CatSourceSite] = []
+        var preferred: [CatSourceSite] = []
+        var normal: [CatSourceSite] = []
         var seen = Set<String>()
         for site in bundle.sites {
             let raw = rawKey(site.id)
             let lower = raw.lowercased()
             let name = site.name
-            let hit = searchSiteWhitelist.contains(lower)
-                || name.contains("搜索")
-                || name.contains("盘搜")
-                || lower.contains("pansou")
-                || lower.contains("search")
-            guard hit else { continue }
             if lower.hasPrefix("my") || lower == "pans" { continue }
+            if site.category == .config || lower == "baseset" || name.contains("配置") { continue }
+            let isPreferred = searchSiteWhitelist.contains(lower)
+            let hit = isPreferred
+                || site.category == .pan
+                || site.category == .search
+                || name.contains("盘") || name.contains("搜") || name.contains("网盘")
+                || lower.contains("pansou") || lower.contains("search")
+            guard hit else { continue }
             guard seen.insert("\(raw)|\(site.type)").inserted else { continue }
-            out.append(site)
+            if isPreferred {
+                preferred.append(site)
+            } else {
+                normal.append(site)
+            }
         }
-        return out
+        return preferred + normal
     }
 
     static func rawKey(_ id: String) -> String {

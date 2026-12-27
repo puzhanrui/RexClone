@@ -514,18 +514,11 @@ struct DetailView: View {
         liveSites = []
         liveChannels = []
         liveLoading = true
-        let catResources = RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+        let catResources = RexResourceStore.shared.searchableCatSources
+        let moduleVisible = RexResourceStore.shared.isGroupVisible("模块")
         // 猫源、模块、猫源网盘/频道资源同时搜索：模块每完成一个就刷新一次，不必等最慢的模块
         async let catTask = CatSourceService.shared.hits(forTitle: title)
-        async let modTask = RexSubscriptionStore.shared.search(title, timeout: 8, totalLimit: 12) { partial in
-            Task { @MainActor in
-                if !Task.isCancelled {
-                    widgetHits = partial
-                    applyModuleFallback(partial)
-                    rebuildPanItems()
-                }
-            }
-        }
+        async let modTask = searchModulesIfVisible(title: title)
         async let playTask: Void = loadPlayResources(title: title, resources: catResources)
         let hits = await catTask
         if Task.isCancelled { return }
@@ -540,7 +533,7 @@ struct DetailView: View {
         applyModuleFallback(mods)
         rebuildPanItems()
         widgetLoading = false
-        RexLog.info(.module, "详情页模块搜索 \"\(title)\": \(mods.count) 条")
+        RexLog.info(.module, "详情页模块搜索 \"\(title)\": \(mods.count) 条\(moduleVisible ? "" : "（资源库「模块」分组已关闭）")")
         RexLog.info(.app, "详情页剧集来源 \"\(title)\": \(episodeSourceLabel) · \(displayEpisodes.count) 集（TMDB \(tmdbEpisodes.count) / 猫源 \(catFallbackEpisodes.count) / 模块 \(moduleFallbackEpisodes.count)）")
         await playTask
         if Task.isCancelled { return }
@@ -745,7 +738,7 @@ struct DetailView: View {
         resolvingResourceID = res.id
         Task {
             let catResources: [RexResource] = await MainActor.run {
-                RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+                RexResourceStore.shared.searchableCatSources
             }
             let fetched = await CatSourceResourceService.shared.fetchEpisodes(resource: res, catResources: catResources)
             await MainActor.run {
@@ -813,7 +806,7 @@ struct DetailView: View {
         resolvingResourceID = episode.id
         Task {
             let catResources: [RexResource] = await MainActor.run {
-                RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+                RexResourceStore.shared.searchableCatSources
             }
             let result = await CatSourceResourceService.shared.playEpisode(resource: res, episode: episode, catResources: catResources)
             await MainActor.run {
@@ -969,7 +962,7 @@ struct DetailView: View {
         if hadSheet { detailSheet = nil }
         Task {
             let resources: [RexResource] = await MainActor.run {
-                RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+                RexResourceStore.shared.searchableCatSources
             }
             let result = await CatSourceLiveService.shared.play(channel: channel, catResources: resources)
             await MainActor.run {
@@ -1167,8 +1160,36 @@ struct DetailView: View {
 
     // MARK: - 播放资源（网盘 / 采集 / 直播）
 
+    /// 模块搜索入口：资源库「模块」分组关闭时直接跳过，避免白等一轮超时。
+    @MainActor
+    private func searchModulesIfVisible(title: String) async -> [RexWidgetSearchHit] {
+        guard RexResourceStore.shared.isGroupVisible("模块") else { return [] }
+        return await RexSubscriptionStore.shared.search(title, timeout: 8, totalLimit: 12) { partial in
+            Task { @MainActor in
+                if !Task.isCancelled {
+                    applyWidgetHits(partial)
+                }
+            }
+        }
+    }
+
+    /// 写入模块命中前按资源库显隐过滤（整组或单项被关闭的模块不会再出现在来源里）。
+    @MainActor
+    private func applyWidgetHits(_ hits: [RexWidgetSearchHit]) {
+        let store = RexResourceStore.shared
+        let visible = hits.filter { store.isModuleVisible($0.widgetURL) }
+        widgetHits = visible
+        applyModuleFallback(visible)
+        rebuildPanItems()
+    }
+
     private func rebuildPanItems() {
-        panItems = playResources.map { PlayResourceItem.cat($0) } + widgetHits.map { PlayResourceItem.module($0) }
+        let store = RexResourceStore.shared
+        // 展示前统一按资源库当前显隐过滤，开关变动后不会残留已关闭来源的条目
+        let visibleKeys = Set(store.searchableCatSources.map { CatSourceConfigStore.key(forAddress: $0.address) })
+        let visibleCat = playResources.filter { visibleKeys.contains($0.sourceKey) }
+        let visibleWidgets = widgetHits.filter { store.isModuleVisible($0.widgetURL) }
+        panItems = visibleCat.map { PlayResourceItem.cat($0) } + visibleWidgets.map { PlayResourceItem.module($0) }
     }
 
     private var availablePanCategories: [CatSourcePanCategory] {

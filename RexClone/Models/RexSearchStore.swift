@@ -224,8 +224,24 @@ final class RexSearchStore: ObservableObject {
     /// 输入防抖：中文输入法逐字变化时不立刻清空结果/发起搜索，停顿后再搜
     private var debounceTask: Task<Void, Never>?
     private var pendingQuery: String?
+    private var resourceObserver: NSObjectProtocol?
 
-    private init() {}
+    private init() {
+        // 资源库分组 / 单项开关或资源增删后，按新的可见范围重搜当前词，
+        // 否则关闭的模块 / 猫源会一直留在搜索页结果里。
+        resourceObserver = NotificationCenter.default.addObserver(
+            forName: RexResourceStore.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self = self, let q = self.activeQuery, !q.isEmpty else { return }
+                self.searchTask?.cancel()
+                self.searchTask = nil
+                self.start(q)
+            }
+        }
+    }
 
     /// 搜索词变化时调用：同一个词且已有结果/正在搜索时不重复请求。
     func searchIfNeeded(_ raw: String) {
@@ -329,10 +345,6 @@ final class RexSearchStore: ObservableObject {
         let doubanEnabled = sources.isEnabled(.douban)
         let catEnabled = sources.isEnabled(.cat)
         let moduleEnabled = sources.isEnabled(.module)
-        isSearching = doubanEnabled || catEnabled
-        isSearchingCat = catEnabled
-        isSearchingModules = moduleEnabled
-        isSearchingTMDB = tmdbEnabled
         searchError = nil
         remoteHits = []
         catHits = []
@@ -345,6 +357,13 @@ final class RexSearchStore: ObservableObject {
         let visibleModuleCount = subStore.allWidgets.filter {
             subStore.isEnabled($0.widget) && resourceStore.isModuleVisible($0.widget.url)
         }.count
+        // 资源库整组 / 单项都关掉时，即使搜索源开关开着也不再发起请求
+        let catActive = catEnabled && visibleCatCount > 0
+        let moduleActive = moduleEnabled && visibleModuleCount > 0
+        isSearching = doubanEnabled || catActive
+        isSearchingCat = catActive
+        isSearchingModules = moduleActive
+        isSearchingTMDB = tmdbEnabled
         RexLog.info(.search, "搜索 \"\(q)\" 开始（TMDB \(tmdbEnabled ? "开" : "关") · 豆瓣 \(doubanEnabled ? "开" : "关") · 猫源 \(catEnabled ? "开" : "关") · 模块 \(moduleEnabled ? "开" : "关")；资源库可见 猫源 \(visibleCatCount) · 模块 \(visibleModuleCount)）")
         // 独立任务：离开搜索页（进入详情等）时不会被取消，返回时结果已经就绪
         searchTask = Task { [weak self] in
@@ -363,13 +382,13 @@ final class RexSearchStore: ObservableObject {
                         return .douban(hits)
                     }
                 }
-                if catEnabled {
+                if catActive {
                     group.addTask {
                         let cats = await CatSourceService.shared.search(q)
                         return .cat(cats)
                     }
                 }
-                if moduleEnabled {
+                if moduleActive {
                     group.addTask {
                         let modules = await RexSubscriptionStore.shared.search(q) { partial in
                             guard throttle.shouldEmit() else { return }
@@ -389,7 +408,7 @@ final class RexSearchStore: ObservableObject {
                 }
 
                 var doubanPending = doubanEnabled
-                var catPending = catEnabled
+                var catPending = catActive
                 for await event in group {
                     if Task.isCancelled { group.cancelAll(); break }
                     guard self.activeQuery == q else { group.cancelAll(); break }

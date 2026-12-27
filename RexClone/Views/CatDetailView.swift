@@ -360,7 +360,7 @@ struct CatDetailView: View {
     private func loadPanResources(title: String) async {
         await MainActor.run { panLoading = true }
         let resources: [RexResource] = await MainActor.run {
-            RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+            RexResourceStore.shared.searchableCatSources
         }
         guard !resources.isEmpty else {
             await MainActor.run { panLoading = false }
@@ -461,7 +461,7 @@ struct CatDetailView: View {
         resolvingResourceID = res.id
         Task {
             let resources: [RexResource] = await MainActor.run {
-                RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+                RexResourceStore.shared.searchableCatSources
             }
             let fetched = await CatSourceResourceService.shared.fetchEpisodes(resource: res, catResources: resources)
             await MainActor.run {
@@ -496,7 +496,7 @@ struct CatDetailView: View {
         resolvingResourceID = episode.id
         Task {
             let resources: [RexResource] = await MainActor.run {
-                RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+                RexResourceStore.shared.searchableCatSources
             }
             let result = await CatSourceResourceService.shared.playEpisode(resource: res, episode: episode, catResources: resources)
             await MainActor.run {
