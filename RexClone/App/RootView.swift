@@ -81,6 +81,8 @@ struct RootView: View {
     @StateObject private var router = RexRouter()
     @State private var highlightedTab: RexTab = .discover
     @State private var dockMenuVisible = false
+    /// 已进入过的 tab 保持存活，切换 tab 只切显隐，不再销毁重建整页
+    @State private var visitedTabs: Set<RexTab> = [.discover]
     @ObservedObject private var discoverStore = RexDiscoverStore.shared
     @AppStorage(RexAppearance.storageKey) private var appearanceRaw = RexAppearance.light.rawValue
     @Environment(\.colorScheme) private var systemColorScheme
@@ -103,18 +105,27 @@ struct RootView: View {
         }
     }
 
+    /// 只跟随「外观」设置，不再随 tab 在深浅色之间翻转，避免每次切 tab 整窗重算外观
     private var preferredScheme: ColorScheme? {
-        if isDarkHeroPage { return .dark }
-        return appearance.colorScheme
+        appearance.colorScheme
     }
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // 底层：tab 页面（导航栈为空时可交互）
-            tabView(router.tab)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .allowsHitTesting(router.stack.isEmpty)
-                .zIndex(0)
+            // 底层：tab 页面（首次进入后常驻保活；导航栈为空时可交互）
+            ZStack {
+                ForEach(Array(RexTab.allCases.filter { visitedTabs.contains($0) }), id: \.self) { tab in
+                    let active = router.tab == tab
+                    tabView(tab)
+                        .environment(\.rexTabActive, active)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .opacity(active ? 1 : 0)
+                        .allowsHitTesting(active && router.stack.isEmpty)
+                        .accessibilityHidden(!active)
+                        .zIndex(active ? 1 : 0)
+                }
+            }
+            .zIndex(0)
 
             // 导航栈：逐层保活渲染，右滑时露出的是真正的上一页
             Group {
@@ -171,9 +182,24 @@ struct RootView: View {
         }
         .environmentObject(router)
         .preferredColorScheme(preferredScheme)
-        .onChange(of: router.tab) { _ in
-            if dockMenuVisible { dockMenuVisible = false }
+        .onAppear {
+            RexStatusBarStyleState.shared.installIfNeeded()
+            updateStatusBarStyle()
         }
+        .onChange(of: router.tab) { _ in
+            visitedTabs.insert(router.tab)
+            if dockMenuVisible { dockMenuVisible = false }
+            updateStatusBarStyle()
+        }
+        .onChange(of: router.stack) { _ in
+            updateStatusBarStyle()
+        }
+    }
+
+    /// 深色页面（发现首页 / 发现 Feed）在浅色外观下也使用白色状态栏文字，
+    /// 不改根视图 preferredColorScheme，避免整窗外观翻转。
+    private func updateStatusBarStyle() {
+        RexStatusBarStyleState.shared.setForceLightContent(isDarkHeroPage)
     }
 
     @ViewBuilder
@@ -216,7 +242,9 @@ struct RootView: View {
     private func tabView(_ tab: RexTab) -> some View {
         switch tab {
         case .discover:
+            // 发现页始终是深色影院风格：只在本页子树覆盖 colorScheme，不触发整窗外观切换
             discoverContent
+                .environment(\.colorScheme, .dark)
         case .me:
             MeView()
         case .library:
@@ -324,6 +352,77 @@ struct RootView: View {
         case .homePerson(let person):
             RexHomePersonPage(person: person)
         }
+    }
+}
+
+/// 当前 tab 是否处于前台显示状态（隐藏的保活页面用它暂停轮播、预告片等任务）
+private struct RexTabActiveKey: EnvironmentKey {
+    static let defaultValue: Bool = true
+}
+
+extension EnvironmentValues {
+    var rexTabActive: Bool {
+        get { self[RexTabActiveKey.self] }
+        set { self[RexTabActiveKey.self] = newValue }
+    }
+}
+
+/// 发现首页 / 发现 Feed 在浅色外观下仍是深色背景，需要浅色状态栏文字。
+/// 不通过根视图 preferredColorScheme 强制深色（那会在切 tab 时触发整窗外观切换），
+/// 而是只在这个状态下让 UIViewController 返回 lightContent。
+final class RexStatusBarStyleState {
+    static let shared = RexStatusBarStyleState()
+
+    private(set) var forceLightContent = false
+    private var installed = false
+
+    func installIfNeeded() {
+        guard !installed else { return }
+        installed = true
+        let original = NSSelectorFromString("preferredStatusBarStyle")
+        let replacement = NSSelectorFromString("rex_preferredStatusBarStyle")
+        guard let m1 = class_getInstanceMethod(UIViewController.self, original),
+              let m2 = class_getInstanceMethod(UIViewController.self, replacement) else { return }
+        method_exchangeImplementations(m1, m2)
+    }
+
+    func setForceLightContent(_ on: Bool) {
+        guard on != forceLightContent else { return }
+        forceLightContent = on
+        DispatchQueue.main.async {
+            for window in Self.activeWindows() {
+                Self.refreshStatusBar(controller: window.rootViewController)
+            }
+        }
+    }
+
+    private static func refreshStatusBar(controller: UIViewController?) {
+        guard let controller = controller else { return }
+        controller.setNeedsStatusBarAppearanceUpdate()
+        for child in controller.children {
+            refreshStatusBar(controller: child)
+        }
+        refreshStatusBar(controller: controller.presentedViewController)
+    }
+
+    private static func activeWindows() -> [UIWindow] {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+        let windows = (scenes.isEmpty
+                       ? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                       : scenes)
+            .flatMap { $0.windows }
+        return windows.filter { !$0.isHidden }
+    }
+}
+
+private extension UIViewController {
+    @objc func rex_preferredStatusBarStyle() -> UIStatusBarStyle {
+        if RexStatusBarStyleState.shared.forceLightContent {
+            return .lightContent
+        }
+        return rex_preferredStatusBarStyle()
     }
 }
 

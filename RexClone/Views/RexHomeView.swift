@@ -5,6 +5,7 @@ import UIKit
 
 struct RexHomeView: View {
     @EnvironmentObject private var router: RexRouter
+    @Environment(\.rexTabActive) private var tabActive
     @ObservedObject private var configStore = RexHomeConfigStore.shared
     @ObservedObject private var homeStore = RexHomeStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
@@ -110,11 +111,11 @@ struct RexHomeView: View {
     }
 
     private var rotationTaskKey: String {
-        "\(heroes.count)|\(trailerAutoplay)|\(activeTrailer?.id ?? "none")|\(carouselOn)|\(configStore.carouselSource)"
+        "\(heroes.count)|\(trailerAutoplay)|\(activeTrailer?.id ?? "none")|\(carouselOn)|\(configStore.carouselSource)|\(tabActive)"
     }
 
     private var trailerTaskKey: String {
-        "\(currentHero.id)|\(trailerAutoplay)|\(carouselOn)|\(configStore.carouselSource)"
+        "\(currentHero.id)|\(trailerAutoplay)|\(carouselOn)|\(configStore.carouselSource)|\(tabActive)"
     }
 
     private var configSignature: String {
@@ -256,16 +257,15 @@ struct RexHomeView: View {
             .frame(width: size.width, height: size.height)
         }
         .ignoresSafeArea()
-        .task {
+        .task(id: tabActive) {
+            guard tabActive else { return }
             await heroStore.load()
         }
         .task(id: configSignature) {
             await homeStore.reloadAll(configStore.modules)
         }
-        .onAppear {
-            Task { await homeStore.reloadAll(configStore.modules) }
-        }
         .task(id: rotationTaskKey) {
+            guard tabActive else { return }
             let count = heroes.count
             guard carouselOn, count > 1 else { return }
             while !Task.isCancelled {
@@ -287,7 +287,7 @@ struct RexHomeView: View {
             }
         }
         .task(id: trailerTaskKey) {
-            guard carouselOn else {
+            guard tabActive, carouselOn else {
                 activeTrailer = nil
                 trailerReady = false
                 return

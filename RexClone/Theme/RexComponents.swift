@@ -166,6 +166,7 @@ struct RexDockBar: View {
                 .fill(item == tab ? selectedFill : Color.clear)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 2)
+                .animation(.easeOut(duration: 0.18), value: tab)
         )
         .contentShape(Rectangle())
 
@@ -202,9 +203,9 @@ struct RexDockBar: View {
     }
 
     private func selectTab(_ item: RexTab) {
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-            tab = item
-        }
+        guard tab != item else { return }
+        // 不再用 withAnimation 包住整个 tab 切换：避免把新页面首帧布局/图片全部拉进动画事务
+        tab = item
     }
 
     private var dinoAvatar: some View {

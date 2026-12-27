@@ -7,6 +7,7 @@ struct RexCloneApp: App {
     init() {
         RexLog.shared.bootstrap()
         RexHomeIndicatorState.shared.installIfNeeded()
+        RexStatusBarStyleState.shared.installIfNeeded()
     }
 
     var body: some Scene {
