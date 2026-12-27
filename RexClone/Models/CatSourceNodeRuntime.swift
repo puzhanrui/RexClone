@@ -603,6 +603,24 @@ final class CatSourceNodeRuntime {
       });
     }
 
+    /// 探测源自带页面是否可用（与具体 bundle 的标记字符串无关）
+    function probePath(port, pathname) {
+      return new Promise(function (resolve) {
+        try {
+          const req = http.get({ host: '127.0.0.1', port: port, path: pathname, timeout: 4000 }, function (res) {
+            let body = '';
+            res.on('data', function (c) { if (body.length < 8192) body += c; });
+            res.on('end', function () {
+              const code = res.statusCode || 0;
+              resolve(code >= 200 && code < 400 && /<html|<!doctype|<div|root|app/i.test(body));
+            });
+          });
+          req.on('error', function () { resolve(false); });
+          req.on('timeout', function () { req.destroy(); resolve(false); });
+        } catch (e) { resolve(false); }
+      });
+    }
+
     async function stopCurrent() {
       if (!current.key) return;
       const prev = current;
@@ -640,11 +658,17 @@ final class CatSourceNodeRuntime {
       log('calling start', key);
       await mod.start();
       await waitPort(port, 90000);
+      // 默认入口：先按 bundle 特征判定（豆儿 / 彩豆这类选项页走 /homepage），
+      // 再对未知第三方源做实际 HTTP 探测兜底，避免绑定某个特定 bundle 的标识字符串。
       let page = '/website';
       try {
         const src = fs.readFileSync(indexFile, 'utf8');
         if (src.indexOf('/homepage') !== -1 && src.indexOf('CatPawPlay') !== -1) page = '/homepage';
       } catch (e) {}
+      if (page === '/website') {
+        const websiteOK = await probePath(port, '/website');
+        if (!websiteOK && (await probePath(port, '/homepage'))) page = '/homepage';
+      }
       current = { key: key, mod: mod, port: port, page: page };
       log('started', key, 'port', port, 'page', page);
       return { ok: true, port: port, page: page };

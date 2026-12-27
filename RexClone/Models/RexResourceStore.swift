@@ -142,9 +142,12 @@ struct CatSourcePreset: Identifiable {
 }
 
 enum CatSourceResolver {
+    /// 快捷预置（仅方便一键填入，不影响自由输入任意 index.js.md5 地址）
     static let presets: [CatSourcePreset] = [
         CatSourcePreset(name: "唐三", url: "https://9280.kstore.space/ceshi/index.js.md5"),
-        CatSourcePreset(name: "豆儿", url: "https://woleigedouer:woleigedouer@catpaw.douer.me/index.js.md5")
+        CatSourcePreset(name: "豆儿", url: "https://woleigedouer:woleigedouer@catpaw.douer.me/index.js.md5"),
+        CatSourcePreset(name: "彩豆", url: "https://raw.githubusercontent.com/fiihxrt/cat/refs/heads/main/index.js.md5"),
+        CatSourcePreset(name: "路遥", url: "https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/luyett/index.js.md5")
     ]
 
     private static func splitCredentials(_ raw: String) -> (url: URL, authHeader: String?)? {
@@ -176,7 +179,7 @@ enum CatSourceResolver {
     }
 
     /// 猫源地址一般是 index.js.md5：文件里写着 JS 的 MD5，JS 本体在同目录去掉 .md5。
-    /// 也兼容直接给 index.js。
+    /// 也兼容直接给 index.js，以及没有 .md5 校验文件、只提供 JS 本体的第三方猫源。
     static func resolve(_ raw: String) async -> CatSourceCheckResult {
         guard let (baseURL, auth) = splitCredentials(raw) else {
             return CatSourceCheckResult(jsURL: raw, md5: nil, status: .unreachable)
@@ -188,23 +191,26 @@ enum CatSourceResolver {
         guard let jsURL = URL(string: jsURLString), let md5URL = URL(string: md5URLString) else {
             return CatSourceCheckResult(jsURL: jsURLString, md5: nil, status: .unreachable)
         }
-        do {
-            let md5Data = try await fetch(md5URL, auth: auth)
-            let text = (String(data: md5Data, encoding: .utf8) ?? "")
+        // .md5 是可选的：取不到时降级为「未验证」，只要 JS 本体能下载就允许添加使用
+        let expectedMD5: String? = (try? await fetch(md5URL, auth: auth)).flatMap { data in
+            let text = (String(data: data, encoding: .utf8) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .lowercased()
             guard text.count >= 32, text.prefix(32).allSatisfy({ "0123456789abcdef".contains($0) }) else {
-                return CatSourceCheckResult(jsURL: jsURLString, md5: nil, status: .unreachable)
+                return nil
             }
-            let expected = String(text.prefix(32))
-            let jsData = try await fetch(jsURL, auth: auth)
-            let actual = Insecure.MD5.hash(data: jsData)
-                .map { String(format: "%02x", $0) }
-                .joined()
-            return CatSourceCheckResult(jsURL: jsURLString, md5: expected, status: actual == expected ? .verified : .mismatch)
-        } catch {
+            return String(text.prefix(32))
+        }
+        guard let jsData = try? await fetch(jsURL, auth: auth) else {
             return CatSourceCheckResult(jsURL: jsURLString, md5: nil, status: .unreachable)
         }
+        guard let expected = expectedMD5 else {
+            return CatSourceCheckResult(jsURL: jsURLString, md5: nil, status: .unchecked)
+        }
+        let actual = Insecure.MD5.hash(data: jsData)
+            .map { String(format: "%02x", $0) }
+            .joined()
+        return CatSourceCheckResult(jsURL: jsURLString, md5: expected, status: actual == expected ? .verified : .mismatch)
     }
 
     /// 去掉地址里的账号密码与 .md5 后缀，便于比较同一个猫源。
@@ -220,14 +226,14 @@ enum CatSourceResolver {
         return s
     }
 
-    /// 模块页里的条目地址是否是猫源 bundle（index.js / index.js.md5 / 已知猫源预设）。
+    /// 模块页里的条目地址是否是猫源 bundle。
+    /// 结构驱动：认 index.js / index.js.md5 / 任意 .js.md5，不绑定特定域名或预置。
     static func looksLikeCatSourceURL(_ raw: String) -> Bool {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return false }
         if presets.contains(where: { $0.url == s }) { return true }
         let norm = normalizedAddress(s).lowercased()
-        if norm.hasSuffix("/index.js") || norm.hasSuffix(".js.md5") { return true }
-        if norm.contains("catpaw.") || norm.contains("kstore.space") { return true }
+        if norm.hasSuffix("/index.js") || norm.hasSuffix(".js.md5") || norm.hasSuffix(".md5") { return true }
         return false
     }
 

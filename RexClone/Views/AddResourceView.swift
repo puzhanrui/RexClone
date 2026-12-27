@@ -195,7 +195,7 @@ struct AddResourceView: View {
                 .buttonStyle(RexPressStyle())
             }
 
-            Text("点选预置地址后点「添加」，会自动读取 .js.md5 并校验 JS 文件。")
+            Text("支持粘贴任意 index.js.md5（或 index.js）猫源地址；点选预置可一键填入，添加后自动校验。")
                 .font(.rex(11.5, .regular))
                 .foregroundColor(RexTheme.textSecondary)
         }
@@ -322,7 +322,7 @@ struct AddResourceView: View {
                 case .unreachable:
                     showToast("猫源无法访问：\(trimmedName)")
                 case .unchecked:
-                    break
+                    showToast("已添加猫源：\(trimmedName)（未校验）")
                 }
             }
             return

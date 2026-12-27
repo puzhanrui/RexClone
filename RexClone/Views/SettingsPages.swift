@@ -819,6 +819,18 @@ struct ModulesSettingsView: View {
             description: "猫源 · 豆儿",
             url: "https://woleigedouer:woleigedouer@catpaw.douer.me/index.js.md5",
             note: nil
+        ),
+        ModuleSourceItem(
+            name: "彩豆",
+            description: "猫源 · 彩豆",
+            url: "https://raw.githubusercontent.com/fiihxrt/cat/refs/heads/main/index.js.md5",
+            note: nil
+        ),
+        ModuleSourceItem(
+            name: "路遥",
+            description: "猫源 · 路遥",
+            url: "https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/luyett/index.js.md5",
+            note: nil
         )
     ]
 
@@ -1178,29 +1190,38 @@ struct ModulesSettingsView: View {
                         let trimmed = moduleURL.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
                         let last = URL(string: trimmed)?.lastPathComponent ?? ""
-                        let isCat = trimmed.hasSuffix(".js.md5") || trimmed.hasSuffix(".js")
+                        let isCat = CatSourceResolver.looksLikeCatSourceURL(trimmed)
                         let presetName = CatSourceResolver.presets.first(where: { $0.url == trimmed })?.name
                         let displayName = presetName ?? (isCat ? "猫源 \(last)" : (last.isEmpty ? "自定义模块" : last))
-                        customModules.append(CustomModuleItem(
-                            id: UUID().uuidString,
-                            name: displayName,
-                            source: trimmed
-                        ))
-                        persist()
                         moduleURL = ""
                         showAddSheet = false
                         if isCat {
+                            // 猫源统一进入资源库（按地址去重），而不是塞进自定义模块列表
+                            let store = RexResourceStore.shared
+                            let norm = CatSourceResolver.normalizedAddress(trimmed)
+                            let resource = store.resources.first(where: {
+                                $0.kind == .catSource && CatSourceResolver.normalizedAddress($0.address) == norm
+                            }) ?? store.add(name: displayName, kind: .catSource, address: trimmed, catStatus: .unchecked)
                             showToast("已添加猫源：\(displayName)，正在校验")
                             Task { @MainActor in
                                 let result = await CatSourceResolver.resolve(trimmed)
+                                if let resource = resource {
+                                    store.updateCatCheck(for: resource.id, result: result)
+                                }
                                 switch result.status {
                                 case .verified: showToast("猫源校验通过：\(displayName)")
                                 case .mismatch: showToast("猫源校验失败：\(displayName)")
                                 case .unreachable: showToast("猫源无法访问：\(displayName)")
-                                case .unchecked: break
+                                case .unchecked: showToast("已添加猫源：\(displayName)（未校验）")
                                 }
                             }
                         } else {
+                            customModules.append(CustomModuleItem(
+                                id: UUID().uuidString,
+                                name: displayName,
+                                source: trimmed
+                            ))
+                            persist()
                             showToast("已添加模块")
                         }
                     } label: {

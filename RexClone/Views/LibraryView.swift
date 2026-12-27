@@ -215,7 +215,7 @@ struct LibraryView: View {
         HStack(spacing: 12) {
             if resource.kind == .catSource {
                 // 猫源用「唐 / 豆」首字渐变徽标，替代加载不出的图标空块
-                catSourceAvatar(resource.name, size: 46)
+                catSourceAvatar(resource.name, address: resource.address, size: 46)
             } else {
                 ZStack {
                     RoundedRectangle(cornerRadius: 13, style: .continuous)
@@ -283,11 +283,11 @@ struct LibraryView: View {
     /// 猫源方块卡：与模块卡完全同规格（同高同圆角同内边距），
     /// 首字渐变徽标 + 名称/状态 + 域名 + MD5 提示，整卡点击进入详情。
     private func catSourceCard(_ resource: RexResource) -> some View {
-        let isDou = resource.name.contains("豆")
-        let glow: Color = isDou ? Color(hex: 0x5C6BF5) : Color(hex: 0x7A5CF0)
+        let palette = catSourcePalette(resource.address)
+        let glow: Color = palette[0]
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
-                catSourceAvatar(resource.name, size: 40)
+                catSourceAvatar(resource.name, address: resource.address, size: 40)
                 Spacer(minLength: 4)
                 Text("···")
                     .font(.rex(13, .bold))
@@ -345,12 +345,10 @@ struct LibraryView: View {
         )
     }
 
-    /// 猫源首字渐变徽标：取名称首字（如「唐」「豆」），唐紫粉 / 豆蓝紫，两个猫源一眼可分。
-    private func catSourceAvatar(_ name: String, size: CGFloat) -> some View {
+    /// 猫源首字渐变徽标：取名称首字，配色按地址稳定哈希从色板选取，与具体名字/域名无关。
+    private func catSourceAvatar(_ name: String, address: String, size: CGFloat) -> some View {
         let initial = name.first.map { String($0) } ?? "猫"
-        let colors: [Color] = name.contains("豆")
-            ? [Color(hex: 0x2C8CFF), Color(hex: 0x5C6BF5), Color(hex: 0x8B5CF0)]
-            : [Color(hex: 0x8B6CFF), Color(hex: 0x7A5CF0), Color(hex: 0xFF5CA8)]
+        let colors = catSourcePalette(address)
         return ZStack {
             RoundedRectangle(cornerRadius: size * 0.31, style: .continuous)
                 .fill(LinearGradient(
@@ -363,6 +361,22 @@ struct LibraryView: View {
                 .foregroundColor(.white)
         }
         .frame(width: size, height: size)
+    }
+
+    /// 按地址稳定哈希选一套渐变色板，保证同一猫源颜色固定、不同猫源可区分。
+    private func catSourcePalette(_ address: String) -> [Color] {
+        let palettes: [[Color]] = [
+            [Color(hex: 0x8B6CFF), Color(hex: 0x7A5CF0), Color(hex: 0xFF5CA8)],
+            [Color(hex: 0x2C8CFF), Color(hex: 0x5C6BF5), Color(hex: 0x8B5CF0)],
+            [Color(hex: 0x2EC4A6), Color(hex: 0x2E9BE0), Color(hex: 0x4E7BF0)],
+            [Color(hex: 0xFF8A5B), Color(hex: 0xE86A7A), Color(hex: 0xC85CF0)],
+            [Color(hex: 0x5BC98A), Color(hex: 0x29B58C), Color(hex: 0x2E9FB8)]
+        ]
+        var hash: UInt64 = 5381
+        for byte in address.utf8 {
+            hash = ((hash << 5) &+ hash) &+ UInt64(byte)
+        }
+        return palettes[Int(hash % UInt64(palettes.count))]
     }
 
     /// 从地址里提取域名（去掉协议、路径与账号密码），用于列表简洁展示。

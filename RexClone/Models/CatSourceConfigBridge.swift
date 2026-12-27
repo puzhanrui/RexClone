@@ -97,8 +97,42 @@ final class CatSourceConfigBridge {
             }
             if anyValue, allowed.isEmpty || allowed.contains(provider) { count += 1 }
         }
+        // 通用兜底：非豆儿族但同属 webPages 形态的第三方源，可能提供 /website/api/status 通用状态接口
+        if count == 0, let generic = await Self.syncGenericStatus(base: base, key: key, allowed: allowed) {
+            count = generic
+        }
         RexLog.info(.cat, "源配置同步（\(resource.name)）：已配置账号 \(count)")
         return count
+    }
+
+    /// 读取通用 /website/api/status + /website/api/credentials（唐三及采用同一套接口的第三方源）
+    private static func syncGenericStatus(base: String, key: String, allowed: Set<String>) async -> Int? {
+        guard let status = await getJSON(base + "/website/api/status"),
+              let data = status["data"] as? [String: Any],
+              let providers = data["providers"] as? [String: Any] else { return nil }
+        var configuredProviders = Set<String>()
+        for (rawProvider, rawInfo) in providers {
+            guard let info = rawInfo as? [String: Any] else { continue }
+            let configured = (info["configured"] as? Bool)
+                ?? ((info["configured"] as? NSNumber)?.boolValue ?? false)
+            if configured { configuredProviders.insert(CatSourceProviderSpec.normalizeID(rawProvider)) }
+        }
+        if let json = await getJSON(base + "/website/api/credentials"),
+           let data = json["data"] as? [String: Any] {
+            for (rawProvider, rawBucket) in data {
+                guard let bucket = rawBucket as? [String: Any] else { continue }
+                let provider = CatSourceProviderSpec.normalizeID(rawProvider)
+                if !configuredProviders.contains(provider) { continue }
+                for (field, rawValue) in bucket {
+                    let value = stringValue(rawValue)
+                    guard !value.isEmpty else { continue }
+                    if CatSourceConfigStore.shared.credential(provider: provider, field: field, forKey: key) != value {
+                        CatSourceConfigStore.shared.setCredential(provider: provider, field: field, value: value, forKey: key)
+                    }
+                }
+            }
+        }
+        return configuredProviders.filter { allowed.isEmpty || allowed.contains($0) }.count
     }
 
     // MARK: - App 本地 → 源配置
