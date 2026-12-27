@@ -717,18 +717,30 @@ struct DataResourcesView: View {
 
 private struct SwipeToDeleteCard<Content: View>: View {
     let onDelete: () -> Void
+    let onTap: () -> Void
     private let content: Content
     @State private var offset: CGFloat = 0
+    @State private var startOffset: CGFloat = 0
+    @State private var isDragging = false
+    private let revealWidth: CGFloat = 88
 
-    init(onDelete: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+    init(onDelete: @escaping () -> Void,
+         onTap: @escaping () -> Void = {},
+         @ViewBuilder content: () -> Content) {
         self.onDelete = onDelete
+        self.onTap = onTap
         self.content = content()
+    }
+
+    private func close() {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { offset = 0 }
+        startOffset = 0
     }
 
     var body: some View {
         ZStack(alignment: .trailing) {
             Button(role: .destructive) {
-                withAnimation(.easeInOut(duration: 0.2)) { offset = 0 }
+                close()
                 onDelete()
             } label: {
                 VStack(spacing: 4) {
@@ -738,29 +750,57 @@ private struct SwipeToDeleteCard<Content: View>: View {
                         .font(.rex(11, .semibold))
                 }
                 .foregroundColor(.white)
-                .frame(width: 76)
+                .frame(width: revealWidth)
                 .frame(maxHeight: .infinity)
                 .background(Color(hex: 0xE8687A))
             }
             .buttonStyle(.plain)
-            // 未左滑时隐藏删除按钮：卡片背景是半透明白，不隐藏的话红色按钮会透出来叠在文字上
-            .opacity(offset < 0 ? 1 : 0)
-            .allowsHitTesting(offset < 0)
+            .opacity(offset < -4 ? 1 : 0)
+            .allowsHitTesting(offset < -4)
 
             content
                 .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.9)))
+                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .offset(x: offset)
-                .gesture(
-                    DragGesture(minimumDistance: 20)
+                .onTapGesture {
+                    if offset < 0 {
+                        close()
+                    } else {
+                        onTap()
+                    }
+                }
+                // 同时接手势，避免被外层 ScrollView 的纵向滚动吞掉；横向位移明显时才接管
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 8, coordinateSpace: .local)
                         .onChanged { value in
-                            offset = min(0, max(-76, value.translation.width))
+                            let tx = value.translation.width
+                            let ty = value.translation.height
+                            if !isDragging {
+                                guard abs(tx) > 6, abs(tx) > abs(ty) * 0.8 else { return }
+                                isDragging = true
+                                startOffset = offset
+                            }
+                            offset = min(0, max(-revealWidth - 14, startOffset + tx))
                         }
                         .onEnded { value in
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                offset = value.translation.width < -40 ? -76 : 0
+                            guard isDragging else { return }
+                            isDragging = false
+                            let predicted = value.predictedEndTranslation.width
+                            let willOpen = predicted < -revealWidth * 0.4 || value.translation.width < -revealWidth * 0.3
+                            let target: CGFloat = willOpen ? -revealWidth : 0
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                                offset = target
                             }
+                            startOffset = target
                         }
                 )
+                .contextMenu {
+                    Button(role: .destructive) {
+                        onDelete()
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                }
         }
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
@@ -841,29 +881,27 @@ struct ModulesSettingsView: View {
             HStack(spacing: 10) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Color.white.opacity(0.20))
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(Color.white.opacity(0.26), lineWidth: 1)
+                        .fill(RexTheme.accent.opacity(0.12))
                     Image(systemName: "link")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(RexTheme.accent)
                 }
                 .frame(width: 34, height: 34)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("添加订阅 / 猫源")
                         .font(.rex(14.5, .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(RexTheme.textPrimary)
                     Text("一个入口，粘贴链接自动识别类型")
                         .font(.rex(11, .regular))
-                        .foregroundColor(Color.white.opacity(0.78))
+                        .foregroundColor(RexTheme.textSecondary)
                 }
                 Spacer(minLength: 0)
             }
 
             addField(
                 symbol: "link",
-                placeholder: "粘贴订阅地址或猫源链接…",
+                placeholder: "粘贴订阅地址或猫源链接",
                 text: $moduleURL,
                 trailing: nil
             )
@@ -879,8 +917,8 @@ struct ModulesSettingsView: View {
                         HStack(spacing: 4) {
                             if adding {
                                 ProgressView()
-                                    .progressViewStyle(CircularProgressViewStyle(tint: Color(hex: 0x5B3CE0)))
-                                    .scaleEffect(0.7)
+                                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                    .scaleEffect(0.65)
                                     .frame(width: 12, height: 12)
                             } else {
                                 Image(systemName: "plus")
@@ -889,47 +927,31 @@ struct ModulesSettingsView: View {
                             Text("添加")
                                 .font(.rex(12.5, .semibold))
                         }
-                        .foregroundColor(Color(hex: 0x5B3CE0))
+                        .foregroundColor(.white)
                         .padding(.horizontal, 13)
                         .frame(height: 32)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white))
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.accent))
                     }
                     .buttonStyle(.plain)
                     .disabled(adding)
                 )
             )
 
-            HStack(spacing: 6) {
-                ForEach(["订阅 JSON", "/raw 单模块", "猫源 index.js.md5"], id: \.self) { tag in
-                    Text(tag)
-                        .font(.rex(10.5, .semibold))
-                        .foregroundColor(Color.white.opacity(0.9))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.white.opacity(0.14)))
-                        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
-                }
-            }
+            Text("支持订阅 JSON · /raw 单模块 · 猫源 index.js.md5")
+                .font(.rex(10.5, .regular))
+                .foregroundColor(RexTheme.textTertiary)
+                .padding(.top, 1)
         }
         .padding(14)
         .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(hex: 0x8266F4), Color(hex: 0x6A4BEE), Color(hex: 0x5434D8)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                Circle()
-                    .fill(RadialGradient(colors: [Color.white.opacity(0.26), .clear], center: .center, startRadius: 0, endRadius: 86))
-                    .frame(width: 172, height: 172)
-                    .offset(x: 132, y: -76)
-            }
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(RexTheme.surfaceStyle(0.72))
         )
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .shadow(color: Color(hex: 0x684CE8).opacity(0.26), radius: 16, y: 10)
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(RexTheme.hairline(0.6), lineWidth: 1)
+        )
+        .shadow(color: Color(hex: 0x462878).opacity(0.06), radius: 14, y: 6)
         .padding(.top, 16)
     }
 
@@ -937,20 +959,20 @@ struct ModulesSettingsView: View {
         HStack(spacing: 8) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(Color.white.opacity(0.85))
+                .foregroundColor(RexTheme.textTertiary)
                 .frame(width: 16)
 
             ZStack(alignment: .leading) {
                 if text.wrappedValue.isEmpty {
                     Text(placeholder)
-                        .font(.rex(12.5, .medium))
-                        .foregroundColor(Color.white.opacity(0.78))
+                        .font(.rex(12.5, .regular))
+                        .foregroundColor(RexTheme.textTertiary)
                         .lineLimit(1)
                 }
                 TextField("", text: text)
-                    .font(.rex(12.5, .medium))
-                    .foregroundColor(.white)
-                    .tint(.white)
+                    .font(.rex(13, .regular))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .tint(RexTheme.accent)
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
                     .keyboardType(symbol == "link" ? .URL : .default)
@@ -963,10 +985,10 @@ struct ModulesSettingsView: View {
         .padding(.leading, 12)
         .padding(.trailing, trailing == nil ? 12 : 5)
         .frame(height: 42)
-        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white.opacity(0.17)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.85)))
         .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .stroke(Color.white.opacity(0.24), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
         )
     }
 
@@ -1045,13 +1067,10 @@ struct ModulesSettingsView: View {
                         SwipeToDeleteCard(onDelete: {
                             subscriptionStore.remove(sub)
                             showToast("已删除订阅")
+                        }, onTap: {
+                            router.push(.subscriptionDetail(sub.url))
                         }) {
-                            Button {
-                                router.push(.subscriptionDetail(sub.url))
-                            } label: {
-                                subscriptionRow(sub)
-                            }
-                            .buttonStyle(.plain)
+                            subscriptionRow(sub)
                         }
                     }
                 }
@@ -1109,13 +1128,10 @@ struct ModulesSettingsView: View {
                         SwipeToDeleteCard(onDelete: {
                             resourceStore.remove(resource)
                             showToast("已删除猫源")
+                        }, onTap: {
+                            router.push(.catSourceDetail(resource))
                         }) {
-                            Button {
-                                router.push(.catSourceDetail(resource))
-                            } label: {
-                                catRow(resource)
-                            }
-                            .buttonStyle(.plain)
+                            catRow(resource)
                         }
                     }
                 }
