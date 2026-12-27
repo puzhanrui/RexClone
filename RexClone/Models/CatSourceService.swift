@@ -438,6 +438,7 @@ final class CatSourceService {
             }
             return results
         }
+        return results
     }
 
     private func fetchList(endpoint: String, query: String, timeout: TimeInterval = 12) async -> [[String: Any]]? {
