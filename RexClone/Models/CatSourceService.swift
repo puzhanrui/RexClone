@@ -53,7 +53,7 @@ private final class CatSourceSearchAccumulator: @unchecked Sendable {
     private var lastEmit = Date.distantPast
     private var hasPending = false
 
-    init(query: String, displayCapPerSource: Int = 80, minEmitInterval: TimeInterval = 1.0) {
+    init(query: String, displayCapPerSource: Int = 120, minEmitInterval: TimeInterval = 1.0) {
         self.query = query
         self.displayCapPerSource = displayCapPerSource
         self.minEmitInterval = minEmitInterval
@@ -200,15 +200,23 @@ final class CatSourceService {
         return s.hasSuffix(".md5") ? String(s.dropLast(4)) : s
     }
 
-    private static func fetch(_ url: URL, auth: String?, timeout: TimeInterval = 25, deadline: Date? = nil) async throws -> Data {
-        // 全局并发上限：多个猫源同时探测几十个采集接口时，避免瞬间发出近百个请求拖慢界面
-        guard await CatPlayAsyncGate.catMacCMS.acquire() else { throw CancellationError() }
-        defer { CatPlayAsyncGate.catMacCMS.release() }
+    private static func fetch(_ url: URL, auth: String?, timeout: TimeInterval = 25, deadline: Date? = nil, gated: Bool = true) async throws -> Data {
+        // 全局并发上限只限制批量采集接口探测；猫源脚本下载不走这个闸门，避免冷启动时被探测请求排队拖住
+        if gated {
+            guard await CatPlayAsyncGate.catMacCMS.acquire() else { throw CancellationError() }
+        }
+        defer { if gated { CatPlayAsyncGate.catMacCMS.release() } }
         guard !Task.isCancelled else { throw CancellationError() }
         // 排队拿到名额后已过截止时间就直接放弃，避免超时后仍继续发请求
         if let deadline, Date() >= deadline { throw URLError(.timedOut) }
         var request = URLRequest(url: url)
-        request.timeoutInterval = timeout
+        var effectiveTimeout = timeout
+        if let deadline {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0.15 else { throw URLError(.timedOut) }
+            effectiveTimeout = min(effectiveTimeout, left)
+        }
+        request.timeoutInterval = effectiveTimeout
         request.setValue(ua, forHTTPHeaderField: "User-Agent")
         if let auth = auth {
             request.setValue(auth, forHTTPHeaderField: "Authorization")
@@ -258,7 +266,7 @@ final class CatSourceService {
         return Array(out.prefix(24))
     }
 
-    func endpoints(for resource: RexResource) async -> [String] {
+    func endpoints(for resource: RexResource, deadline: Date? = nil) async -> [String] {
         if let direct = Self.macCMSBase(from: resource.address) {
             return [direct]
         }
@@ -269,7 +277,7 @@ final class CatSourceService {
             return cached
         }
         lock.unlock()
-        guard let text = await jsSource(forRaw: resource.address) else { return [] }
+        guard let text = await jsSource(forRaw: resource.address, deadline: deadline) else { return [] }
         let found = Self.extractMacCMSURLs(from: text)
         lock.lock()
         endpointCache[jsString] = found
@@ -323,7 +331,7 @@ final class CatSourceService {
         return names.count >= 2
     }
 
-    private func jsSource(forRaw raw: String) async -> String? {
+    private func jsSource(forRaw raw: String, deadline: Date? = nil) async -> String? {
         guard let jsString = Self.jsURLString(from: raw) else { return nil }
         lock.lock()
         if let cached = jsSourceCache[jsString] {
@@ -333,7 +341,7 @@ final class CatSourceService {
         lock.unlock()
         guard let (_, auth) = Self.splitCredentials(raw),
               let jsURL = URL(string: jsString),
-              let data = try? await Self.fetch(jsURL, auth: auth) else { return nil }
+              let data = try? await Self.fetch(jsURL, auth: auth, timeout: 20, deadline: deadline, gated: false) else { return nil }
         let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
         lock.lock()
         jsSourceCache[jsString] = text
@@ -489,7 +497,7 @@ final class CatSourceService {
         let sourceStarted = Date()
         // 优先走通用的 MacCMS 采集接口并发探测：
         // 唐三 / 豆儿 / 彩豆 / 路遥及任意同类 CatPaw bundle 都从这里命中
-        let eps = await endpoints(for: resource)
+        let eps = await endpoints(for: resource, deadline: deadline)
         if Task.isCancelled || Date() >= deadline { return }
         if !eps.isEmpty {
             var sourceCount = 0
@@ -504,7 +512,7 @@ final class CatSourceService {
         }
         // 没有内嵌 MacCMS 接口时，兜底尝试 TVBox / CatVod JS 爬虫
         if Self.macCMSBase(from: resource.address) == nil,
-           let text = await jsSource(for: resource),
+           let text = await jsSource(forRaw: resource.address, deadline: deadline),
            Self.looksLikeCatVodJS(text),
            let list = await catvodList(src: text, action: "search", args: [q]),
            !list.isEmpty {

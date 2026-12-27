@@ -844,7 +844,7 @@ struct SearchView: View {
     private var catDisplayGroups: [CatSourceHitGroup] {
         if !store.catGroups.isEmpty { return store.catGroups }
         guard !store.catHits.isEmpty else { return [] }
-        return [CatSourceHitGroup(sourceName: "猫源", hits: Array(store.catHits.prefix(80)))]
+        return [CatSourceHitGroup(sourceName: "猫源", hits: Array(store.catHits.prefix(120)))]
     }
 
     private var catSection: some View {

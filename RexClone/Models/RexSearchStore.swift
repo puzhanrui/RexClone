@@ -356,7 +356,7 @@ final class RexSearchStore: ObservableObject {
         for name in order where !mergedOrder.contains(name) { mergedOrder.append(name) }
         let groups = mergedOrder.compactMap { name -> CatSourceHitGroup? in
             guard let list = buckets[name], !list.isEmpty else { return nil }
-            return CatSourceHitGroup(sourceName: name, hits: Array(list.prefix(80)))
+            return CatSourceHitGroup(sourceName: name, hits: Array(list.prefix(120)))
         }
         catGroups = groups
         catHits = hits

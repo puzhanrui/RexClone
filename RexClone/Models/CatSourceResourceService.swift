@@ -195,10 +195,10 @@ enum CatSourceEpisodePlayResult {
 
 /// 简易异步并发闸门：限制同时发往猫源服务 / 采集接口的请求数，避免多源并发时打爆源服务或抢占 CPU。
 final class CatPlayAsyncGate: @unchecked Sendable {
-    /// 搜索页：所有猫源的 MacCMS 采集接口共享的全局并发上限，避免 4 个源瞬间发出近百个请求抢占 CPU
-    static let catMacCMS = CatPlayAsyncGate(limit: 12)
-    /// 详情页：所有猫源发往内嵌 Node 服务的请求共享的全局并发上限
-    static let catNode = CatPlayAsyncGate(limit: 12)
+    /// 搜索页：所有猫源的 MacCMS 采集接口共享的全局并发上限，兼顾速度与 CPU
+    static let catMacCMS = CatPlayAsyncGate(limit: 32)
+    /// 详情页：所有猫源发往内嵌 Node 服务的请求共享的全局并发上限（每个源自身仍限 8 个并发）
+    static let catNode = CatPlayAsyncGate(limit: 64)
 
     private let lock = NSLock()
     private let limit: Int
@@ -297,8 +297,8 @@ final class CatSourceResourceService {
     private let searchCacheTTL: TimeInterval = 180
     /// 总展示上限与单源上限：多猫源共存时保证每个源都能分到名额，
     /// 不会再出现「前两个源把 360 条占满、后面新增的源一条都看不到」。
-    private let maxStoredResources = 720
-    private let maxPerSource = 180
+    private let maxStoredResources = 960
+    private let maxPerSource = 240
     private var changeObserver: NSObjectProtocol?
 
     private static let searchSiteWhitelist: Set<String> = [
@@ -391,7 +391,7 @@ final class CatSourceResourceService {
         }
         let sourceName = resource.name
         let sourceStarted = Date()
-        // 通用猫源可能有几十个站点：并发 8 个站点、单源整体限时 18 秒；
+        // 通用猫源可能有几十个站点：并发 8 个站点、单源整体限时 18 秒（每个源独立 8 个并发请求，不再被别的源抢占）；
         // 到点连同正在跑的目录展开一起取消，避免个别慢站点把整个源拖成几分钟。
         let concurrency = 8
         let deadline = Date().addingTimeInterval(18)
@@ -459,7 +459,7 @@ final class CatSourceResourceService {
         let type = max(site.type, 0)
         let base = "http://127.0.0.1:\(port)/spider/\(rawKey)/\(type)"
         // 每个站点的目录展开单独限流（最多 6 个并发请求），避免一个目录型站点占满整源的请求额度
-        let gate = CatPlayAsyncGate(limit: 6)
+        let gate = CatPlayAsyncGate(limit: 8)
         guard let timeout = Self.remainingTimeout(12, deadline: deadline),
               let json = await Self.gatedJSON(gate, url: "\(base)/search", body: ["wd": title, "key": title, "page": 1], timeout: timeout),
               let items = Self.listItems(from: json), !items.isEmpty else { return [] }
@@ -469,13 +469,13 @@ final class CatSourceResourceService {
         var folders: [(id: String, name: String, panHint: String?)] = []
         var folderIDs = Set<String>()
 
-        for item in items.prefix(60) {
+        for item in items.prefix(80) {
             let id = Self.str(item, "vod_id") ?? ""
             let name = Self.str(item, "vod_name") ?? ""
             guard !id.isEmpty else { continue }
             let panHint = Self.panName(fromPanType: Self.str(item, "panType") ?? "")
             if Self.isFolder(item) {
-                if folders.count < 10, !folderIDs.contains(id) {
+                if folders.count < 12, !folderIDs.contains(id) {
                     folderIDs.insert(id)
                     folders.append((id, name, panHint))
                 }
@@ -533,11 +533,11 @@ final class CatSourceResourceService {
         var subFolders: [(id: String, name: String, panHint: String?)] = []
         var subIDs = Set<String>()
 
-        for item in items.prefix(100) {
+        for item in items.prefix(120) {
             let id = Self.str(item, "vod_id") ?? ""
             guard !id.isEmpty else { continue }
             if Self.isFolder(item) {
-                guard depth < 2, subFolders.count < 8, !visited.contains(id), !subIDs.contains(id) else { continue }
+                guard depth < 2, subFolders.count < 12, !visited.contains(id), !subIDs.contains(id) else { continue }
                 subIDs.insert(id)
                 let name = Self.str(item, "vod_name") ?? ""
                 let hint = Self.panName(fromPanType: Self.str(item, "panType") ?? "")
@@ -554,7 +554,7 @@ final class CatSourceResourceService {
         }
 
         if depth < 2 && !subFolders.isEmpty {
-            let batch = Array(subFolders.prefix(4))
+            let batch = Array(subFolders.prefix(6))
             let nested = await withTaskGroup(of: [CatSourcePlayResource].self) { group in
                 for sub in batch {
                     if Task.isCancelled || Date() >= deadline { break }
