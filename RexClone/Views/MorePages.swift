@@ -6,6 +6,7 @@ struct LibraryGroupsView: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var store = RexResourceStore.shared
     @ObservedObject private var subStore = RexSubscriptionStore.shared
+    @State private var expandedGroups: Set<String> = []
 
     /// 只列出已添加资源对应的分组 + 已启用的模块，没有添加的不显示。
     private var groups: [LibraryGroupEntry] {
@@ -26,17 +27,30 @@ struct LibraryGroupsView: View {
                 title: category.rawValue,
                 symbol: symbol,
                 count: items.count,
-                names: items.map { $0.name }
+                names: items.map { $0.name },
+                items: items.map {
+                    LibraryGroupItem(
+                        key: $0.id.uuidString,
+                        title: $0.name,
+                        subtitle: $0.kind == .catSource ? ($0.catStatus == .verified ? "MD5 已校验" : "猫源") : $0.displayAddress
+                    )
+                }
             ))
         }
-        let enabledCount = subStore.allWidgets.filter { subStore.isEnabled($0.widget) }.count
-        if enabledCount > 0 {
+        let enabledWidgets = subStore.allWidgets
+            .map { $0.widget }
+            .filter { subStore.isEnabled($0) }
+        if !enabledWidgets.isEmpty {
+            let ordered = subStore.orderedWidgets(enabledWidgets)
             result.append(LibraryGroupEntry(
                 key: "模块",
                 title: "模块",
                 symbol: "square.grid.2x2.fill",
-                count: enabledCount,
-                names: []
+                count: ordered.count,
+                names: [],
+                items: ordered.map {
+                    LibraryGroupItem(key: $0.url, title: $0.title, subtitle: $0.summary)
+                }
             ))
         }
         return result
@@ -74,7 +88,7 @@ struct LibraryGroupsView: View {
                         }
                     }
 
-                    Text("关闭的分组不会出现在资源库。通过右下角「+」添加的网盘、WebDAV、媒体服务器等，会自动生成对应分组。")
+                    Text("点分组可展开单独开关每个猫源 / 模块 / 资源；整组开关可一次隐藏该分组。已关闭的条目不会出现在资源库，数据仍保留。")
                         .font(.rex(11.5, .regular))
                         .foregroundColor(RexTheme.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -90,26 +104,89 @@ struct LibraryGroupsView: View {
 
     private func groupRow(_ group: LibraryGroupEntry) -> some View {
         let visible = store.isGroupVisible(group.key)
-        return HStack(spacing: 10) {
-            Image(systemName: group.symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(RexTheme.accent)
-                .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.accent.opacity(0.14)))
+        let expanded = expandedGroups.contains(group.key)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        if expanded { expandedGroups.remove(group.key) }
+                        else { expandedGroups.insert(group.key) }
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: group.symbol)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(RexTheme.accent)
+                            .frame(width: 34, height: 34)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.accent.opacity(0.14)))
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(group.title)
-                    .font(.rex(15.5, .semibold))
-                    .foregroundColor(RexTheme.textPrimary)
-                if !group.names.isEmpty {
-                    Text(group.names.joined(separator: " · "))
-                        .font(.rex(11.5, .regular))
-                        .foregroundColor(RexTheme.textSecondary)
-                        .lineLimit(2)
-                } else {
-                    Text("\(group.count) 个")
-                        .font(.rex(11.5, .regular))
-                        .foregroundColor(RexTheme.textSecondary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(group.title)
+                                .font(.rex(15.5, .semibold))
+                                .foregroundColor(RexTheme.textPrimary)
+                            if !group.names.isEmpty {
+                                Text(group.names.joined(separator: " · "))
+                                    .font(.rex(11.5, .regular))
+                                    .foregroundColor(RexTheme.textSecondary)
+                                    .lineLimit(2)
+                            } else {
+                                Text("\(group.count) 个")
+                                    .font(.rex(11.5, .regular))
+                                    .foregroundColor(RexTheme.textSecondary)
+                            }
+                        }
+
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(RexTheme.textTertiary)
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                    }
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 6)
+                Toggle(isOn: Binding(
+                    get: { visible },
+                    set: { newValue in
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            store.setGroupVisible(group.key, visible: newValue)
+                        }
+                    }
+                )) { EmptyView() }
+                .labelsHidden()
+                .tint(Color(hex: 0x34C759))
+            }
+            .padding(14)
+
+            if expanded {
+                Divider()
+                    .background(RexTheme.separator)
+                    .padding(.horizontal, 14)
+                VStack(spacing: 0) {
+                    ForEach(Array(group.items.enumerated()), id: \.element.key) { index, item in
+                        itemRow(item, isLast: index == group.items.count - 1)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 6)
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
+    }
+
+    private func itemRow(_ item: LibraryGroupItem, isLast: Bool) -> some View {
+        let visible = store.isItemVisible(item.key)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.rex(13.5, .medium))
+                    .foregroundColor(visible ? RexTheme.textPrimary : RexTheme.textTertiary)
+                    .lineLimit(1)
+                if let subtitle = item.subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.rex(11, .regular))
+                        .foregroundColor(RexTheme.textTertiary)
+                        .lineLimit(1)
                 }
             }
             Spacer(minLength: 6)
@@ -117,15 +194,23 @@ struct LibraryGroupsView: View {
                 get: { visible },
                 set: { newValue in
                     withAnimation(.easeInOut(duration: 0.18)) {
-                        store.setGroupVisible(group.key, visible: newValue)
+                        store.setItemVisible(item.key, visible: newValue)
                     }
                 }
             )) { EmptyView() }
             .labelsHidden()
             .tint(Color(hex: 0x34C759))
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
+        .padding(.vertical, 10)
+        .padding(.leading, 44)
+        .overlay(alignment: .bottom) {
+            if !isLast {
+                Divider()
+                    .background(RexTheme.separator)
+                    .padding(.leading, 44)
+                    .padding(.trailing, 2)
+            }
+        }
     }
 }
 
@@ -135,6 +220,14 @@ private struct LibraryGroupEntry: Identifiable {
     let symbol: String
     let count: Int
     let names: [String]
+    var items: [LibraryGroupItem] = []
+    var id: String { key }
+}
+
+private struct LibraryGroupItem: Identifiable {
+    let key: String
+    let title: String
+    let subtitle: String?
     var id: String { key }
 }
 

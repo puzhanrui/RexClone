@@ -7,9 +7,12 @@ struct LibraryView: View {
     @AppStorage("rex.library.resources.collapsed.v1") private var resourcesCollapsed = false
     @State private var draggingResource: RexResource?
 
-    /// 分组页里没有被关闭的资源，隐藏的分组不出现在资源库
+    /// 分组页里没有被关闭的分组、且没有被单独关闭的资源，才出现在资源库
     private var visibleResources: [RexResource] {
-        resourceStore.resources.filter { resourceStore.isGroupVisible($0.kind.category.rawValue) }
+        resourceStore.resources.filter {
+            resourceStore.isGroupVisible($0.kind.category.rawValue) &&
+            resourceStore.isItemVisible($0.id.uuidString)
+        }
     }
 
     var body: some View {
@@ -413,7 +416,8 @@ private struct RexLibraryModulesSection: View {
 
     private var enabledWidgets: [RexSubscriptionWidget] {
         guard resourceStore.isGroupVisible("模块") else { return [] }
-        let enabled = store.allWidgets.map { $0.widget }.filter { store.isEnabled($0) }
+        let enabled = store.allWidgets.map { $0.widget }
+            .filter { store.isEnabled($0) && resourceStore.isItemVisible($0.url) }
         return store.orderedWidgets(enabled)
     }
 

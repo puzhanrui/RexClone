@@ -285,13 +285,17 @@ final class RexResourceStore: ObservableObject {
     @Published private(set) var resources: [RexResource] = []
     /// 用户在「资源库分组」里关闭的分组（存 RexResourceCategory.rawValue 或 "模块"）
     @Published private(set) var hiddenGroupKeys: Set<String> = []
+    /// 用户在分组展开后单独关闭的某个猫源 / 模块 / 资源（存资源 UUID 或模块 URL）
+    @Published private(set) var hiddenItemKeys: Set<String> = []
 
     private let storageKeyBase = "rex.resources.v2"
     private let hiddenGroupsKeyBase = "rex.library.hiddenGroups.v1"
+    private let hiddenItemsKeyBase = "rex.library.hiddenItems.v1"
     private var envObserver: NSObjectProtocol?
 
     private var storageKey: String { RexEnvironmentScope.key(storageKeyBase) }
     private var hiddenGroupsKey: String { RexEnvironmentScope.key(hiddenGroupsKeyBase) }
+    private var hiddenItemsKey: String { RexEnvironmentScope.key(hiddenItemsKeyBase) }
 
     init() {
         load()
@@ -314,6 +318,11 @@ final class RexResourceStore: ObservableObject {
         let targetHidden = RexEnvironmentScope.key(hiddenGroupsKeyBase, environmentID: targetEnvID)
         if let hidden = UserDefaults.standard.stringArray(forKey: sourceHidden) {
             UserDefaults.standard.set(hidden, forKey: targetHidden)
+        }
+        let sourceHiddenItems = RexEnvironmentScope.key(hiddenItemsKeyBase, environmentID: sourceEnvID)
+        let targetHiddenItems = RexEnvironmentScope.key(hiddenItemsKeyBase, environmentID: targetEnvID)
+        if let hidden = UserDefaults.standard.stringArray(forKey: sourceHiddenItems) {
+            UserDefaults.standard.set(hidden, forKey: targetHiddenItems)
         }
         if targetEnvID == RexEnvironmentScope.currentID {
             load()
@@ -379,8 +388,26 @@ final class RexResourceStore: ObservableObject {
         persistHiddenGroups()
     }
 
+    /// 单个条目显隐开关（key 为 RexResource.id.uuidString 或 RexSubscriptionWidget.url）
+    func isItemVisible(_ key: String) -> Bool {
+        !hiddenItemKeys.contains(key)
+    }
+
+    func setItemVisible(_ key: String, visible: Bool) {
+        if visible {
+            hiddenItemKeys.remove(key)
+        } else {
+            hiddenItemKeys.insert(key)
+        }
+        persistHiddenItems()
+    }
+
     private func persistHiddenGroups() {
         UserDefaults.standard.set(Array(hiddenGroupKeys), forKey: hiddenGroupsKey)
+    }
+
+    private func persistHiddenItems() {
+        UserDefaults.standard.set(Array(hiddenItemKeys), forKey: hiddenItemsKey)
     }
 
     private func load() {
@@ -389,10 +416,12 @@ final class RexResourceStore: ObservableObject {
               let saved = try? JSONDecoder().decode([RexResource].self, from: data) else {
             resources = []
             hiddenGroupKeys = Set(UserDefaults.standard.stringArray(forKey: hiddenGroupsKey) ?? [])
+            hiddenItemKeys = Set(UserDefaults.standard.stringArray(forKey: hiddenItemsKey) ?? [])
             return
         }
         resources = saved
         hiddenGroupKeys = Set(UserDefaults.standard.stringArray(forKey: hiddenGroupsKey) ?? [])
+        hiddenItemKeys = Set(UserDefaults.standard.stringArray(forKey: hiddenItemsKey) ?? [])
     }
 
     private func persist() {
