@@ -193,6 +193,101 @@ enum CatSourceEpisodePlayResult {
     case failed(String)
 }
 
+/// 简易异步并发闸门：限制单个猫源同时发往内嵌 Node 服务的请求数，避免目录递归展开打爆源服务。
+private final class CatPlayAsyncGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var active = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(limit: Int) { self.limit = limit }
+
+    func acquire() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if active < limit {
+                active += 1
+                lock.unlock()
+                continuation.resume()
+            } else {
+                waiters.append(continuation)
+                lock.unlock()
+            }
+        }
+    }
+
+    func release() {
+        lock.lock()
+        if waiters.isEmpty {
+            active = max(0, active - 1)
+            lock.unlock()
+        } else {
+            let next = waiters.removeFirst()
+            lock.unlock()
+            next.resume()
+        }
+    }
+}
+
+/// 播放资源搜索结果聚合器：多个猫源并发搜索时统一去重、限额、节流回传。
+/// 单个源先到的站点占不满别的源的名额（每源独立配额），总量上限随源数量增长。
+private final class CatPlaySearchCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var all: [CatSourcePlayResource] = []
+    private var seen = Set<String>()
+    private var perSource: [String: Int] = [:]
+    private let perSourceCap: Int
+    private let totalCap: Int
+    private let minEmitInterval: TimeInterval
+    private var lastEmit = Date.distantPast
+    private var hasPending = false
+
+    init(perSourceCap: Int, totalCap: Int, minEmitInterval: TimeInterval = 0.7) {
+        self.perSourceCap = perSourceCap
+        self.totalCap = totalCap
+        self.minEmitInterval = minEmitInterval
+    }
+
+    /// 追加一批结果；到节流间隔才回调快照（回调在锁内串行发出，保证快照顺序不乱）
+    func add(_ batch: [CatSourcePlayResource], sourceKey: String, emit: ([CatSourcePlayResource]) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        var added = 0
+        for item in batch {
+            let used = perSource[sourceKey] ?? 0
+            guard used < perSourceCap, all.count < totalCap else { break }
+            if seen.insert(item.id).inserted {
+                all.append(item)
+                perSource[sourceKey] = used + 1
+                added += 1
+            }
+        }
+        guard added > 0 else { return }
+        hasPending = true
+        if Date().timeIntervalSince(lastEmit) >= minEmitInterval {
+            lastEmit = Date()
+            hasPending = false
+            emit(all)
+        }
+    }
+
+    /// 搜索结束后把还没推送的尾部结果补发一次
+    func flush(emit: ([CatSourcePlayResource]) -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard hasPending else { return }
+        hasPending = false
+        lastEmit = Date()
+        emit(all)
+    }
+
+    func snapshot() -> [CatSourcePlayResource] {
+        lock.lock()
+        defer { lock.unlock() }
+        return all
+    }
+}
+
 /// 通过内嵌的猫源 Node 服务调用源自己的搜索站点（`/spider/<key>/<type>/search`、`/category`、`/detail`、`/play`），
 /// 复刻猫源影片详情页「播放资源」的网盘/TG 资源搜索与分组展示。
 final class CatSourceResourceService {
@@ -247,40 +342,26 @@ final class CatSourceResourceService {
         }
         cacheLock.unlock()
         let started = Date()
-        var all: [CatSourcePlayResource] = []
-        var seen = Set<String>()
-        var lastEmit = Date.distantPast
-        let sourceCap = maxPerSource
-        let totalCap = maxStoredResources
-        for resource in resources {
-            if Task.isCancelled { break }
-            let sourceStarted = Date()
-            var perSource = 0
-            // 每个站点搜完就回传一批，界面能边搜边出结果，不必等整源或全部源跑完
-            await searchSource(title: q, resource: resource) { batch in
-                var added = 0
-                for item in batch {
-                    guard perSource < sourceCap, all.count < totalCap else { break }
-                    if seen.insert(item.id).inserted {
-                        all.append(item)
-                        perSource += 1
-                        added += 1
+        // 每个猫源独立配额、彼此并发搜索：一个慢源（如彩豆展开大量目录）不会再把后面的路遥堵死；
+        // 总量上限随可见源数量增长，源多时也能保证每个源都有展示名额。
+        let perSourceCap = maxPerSource
+        let totalCap = min(max(maxStoredResources, resources.count * perSourceCap), 1440)
+        let collector = CatPlaySearchCollector(perSourceCap: perSourceCap, totalCap: totalCap)
+        let emit: ([CatSourcePlayResource]) -> Void = { snapshot in onUpdate?(snapshot) }
+        await withTaskGroup(of: Void.self) { group in
+            for resource in resources {
+                if Task.isCancelled { break }
+                let sourceKey = CatSourceConfigStore.key(forAddress: resource.address)
+                group.addTask {
+                    await self.searchSource(title: q, resource: resource) { batch in
+                        collector.add(batch, sourceKey: sourceKey, emit: emit)
                     }
                 }
-                if added > 0, Date().timeIntervalSince(lastEmit) >= 0.35 {
-                    lastEmit = Date()
-                    onUpdate?(all)
-                }
-            }
-            let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
-            RexLog.info(.cat, "播放资源搜索 \"\(q)\" [\(resource.name)]: \(perSource) 条 · \(ms)ms")
-            if !all.isEmpty, Date().timeIntervalSince(lastEmit) >= 0.35 {
-                lastEmit = Date()
-                onUpdate?(all)
             }
         }
-        let stored = Array(all.prefix(maxStoredResources))
-        RexLog.info(.cat, "播放资源搜索 \"\(q)\": \(all.count) 条（展示 \(stored.count) 条）· \(Int(Date().timeIntervalSince(started) * 1000))ms")
+        collector.flush(emit: emit)
+        let stored = collector.snapshot()
+        RexLog.info(.cat, "播放资源搜索 \"\(q)\": \(stored.count) 条（\(resources.count) 个猫源并发）· \(Int(Date().timeIntervalSince(started) * 1000))ms")
         if !Task.isCancelled {
             cacheLock.lock()
             searchCache[key] = (stored, Date())
@@ -310,9 +391,12 @@ final class CatSourceResourceService {
             return
         }
         let sourceName = resource.name
-        // 通用猫源可能有几十个站点：并发 8 个、整体限时 20 秒，避免个别慢站点拖死整个详情页
+        let sourceStarted = Date()
+        // 通用猫源可能有几十个站点：并发 8 个站点、单源整体限时 18 秒；
+        // 到点连同正在跑的目录展开一起取消，避免个别慢站点把整个源拖成几分钟。
         let concurrency = 8
-        let deadline = Date().addingTimeInterval(20)
+        let deadline = Date().addingTimeInterval(18)
+        var total = 0
         await withTaskGroup(of: [CatSourcePlayResource].self) { group in
             var next = 0
             let initial = min(concurrency, sites.count)
@@ -320,35 +404,67 @@ final class CatSourceResourceService {
                 let site = sites[next]
                 next += 1
                 group.addTask {
-                    await self.searchSite(port: port, site: site, title: title, sourceKey: sourceKey, sourceName: sourceName)
+                    await self.searchSite(port: port, site: site, title: title, sourceKey: sourceKey, sourceName: sourceName, deadline: deadline)
                 }
             }
+            var stopped = false
             while let list = await group.next() {
-                if !list.isEmpty { onBatch?(list) }
-                if Task.isCancelled { break }
-                if Date() < deadline, next < sites.count {
+                if !list.isEmpty {
+                    total += list.count
+                    onBatch?(list)
+                }
+                if Task.isCancelled {
+                    group.cancelAll()
+                    stopped = true
+                    break
+                }
+                if Date() >= deadline {
+                    group.cancelAll()
+                    stopped = true
+                    break
+                }
+                if next < sites.count {
                     let site = sites[next]
                     next += 1
                     group.addTask {
-                        await self.searchSite(port: port, site: site, title: title, sourceKey: sourceKey, sourceName: sourceName)
+                        await self.searchSite(port: port, site: site, title: title, sourceKey: sourceKey, sourceName: sourceName, deadline: deadline)
                     }
                 }
             }
-            let skipped = max(0, sites.count - next)
-            if skipped > 0, !Task.isCancelled {
-                RexLog.info(.cat, "播放资源：\(sourceName) 共 \(sites.count) 个站点，时间到点跳过 \(skipped) 个")
+            let skipped = stopped ? max(0, sites.count - next) : 0
+            if skipped > 0 {
+                RexLog.info(.cat, "播放资源：\(sourceName) 共 \(sites.count) 个站点，时间到点取消 \(skipped) 个")
             }
-            if Task.isCancelled { group.cancelAll() }
         }
+        let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
+        RexLog.info(.cat, "播放资源搜索 \"\(title)\" [\(resource.name)]: \(total) 条 · \(sites.count) 站 · \(ms)ms")
     }
 
-    private func searchSite(port: Int, site: CatSourceSite, title: String, sourceKey: String, sourceName: String) async -> [CatSourcePlayResource] {
+    /// 剩余可用时间：单次请求超时不能超过单源整体截止时间
+    private static func remainingTimeout(_ wanted: TimeInterval, deadline: Date) -> TimeInterval? {
+        let left = deadline.timeIntervalSinceNow
+        guard left > 0.15 else { return nil }
+        return min(wanted, left)
+    }
+
+    private static func gatedJSON(_ gate: CatPlayAsyncGate, url: String, body: [String: Any], timeout: TimeInterval) async -> [String: Any]? {
+        await gate.acquire()
+        defer { gate.release() }
+        if Task.isCancelled { return nil }
+        return await Self.postJSON(url, body: body, timeout: timeout)
+    }
+
+    private func searchSite(port: Int, site: CatSourceSite, title: String, sourceKey: String, sourceName: String, deadline: Date) async -> [CatSourcePlayResource] {
         let rawKey = Self.rawKey(site.id)
-        guard !rawKey.isEmpty else { return [] }
+        guard !rawKey.isEmpty, !Task.isCancelled else { return [] }
         let type = max(site.type, 0)
         let base = "http://127.0.0.1:\(port)/spider/\(rawKey)/\(type)"
-        guard let json = await Self.postJSON("\(base)/search", body: ["wd": title, "key": title, "page": 1], timeout: 9),
+        // 每个站点的目录展开单独限流（最多 6 个并发请求），避免一个目录型站点占满整源的请求额度
+        let gate = CatPlayAsyncGate(limit: 6)
+        guard let timeout = Self.remainingTimeout(12, deadline: deadline),
+              let json = await Self.gatedJSON(gate, url: "\(base)/search", body: ["wd": title, "key": title, "page": 1], timeout: timeout),
               let items = Self.listItems(from: json), !items.isEmpty else { return [] }
+        if Task.isCancelled { return [] }
 
         var out: [CatSourcePlayResource] = []
         var folders: [(id: String, name: String, panHint: String?)] = []
@@ -371,16 +487,17 @@ final class CatSourceResourceService {
                 }
             }
         }
-        guard !folders.isEmpty else { return out }
+        guard !folders.isEmpty, !Task.isCancelled, Date() < deadline else { return out }
 
         let folderResults = await withTaskGroup(of: [CatSourcePlayResource].self) { group in
             for folder in folders {
+                if Task.isCancelled || Date() >= deadline { break }
                 group.addTask {
                     let visited: Set<String> = [folder.id]
                     return await self.expandFolder(
                         base: base, site: site, rawKey: rawKey, sourceKey: sourceKey, sourceName: sourceName,
                         folderID: folder.id, folderName: folder.name, panHint: folder.panHint,
-                        depth: 0, visited: visited
+                        depth: 0, visited: visited, deadline: deadline, gate: gate
                     )
                 }
             }
@@ -393,6 +510,7 @@ final class CatSourceResourceService {
     }
 
     /// 递归展开分组目录（豆儿 pansou 分组 → 网盘分享；迷影 / 海音 影片 → 网盘分组 → 分享）
+    /// 子目录改为并发展开（每组最多 6 个并行），并全程检查取消 / 截止时间，避免热门词目录爆炸拖死整次搜索。
     private func expandFolder(
         base: String,
         site: CatSourceSite,
@@ -403,11 +521,14 @@ final class CatSourceResourceService {
         folderName: String,
         panHint: String?,
         depth: Int,
-        visited: Set<String>
+        visited: Set<String>,
+        deadline: Date,
+        gate: CatPlayAsyncGate
     ) async -> [CatSourcePlayResource] {
-        guard depth <= 2 else { return [] }
-        guard let json = await Self.postJSON("\(base)/category", body: ["id": folderID, "page": 1], timeout: 9),
+        guard depth <= 2, !Task.isCancelled, let timeout = Self.remainingTimeout(10, deadline: deadline) else { return [] }
+        guard let json = await Self.gatedJSON(gate, url: "\(base)/category", body: ["id": folderID, "page": 1], timeout: timeout),
               let items = Self.listItems(from: json), !items.isEmpty else { return [] }
+        if Task.isCancelled { return [] }
 
         var out: [CatSourcePlayResource] = []
         var subFolders: [(id: String, name: String, panHint: String?)] = []
@@ -417,7 +538,7 @@ final class CatSourceResourceService {
             let id = Self.str(item, "vod_id") ?? ""
             guard !id.isEmpty else { continue }
             if Self.isFolder(item) {
-                guard depth < 2, subFolders.count < 10, !visited.contains(id), !subIDs.contains(id) else { continue }
+                guard depth < 2, subFolders.count < 8, !visited.contains(id), !subIDs.contains(id) else { continue }
                 subIDs.insert(id)
                 let name = Self.str(item, "vod_name") ?? ""
                 let hint = Self.panName(fromPanType: Self.str(item, "panType") ?? "")
@@ -434,16 +555,25 @@ final class CatSourceResourceService {
         }
 
         if depth < 2 && !subFolders.isEmpty {
-            for sub in subFolders {
-                var nextVisited = visited
-                nextVisited.insert(sub.id)
-                let nested = await expandFolder(
-                    base: base, site: site, rawKey: rawKey, sourceKey: sourceKey, sourceName: sourceName,
-                    folderID: sub.id, folderName: sub.name, panHint: sub.panHint,
-                    depth: depth + 1, visited: nextVisited
-                )
-                out.append(contentsOf: nested)
+            let batch = Array(subFolders.prefix(4))
+            let nested = await withTaskGroup(of: [CatSourcePlayResource].self) { group in
+                for sub in batch {
+                    if Task.isCancelled || Date() >= deadline { break }
+                    var nextVisited = visited
+                    nextVisited.insert(sub.id)
+                    group.addTask {
+                        await self.expandFolder(
+                            base: base, site: site, rawKey: rawKey, sourceKey: sourceKey, sourceName: sourceName,
+                            folderID: sub.id, folderName: sub.name, panHint: sub.panHint,
+                            depth: depth + 1, visited: nextVisited, deadline: deadline, gate: gate
+                        )
+                    }
+                }
+                var all: [CatSourcePlayResource] = []
+                for await list in group { all.append(contentsOf: list) }
+                return all
             }
+            out.append(contentsOf: nested)
         }
         return out
     }

@@ -122,6 +122,8 @@ struct DetailView: View {
     @State private var playSourceFilter: PlayPanSourceFilter = .all
     @ObservedObject private var panOrderStore = CatSourcePanOrderStore.shared
     @State private var panItems: [PlayResourceItem] = []
+    /// 模块命中对应的展示条目缓存：只在模块结果变化时重算，避免猫源流式回传时反复跑正则识别
+    @State private var modulePanItems: [PlayResourceItem] = []
     @State private var tmdbBackdropURL: String?
     @State private var tmdbPosterURL: String?
     @State private var posterLoadFailed = false
@@ -509,6 +511,7 @@ struct DetailView: View {
         catFallbackEpisodes = []
         moduleFallbackEpisodes = []
         widgetHits = []
+        modulePanItems = []
         playResources = []
         rebuildPanItems()
         liveSites = []
@@ -530,6 +533,7 @@ struct DetailView: View {
         let mods = await modTask
         if Task.isCancelled { return }
         widgetHits = mods
+        modulePanItems = mods.map { PlayResourceItem.module($0) }
         applyModuleFallback(mods)
         rebuildPanItems()
         widgetLoading = false
@@ -682,7 +686,7 @@ struct DetailView: View {
         }
         var found = await CatSourceResourceService.shared.search(title: title, resources: resources) { partial in
             Task { @MainActor in
-                if !Task.isCancelled {
+                if !Task.isCancelled, partial.count >= playResources.count {
                     playResources = partial
                     rebuildPanItems()
                     syncPlayResourcePan()
@@ -694,7 +698,7 @@ struct DetailView: View {
         if found.isEmpty, !mainTitle.isEmpty, mainTitle != title {
             found = await CatSourceResourceService.shared.search(title: mainTitle, resources: resources) { partial in
                 Task { @MainActor in
-                    if !Task.isCancelled {
+                    if !Task.isCancelled, partial.count >= playResources.count {
                         playResources = partial
                         rebuildPanItems()
                         syncPlayResourcePan()
@@ -1179,6 +1183,7 @@ struct DetailView: View {
         let store = RexResourceStore.shared
         let visible = hits.filter { store.isModuleVisible($0.widgetURL) }
         widgetHits = visible
+        modulePanItems = visible.map { PlayResourceItem.module($0) }
         applyModuleFallback(visible)
         rebuildPanItems()
     }
@@ -1188,8 +1193,7 @@ struct DetailView: View {
         // 展示前统一按资源库当前显隐过滤，开关变动后不会残留已关闭来源的条目
         let visibleKeys = Set(store.searchableCatSources.map { CatSourceConfigStore.key(forAddress: $0.address) })
         let visibleCat = playResources.filter { visibleKeys.contains($0.sourceKey) }
-        let visibleWidgets = widgetHits.filter { store.isModuleVisible($0.widgetURL) }
-        panItems = visibleCat.map { PlayResourceItem.cat($0) } + visibleWidgets.map { PlayResourceItem.module($0) }
+        panItems = visibleCat.map { PlayResourceItem.cat($0) } + modulePanItems
     }
 
     private var availablePanCategories: [CatSourcePanCategory] {

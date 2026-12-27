@@ -368,7 +368,7 @@ struct CatDetailView: View {
         }
         let found = await CatSourceResourceService.shared.search(title: title, resources: resources) { partial in
             Task { @MainActor in
-                if !Task.isCancelled {
+                if !Task.isCancelled, partial.count >= panResources.count {
                     panResources = partial
                 }
             }

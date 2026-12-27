@@ -17,8 +17,8 @@ final class CatSourceNodeRuntime {
     private var bootAttempted = false
     private var controlPort: Int?
     private var waiters: [(Result<Int, Error>) -> Void] = []
-    /// Node 运行时同一时刻只驻留一个猫源；记录当前已启动源的端口，重复调用不再走 /start 触发切换
-    private var activeSource: (key: String, signature: Int, port: Int, page: String)?
+    /// Node 运行时里可同时驻留多个猫源（每个源独立端口）：记录各源已启动端口，重复调用直接复用
+    private var activeSources: [String: (signature: Int, port: Int, page: String)] = [:]
     /// 串行化「启动猫源」流程的异步互斥锁
     private let startMutex = AsyncMutex()
 
@@ -61,9 +61,9 @@ final class CatSourceNodeRuntime {
         let key = Self.sanitized(key: sourceKey)
         let signature = script.hashValue
 
-        // 快速路径：当前源已由上一次启动流程拉起
+        // 快速路径：该源已启动且脚本未变化，直接复用端口（多源可同时在线，无需切换）
         lock.lock()
-        if let active = activeSource, active.key == key, active.signature == signature {
+        if let active = activeSources[key], active.signature == signature {
             lock.unlock()
             return (key, active.port, active.page)
         }
@@ -85,7 +85,7 @@ final class CatSourceNodeRuntime {
     private func startSource(key: String, signature: Int, script: String) async throws -> (key: String, port: Int, page: String) {
         // 排到自己时，前一个等待者可能刚把同一个源启动完，直接复用
         lock.lock()
-        if let active = activeSource, active.key == key, active.signature == signature {
+        if let active = activeSources[key], active.signature == signature {
             lock.unlock()
             return (key, active.port, active.page)
         }
@@ -141,7 +141,7 @@ final class CatSourceNodeRuntime {
             }
             let page = (obj["page"] as? String) ?? "/website"
             lock.lock()
-            activeSource = (key, signature, port, page)
+            activeSources[key] = (signature, port, page)
             lock.unlock()
             let tail = Self.tail(of: logURL, lines: 12)
             if !tail.isEmpty {
@@ -152,7 +152,7 @@ final class CatSourceNodeRuntime {
             return (key, port, page)
         } catch {
             lock.lock()
-            activeSource = nil
+            activeSources.removeValue(forKey: key)
             lock.unlock()
             let tail = Self.tail(of: logURL, lines: 20)
             if !tail.isEmpty {
@@ -313,6 +313,9 @@ final class CatSourceNodeRuntime {
     process.env.NODE_ENV = 'production';
 
     let current = { key: null, mod: null, port: 0, page: '' };
+    // 同一 Node 进程里可以同时驻留多个猫源：每个源独立端口、独立 server，互不停止，
+    // 这样详情页 / 搜索页可以并发查询多个猫源，慢源不再阻塞其他源。
+    const active = new Map();
     const loaded = new Map();
 
     // ---- 兼容层：展开正则里的 \p{...} ----
@@ -621,10 +624,11 @@ final class CatSourceNodeRuntime {
       });
     }
 
-    async function stopCurrent() {
-      if (!current.key) return;
-      const prev = current;
-      current = { key: null, mod: null, port: 0, page: '' };
+    async function stopSource(key) {
+      const prev = active.get(key);
+      if (!prev) return;
+      active.delete(key);
+      if (current.key === key) current = { key: null, mod: null, port: 0, page: '' };
       try {
         if (prev.mod && typeof prev.mod.stop === 'function') {
           await Promise.race([
@@ -635,25 +639,42 @@ final class CatSourceNodeRuntime {
       } catch (e) { log('stop error', e && e.message || e); }
     }
 
+    async function stopCurrent() {
+      const keys = Array.from(active.keys());
+      for (let i = 0; i < keys.length; i++) await stopSource(keys[i]);
+    }
+
     async function startSource(key, dir) {
-      if (current.key === key && current.port) {
-        return { ok: true, port: current.port, page: current.page };
-      }
-      await stopCurrent();
       const indexFile = path.join(dir, 'index.js');
       if (!fs.existsSync(indexFile)) throw new Error('source file missing');
+      let signature = '';
+      try {
+        const st = fs.statSync(indexFile);
+        signature = String(st.size) + ':' + String(Math.floor(st.mtimeMs));
+      } catch (e) {}
+      if (active.has(key)) {
+        const running = active.get(key);
+        if (running.signature === signature) {
+          return { ok: true, port: running.port, page: running.page };
+        }
+        // 源脚本已更新：只重启这一个源，不影响其他正在运行的源
+        await stopSource(key);
+      }
       try { process.chdir(dir); } catch (e) {}
       process.env.NODE_PATH = dir;
       const port = await getFreePort();
       process.env.DEV_HTTP_PORT = String(port);
       process.env.PORT = String(port);
       process.env.HOST = '127.0.0.1';
-      let mod = loaded.get(key);
-      if (!mod) {
+      let entry = loaded.get(key);
+      if (!entry || entry.signature !== signature) {
         log('loading', key, 'port', port);
-        mod = loadSourceModule(indexFile);
-        loaded.set(key, mod);
+        try { delete require.cache[require.resolve(indexFile)]; } catch (e) {}
+        const mod = loadSourceModule(indexFile);
+        entry = { mod: mod, signature: signature };
+        loaded.set(key, entry);
       }
+      const mod = entry.mod;
       if (!mod || typeof mod.start !== 'function') throw new Error('source has no start()');
       log('calling start', key);
       // 部分第三方 CatPaw bundle（如路遥）在 start(config) 里读取 config.catpaw，
@@ -676,8 +697,10 @@ final class CatSourceNodeRuntime {
         const websiteOK = await probePath(port, '/website');
         if (!websiteOK && (await probePath(port, '/homepage'))) page = '/homepage';
       }
-      current = { key: key, mod: mod, port: port, page: page };
-      log('started', key, 'port', port, 'page', page);
+      const started = { key: key, mod: mod, port: port, page: page, signature: signature };
+      active.set(key, started);
+      current = started;
+      log('started', key, 'port', port, 'page', page, 'active', active.size);
       return { ok: true, port: port, page: page };
     }
 

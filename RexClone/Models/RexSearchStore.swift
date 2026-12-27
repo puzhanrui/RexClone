@@ -370,6 +370,7 @@ final class RexSearchStore: ObservableObject {
             guard let self = self, self.activeQuery == q else { return }
 
             let throttle = PartialThrottle()
+            let catThrottle = PartialThrottle()
             var doubanCount = 0
             var catCount = 0
             var moduleCount = 0
@@ -384,7 +385,15 @@ final class RexSearchStore: ObservableObject {
                 }
                 if catActive {
                     group.addTask {
-                        let cats = await CatSourceService.shared.search(q)
+                        let cats = await CatSourceService.shared.search(q) { partial in
+                            guard catThrottle.shouldEmit() else { return }
+                            Task { @MainActor [weak self] in
+                                guard let self = self, self.activeQuery == q, !Task.isCancelled else { return }
+                                // 只增不减：避免比最终结果更早的旧快照覆盖掉更新后的列表
+                                guard partial.count >= self.catHits.count else { return }
+                                self.catHits = partial
+                            }
+                        }
                         return .cat(cats)
                     }
                 }
