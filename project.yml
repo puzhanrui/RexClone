@@ -29,8 +29,8 @@ targets:
       properties:
         CFBundleDisplayName: RexClone
         CFBundleName: RexClone
-        CFBundleShortVersionString: "2.88"
-        CFBundleVersion: "106"
+        CFBundleShortVersionString: "2.89"
+        CFBundleVersion: "107"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: 用于在本机运行猫源配置服务（仅 127.0.0.1 本地通信）

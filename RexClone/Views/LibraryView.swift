@@ -39,7 +39,7 @@ struct LibraryView: View {
         }
     }
 
-    /// 猫源分区：标题旁带折叠按钮，折叠后收拢为一行横向小卡片；展开态支持长按拖动换位。
+    /// 猫源分区：标题旁带折叠按钮，折叠后只保留第一行大卡片向上收拢（与模块一致）；展开态支持长按拖动换位。
     private var resourcesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 4) {
@@ -49,7 +49,7 @@ struct LibraryView: View {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) { resourcesCollapsed.toggle() }
                 } label: {
-                    Image(systemName: resourcesCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                    Image(systemName: resourcesCollapsed ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(RexTheme.textPrimary.opacity(0.82))
                         .frame(width: 30, height: 30)
@@ -81,28 +81,7 @@ struct LibraryView: View {
             }
             .padding(.top, 4)
 
-            if resourcesCollapsed {
-                // 收拢：横向滚动小卡片（折叠样式保持不变）
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 10) {
-                        ForEach(visibleResources) { resource in
-                            if resource.kind == .catSource {
-                                Button {
-                                    router.push(.catSourceDetail(resource))
-                                } label: {
-                                    compactResourceChip(resource)
-                                }
-                                .buttonStyle(RexPressStyle())
-                            } else {
-                                compactResourceChip(resource)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 2)
-                }
-                .padding(.horizontal, -18)
-            } else if visibleResources.isEmpty {
+            if visibleResources.isEmpty {
                 Text("当前分组已全部关闭，可在「管理」中重新打开")
                     .font(.rex(12, .regular))
                     .foregroundColor(RexTheme.textTertiary)
@@ -110,72 +89,56 @@ struct LibraryView: View {
                     .padding(.vertical, 12)
             } else {
                 VStack(spacing: 12) {
-                    // 猫源：与模块同规格的两列方块卡（方案 B），保留长按拖动换位
+                    // 猫源：与模块同规格的两列方块卡（方案 B），保留长按拖动换位；
+                    // 收拢时只保留第一行（前 2 个），其余卡片淡出向上收拢，与模块折叠方式一致。
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        ForEach(visibleResources.filter { $0.kind == .catSource }) { resource in
-                            Button {
-                                router.push(.catSourceDetail(resource))
-                            } label: {
-                                catSourceCard(resource)
-                            }
-                            .buttonStyle(RexPressStyle())
-                            .onDrag {
-                                draggingResource = resource
-                                return NSItemProvider(object: resource.id.uuidString as NSString)
-                            }
-                            .onDrop(of: [UTType.text], delegate: ResourceReorderDropDelegate(
-                                item: resource,
-                                dragging: $draggingResource
-                            ) { source, target in
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    resourceStore.move(source, to: target)
+                        ForEach(Array(visibleResources.filter { $0.kind == .catSource }.enumerated()), id: \.element.id) { index, resource in
+                            if !resourcesCollapsed || index < 2 {
+                                Button {
+                                    router.push(.catSourceDetail(resource))
+                                } label: {
+                                    catSourceCard(resource)
                                 }
-                            })
+                                .buttonStyle(RexPressStyle())
+                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                                .onDrag {
+                                    draggingResource = resource
+                                    return NSItemProvider(object: resource.id.uuidString as NSString)
+                                }
+                                .onDrop(of: [UTType.text], delegate: ResourceReorderDropDelegate(
+                                    item: resource,
+                                    dragging: $draggingResource
+                                ) { source, target in
+                                    withAnimation(.easeInOut(duration: 0.18)) {
+                                        resourceStore.move(source, to: target)
+                                    }
+                                })
+                            }
                         }
                     }
 
-                    // 其余已添加资源（网盘 / 媒体服务器等）：保持横条不变
+                    // 其余已添加资源（网盘 / 媒体服务器等）：保持横条不变，折叠时一并收起
                     ForEach(visibleResources.filter { $0.kind != .catSource }) { resource in
-                        resourceRow(resource)
-                            .onDrag {
-                                draggingResource = resource
-                                return NSItemProvider(object: resource.id.uuidString as NSString)
-                            }
-                            .onDrop(of: [UTType.text], delegate: ResourceReorderDropDelegate(
-                                item: resource,
-                                dragging: $draggingResource
-                            ) { source, target in
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    resourceStore.move(source, to: target)
+                        if !resourcesCollapsed {
+                            resourceRow(resource)
+                                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                                .onDrag {
+                                    draggingResource = resource
+                                    return NSItemProvider(object: resource.id.uuidString as NSString)
                                 }
-                            })
+                                .onDrop(of: [UTType.text], delegate: ResourceReorderDropDelegate(
+                                    item: resource,
+                                    dragging: $draggingResource
+                                ) { source, target in
+                                    withAnimation(.easeInOut(duration: 0.18)) {
+                                        resourceStore.move(source, to: target)
+                                    }
+                                })
+                        }
                     }
                 }
             }
         }
-    }
-
-    /// 收拢状态下的资源小卡片（图标 + 名称）。
-    private func compactResourceChip(_ resource: RexResource) -> some View {
-        HStack(spacing: 7) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color(hex: resource.kind.tintHex).opacity(0.16))
-                Image(systemName: resource.kind.symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(Color(hex: resource.kind.tintHex))
-            }
-            .frame(width: 24, height: 24)
-            Text(resource.name)
-                .font(.rex(12.5, .semibold))
-                .foregroundColor(RexTheme.textPrimary)
-                .lineLimit(1)
-        }
-        .padding(.leading, 6)
-        .padding(.trailing, 11)
-        .frame(height: 36)
-        .background(Capsule().fill(RexTheme.surfaceStyle(0.88)))
-        .overlay(Capsule().stroke(RexTheme.hairline(0.45), lineWidth: 0.8))
     }
 
     private var header: some View {
