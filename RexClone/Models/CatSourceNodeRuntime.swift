@@ -130,7 +130,7 @@ final class CatSourceNodeRuntime {
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 let body = String(data: data, encoding: .utf8) ?? ""
                 throw NSError(domain: "CatSourceNode", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "猫源服务启动失败：\(body.prefix(220))"
+                    NSLocalizedDescriptionKey: "猫源服务启动失败：\(body.prefix(400))"
                 ])
             }
             guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -656,7 +656,14 @@ final class CatSourceNodeRuntime {
       }
       if (!mod || typeof mod.start !== 'function') throw new Error('source has no start()');
       log('calling start', key);
-      await mod.start();
+      // 部分第三方 CatPaw bundle（如路遥）在 start(config) 里读取 config.catpaw，
+      // 宿主不传配置会触发 e.config 未定义并无限重试启动，导致 /start 永远挂起。
+      // 传入通用默认配置（与 CatPaw App 宿主约定兼容），不影响忽略参数的源。
+      const startConfig = { catpaw: { list: [] } };
+      await Promise.race([
+        Promise.resolve(mod.start(startConfig)),
+        new Promise(function (_, reject) { setTimeout(function () { reject(new Error('source start() timed out')); }, 30000); })
+      ]);
       await waitPort(port, 90000);
       // 默认入口：先按 bundle 特征判定（豆儿 / 彩豆这类选项页走 /homepage），
       // 再对未知第三方源做实际 HTTP 探测兜底，避免绑定某个特定 bundle 的标识字符串。
@@ -696,8 +703,14 @@ final class CatSourceNodeRuntime {
         if (u.pathname === '/status') return reply(200, { ok: true, key: current.key, port: current.port, page: current.page });
         reply(404, { ok: false, error: 'not found' });
       } catch (e) {
+        const msg = String(e && e.message || e);
+        let tail = '';
+        try {
+          const lines = fs.readFileSync(path.join(root, 'node.log'), 'utf8').trim().split('\n');
+          tail = lines.slice(-8).join(' | ');
+        } catch (ignored) {}
         log('control error', e && e.stack || e);
-        reply(500, { ok: false, error: String(e && e.message || e) });
+        reply(500, { ok: false, error: tail ? (msg + ' · ' + tail.slice(-600)) : msg });
       }
     });
     control.listen(0, '127.0.0.1', function () {
