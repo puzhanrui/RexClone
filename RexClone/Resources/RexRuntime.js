@@ -821,6 +821,16 @@
     try { return JSON.parse(text); } catch (e) { return fallback; }
   }
 
+  function hasHeader(headers, name) {
+    if (!headers || typeof headers !== 'object') return false;
+    if (typeof headers.toObject === 'function') headers = headers.toObject();
+    var target = String(name).toLowerCase();
+    for (var k in headers) {
+      if (Object.prototype.hasOwnProperty.call(headers, k) && String(k).toLowerCase() === target) return true;
+    }
+    return false;
+  }
+
   function httpRequest(opts) {
     opts = opts || {};
     var url = String(opts.url || '');
@@ -828,8 +838,21 @@
     var headers = opts.headers || {};
     var body = opts.data;
     if (body === undefined || body === null) body = opts.body;
+    var jsonBody = false;
     if (body !== undefined && body !== null && typeof body === 'object' && !(body instanceof Uint8Array)) {
-      try { body = JSON.stringify(body); } catch (e) { body = String(body); }
+      try { body = JSON.stringify(body); jsonBody = true; } catch (e) { body = String(body); }
+    }
+    // 对象 body 被序列化成 JSON 后自动补 Content-Type，避免站点按表单解析导致「请求格式有误」
+    if (jsonBody && !hasHeader(headers, 'content-type')) {
+      var plainHeaders = {};
+      if (headers && typeof headers.toObject === 'function') headers = headers.toObject();
+      if (headers && typeof headers === 'object') {
+        for (var hk in headers) {
+          if (Object.prototype.hasOwnProperty.call(headers, hk)) plainHeaders[hk] = headers[hk];
+        }
+      }
+      plainHeaders['Content-Type'] = 'application/json';
+      headers = plainHeaders;
     }
     if (opts.params && typeof opts.params === 'object') {
       var qs = [];

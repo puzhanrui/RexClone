@@ -42,6 +42,7 @@ final class RexSubscriptionStore: ObservableObject {
         case badURL
         case http(Int)
         case invalidSubscription
+        case unsupportedEncryption
         case emptySource
 
         var errorDescription: String? {
@@ -49,6 +50,7 @@ final class RexSubscriptionStore: ObservableObject {
             case .badURL: return "订阅地址无效"
             case .http(let code): return "订阅源返回 HTTP \(code)"
             case .invalidSubscription: return "订阅内容格式不正确"
+            case .unsupportedEncryption: return "该模块已加密，暂不支持"
             case .emptySource: return "模块脚本为空"
             }
         }
@@ -196,12 +198,65 @@ final class RexSubscriptionStore: ObservableObject {
         if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw StoreError.http(http.statusCode)
         }
-        var sub = try JSONDecoder().decode(RexSubscription.self, from: data)
-        sub.url = url
-        sub.updatedAt = Date()
-        if sub.name.isEmpty { sub.name = requestURL.host ?? url }
-        guard !sub.widgets.isEmpty else { throw StoreError.invalidSubscription }
-        return sub
+
+        // 1. 正常订阅 JSON
+        if var sub = try? JSONDecoder().decode(RexSubscription.self, from: data),
+           !sub.widgets.isEmpty {
+            sub.url = url
+            sub.updatedAt = Date()
+            if sub.name.isEmpty { sub.name = requestURL.host ?? url }
+            return sub
+        }
+
+        // 2. 单个明文模块脚本：兼容直接粘贴 /raw 模块地址
+        let text = String(decoding: data, as: UTF8.self)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("REXENC") || trimmed.hasPrefix("FWENC") {
+            throw StoreError.unsupportedEncryption
+        }
+        guard text.contains("WidgetMetadata") else {
+            throw StoreError.invalidSubscription
+        }
+
+        let info = Self.parseRawModuleHeader(text)
+        let title = info.title ?? requestURL.host ?? "模块"
+        return RexSubscription(
+            url: url,
+            name: title,
+            summary: "单模块订阅",
+            icon: info.icon ?? "",
+            widgets: [
+                RexSubscriptionWidget(
+                    id: url,
+                    title: title,
+                    summary: info.summary ?? "",
+                    icon: info.icon ?? "",
+                    url: url
+                )
+            ]
+        )
+    }
+
+    /// 从 /raw 明文模块脚本开头的 WidgetMetadata 对象里读取标题 / 简介 / 图标
+    private static func parseRawModuleHeader(_ text: String) -> (title: String?, summary: String?, icon: String?) {
+        guard let range = text.range(of: "WidgetMetadata") else { return (nil, nil, nil) }
+        let head = String(text[range.lowerBound...].prefix(4000))
+        return (
+            firstString(in: head, key: "title"),
+            firstString(in: head, key: "description"),
+            firstString(in: head, key: "iconurl") ?? firstString(in: head, key: "icon")
+        )
+    }
+
+    private static func firstString(in text: String, key: String) -> String? {
+        let escaped = NSRegularExpression.escapedPattern(for: key)
+        let pattern = "\\b\(escaped)\\s*:\\s*(['\"])([^'\"\\n]+)\\1"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let ns = text as NSString
+        guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              match.numberOfRanges >= 3 else { return nil }
+        let value = ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
 
     // MARK: - 元数据与脚本
