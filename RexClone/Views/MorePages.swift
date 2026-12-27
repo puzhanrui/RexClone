@@ -19,7 +19,7 @@ struct LibraryGroupsView: View {
             case .cloud: symbol = "cloud.fill"
             case .mediaServer: symbol = "play.tv.fill"
             case .music: symbol = "music.note"
-            case .cat: symbol = "cat"
+            case .cat: symbol = "pawprint.fill"
             case .device: symbol = "folder.fill"
             }
             result.append(LibraryGroupEntry(
@@ -32,7 +32,10 @@ struct LibraryGroupsView: View {
                     LibraryGroupItem(
                         key: $0.id.uuidString,
                         title: $0.name,
-                        subtitle: $0.kind == .catSource ? ($0.catStatus == .verified ? "MD5 已校验" : "猫源") : $0.displayAddress
+                        subtitle: $0.kind == .catSource ? ($0.catStatus == .verified ? "MD5 已校验" : "猫源") : $0.displayAddress,
+                        initial: $0.kind == .catSource ? ($0.name.first.map { String($0) } ?? "猫") : nil,
+                        palette: $0.kind == .catSource ? LibraryGroupItem.catPalette($0.address) : nil,
+                        symbol: $0.kind == .catSource ? nil : "square.grid.2x2.fill"
                     )
                 }
             ))
@@ -49,7 +52,14 @@ struct LibraryGroupsView: View {
                 count: ordered.count,
                 names: [],
                 items: ordered.map {
-                    LibraryGroupItem(key: $0.url, title: $0.title, subtitle: $0.summary)
+                    LibraryGroupItem(
+                        key: $0.url,
+                        title: $0.title,
+                        subtitle: $0.summary,
+                        initial: nil,
+                        palette: nil,
+                        symbol: "square.grid.2x2.fill"
+                    )
                 }
             ))
         }
@@ -176,7 +186,26 @@ struct LibraryGroupsView: View {
 
     private func itemRow(_ item: LibraryGroupItem, isLast: Bool) -> some View {
         let visible = store.isItemVisible(item.key)
+        let iconSize: CGFloat = 30
         return HStack(spacing: 10) {
+            if let initial = item.initial, let palette = item.palette {
+                ZStack {
+                    RoundedRectangle(cornerRadius: iconSize * 0.31, style: .continuous)
+                        .fill(LinearGradient(colors: palette, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    Text(initial)
+                        .font(.rex(iconSize * 0.42, .bold))
+                        .foregroundColor(.white)
+                }
+                .frame(width: iconSize, height: iconSize)
+                .opacity(visible ? 1 : 0.55)
+            } else if let symbol = item.symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(RexTheme.accent)
+                    .frame(width: iconSize, height: iconSize)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(RexTheme.accent.opacity(0.14)))
+                    .opacity(visible ? 1 : 0.55)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)
                     .font(.rex(13.5, .medium))
@@ -202,7 +231,7 @@ struct LibraryGroupsView: View {
             .tint(Color(hex: 0x34C759))
         }
         .padding(.vertical, 10)
-        .padding(.leading, 44)
+        .padding(.leading, 4)
         .overlay(alignment: .bottom) {
             if !isLast {
                 Divider()
@@ -228,7 +257,26 @@ private struct LibraryGroupItem: Identifiable {
     let key: String
     let title: String
     let subtitle: String?
+    let initial: String?
+    let palette: [Color]?
+    let symbol: String?
     var id: String { key }
+
+    /// 按地址稳定哈希选一套渐变色板，与资源库猫源卡片保持一致。
+    static func catPalette(_ address: String) -> [Color] {
+        let palettes: [[Color]] = [
+            [Color(hex: 0x8B6CFF), Color(hex: 0x7A5CF0), Color(hex: 0xFF5CA8)],
+            [Color(hex: 0x2C8CFF), Color(hex: 0x5C6BF5), Color(hex: 0x8B5CF0)],
+            [Color(hex: 0x2EC4A6), Color(hex: 0x2E9BE0), Color(hex: 0x4E7BF0)],
+            [Color(hex: 0xFF8A5B), Color(hex: 0xE86A7A), Color(hex: 0xC85CF0)],
+            [Color(hex: 0x5BC98A), Color(hex: 0x29B58C), Color(hex: 0x2E9FB8)]
+        ]
+        var hash: UInt64 = 5381
+        for byte in address.utf8 {
+            hash = ((hash << 5) &+ hash) &+ UInt64(byte)
+        }
+        return palettes[Int(hash % UInt64(palettes.count))]
+    }
 }
 
 // MARK: - Self-hosted subscription

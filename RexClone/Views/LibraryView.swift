@@ -49,7 +49,7 @@ struct LibraryView: View {
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) { resourcesCollapsed.toggle() }
                 } label: {
-                    Image(systemName: resourcesCollapsed ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
+                    Image(systemName: resourcesCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(RexTheme.textPrimary.opacity(0.82))
                         .frame(width: 30, height: 30)
