@@ -153,10 +153,12 @@ final class RexSubscriptionStore: ObservableObject {
     }
 
     @discardableResult
-    func addSubscription(_ raw: String) async throws -> RexSubscription {
+    func addSubscription(_ raw: String, name: String? = nil) async throws -> RexSubscription {
         let url = Self.normalizeURL(raw)
         guard let u = URL(string: url) else { throw StoreError.badURL }
-        let sub = try await fetchSubscription(url: url, requestURL: u)
+        var sub = try await fetchSubscription(url: url, requestURL: u)
+        let customName = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !customName.isEmpty { sub.name = customName }
         if let idx = subscriptions.firstIndex(where: { $0.url == url }) {
             subscriptions[idx] = sub
         } else {

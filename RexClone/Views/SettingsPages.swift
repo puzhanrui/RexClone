@@ -715,20 +715,6 @@ struct DataResourcesView: View {
 
 // MARK: - Modules settings
 
-private struct ModuleSourceItem: Identifiable {
-    var id: String { name }
-    let name: String
-    let description: String
-    let url: String
-    let note: String?
-}
-
-private struct CustomModuleItem: Identifiable, Codable, Equatable {
-    let id: String
-    let name: String
-    let source: String
-}
-
 private struct SwipeToDeleteCard<Content: View>: View {
     let onDelete: () -> Void
     private let content: Content
@@ -780,136 +766,36 @@ private struct SwipeToDeleteCard<Content: View>: View {
     }
 }
 
+/// 设置 → 模块：只保留「模块订阅」与「猫源」两栏。
+/// 顶部一个添加入口，粘贴链接后自动识别类型：猫源写入资源库，其余按订阅 JSON / 单模块解析。
 struct ModulesSettingsView: View {
     @EnvironmentObject private var router: RexRouter
-    @State private var showAddSheet = false
-    @State private var showFileImporter = false
+    @ObservedObject private var subscriptionStore = RexSubscriptionStore.shared
+    @ObservedObject private var resourceStore = RexResourceStore.shared
+
     @State private var moduleURL = ""
+    @State private var moduleName = ""
+    @State private var adding = false
     @State private var toast: String?
-    @State private var customModules: [CustomModuleItem] = []
-    @State private var deletedSourceNames: [String] = []
 
-    private let sources: [ModuleSourceItem] = [
-        ModuleSourceItem(
-            name: "路也迢迢",
-            description: "欢迎加入路也迢迢",
-            url: "https://raw.githubusercontent.com/DarkLessing/catvod/refs/heads/main/rex/Module-Collection/catvod.rex",
-            note: "模块源无法访问，左滑进行管理"
-        ),
-        ModuleSourceItem(
-            name: "MakkaPakka For Rexnow",
-            description: "MakkaPakka's Channel: t.me/MakkaPakkaOvO",
-            url: "https://rex.fwd.ccwu.cc/js/MakkaPakka.js",
-            note: nil
-        ),
-        ModuleSourceItem(
-            name: "Rex 官方模块",
-            description: "Rex 官方维护的推荐模块合集",
-            url: "https://assets.rexnow.tv/scripts/manifest.json",
-            note: nil
-        ),
-        ModuleSourceItem(
-            name: "唐三",
-            description: "猫源 · 唐三",
-            url: "https://9280.kstore.space/ceshi/index.js.md5",
-            note: nil
-        ),
-        ModuleSourceItem(
-            name: "豆儿",
-            description: "猫源 · 豆儿",
-            url: "https://woleigedouer:woleigedouer@catpaw.douer.me/index.js.md5",
-            note: nil
-        ),
-        ModuleSourceItem(
-            name: "彩豆",
-            description: "猫源 · 彩豆",
-            url: "https://raw.githubusercontent.com/fiihxrt/cat/refs/heads/main/index.js.md5",
-            note: nil
-        ),
-        ModuleSourceItem(
-            name: "路遥",
-            description: "猫源 · 路遥",
-            url: "https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/luyett/index.js.md5",
-            note: nil
-        )
-    ]
-
-    private let agreementText = "Rex 将主动审查模块及公开内容，并结合用户举报持续处理安全与内容违规问题。对确认违规恶意的模块及内容，Rex 将采取限制展示、屏蔽或下架等措施。如发现可疑内容，请通过「反馈中心」举报，并提供模块名称、来源及问题说明。添加第三方模块或填写账号信息前，请核实来源；使用服务时应遵守相关法律法规。"
-
-    private var visibleSources: [ModuleSourceItem] {
-        sources.filter { !deletedSourceNames.contains($0.name) }
+    private var catResources: [RexResource] {
+        resourceStore.resources.filter { $0.kind == .catSource }
     }
 
     var body: some View {
         ZStack {
             RexPageBackground()
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    header
-
-                    Button {
-                        router.push(.subscriptions)
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "shippingbox.fill")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundColor(RexTheme.accent)
-                                .frame(width: 36, height: 36)
-                                .background(Circle().fill(RexTheme.accent.opacity(0.12)))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("模块订阅")
-                                    .font(.rex(15.5, .semibold))
-                                    .foregroundColor(RexTheme.textPrimary)
-                                Text("通过订阅地址添加与管理模块")
-                                    .font(.rex(12, .regular))
-                                    .foregroundColor(RexTheme.textSecondary)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(RexTheme.textTertiary)
-                        }
-                        .padding(14)
-                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
-                    }
-                    .buttonStyle(RexPressStyle())
-
-                    RexSettingsSectionTitle(text: "模块源")
-
-                    VStack(spacing: 10) {
-                        ForEach(visibleSources) { source in
-                            SwipeToDeleteCard(onDelete: { deleteSource(source) }) {
-                                sourceCard(source)
-                            }
-                        }
-
-                        ForEach(customModules) { module in
-                            SwipeToDeleteCard(onDelete: { deleteCustom(module) }) {
-                                customRow(module)
-                            }
-                        }
-                    }
-
-                    RexSettingsSectionTitle(text: "首页引用的脚本")
-
-                    RexSettingsGroup {
-                        Button {
-                            showToast("管理未安装模块的首页脚本引用（演示）")
-                        } label: {
-                            RexInfoRow(symbol: "doc.text", title: "管理未安装模块的首页脚本引用", detail: nil)
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    RexSettingsSectionTitle(text: "使用协议")
-
-                    Text(agreementText)
-                        .font(.rex(12, .regular))
-                        .foregroundColor(RexTheme.textSecondary)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 0) {
+                    navBar
+                    addCard
+                    subscriptionSection
+                    catSection
+                    Text("左滑可删除订阅或猫源 · 点按进入对应详情")
+                        .font(.rex(10.5, .regular))
+                        .foregroundColor(RexTheme.textTertiary)
                         .padding(.horizontal, 6)
-
+                        .padding(.top, 10)
                     Spacer(minLength: 60)
                 }
                 .padding(.horizontal, 18)
@@ -920,16 +806,9 @@ struct ModulesSettingsView: View {
                 VStack { Spacer(); RexToast(text: toast).padding(.bottom, 48) }
             }
         }
-        .onAppear { load() }
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.json, .plainText, .data]) { result in
-            handleFile(result)
-        }
-        .sheet(isPresented: $showAddSheet) {
-            addModuleSheet
-        }
     }
 
-    private var header: some View {
+    private var navBar: some View {
         HStack(spacing: 10) {
             Button {
                 router.pop()
@@ -946,304 +825,424 @@ struct ModulesSettingsView: View {
                 .font(.rex(22, .bold))
                 .foregroundColor(RexTheme.textPrimary)
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            Menu {
-                Button {
-                    showAddSheet = true
-                } label: {
-                    Label("通过链接添加", systemImage: "link")
+            Text("\(subscriptionStore.subscriptions.count) 个订阅 · \(catResources.count) 个猫源")
+                .font(.rex(12, .medium))
+                .foregroundColor(RexTheme.textSecondary)
+                .lineLimit(1)
+        }
+    }
+
+    // MARK: - 合并添加
+
+    private var addCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Color.white.opacity(0.20))
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(Color.white.opacity(0.26), lineWidth: 1)
+                    Image(systemName: "link")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.white)
                 }
-                Button {
-                    showFileImporter = true
-                } label: {
-                    Label("添加文件", systemImage: "doc")
+                .frame(width: 34, height: 34)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("添加订阅 / 猫源")
+                        .font(.rex(14.5, .semibold))
+                        .foregroundColor(.white)
+                    Text("一个入口，粘贴链接自动识别类型")
+                        .font(.rex(11, .regular))
+                        .foregroundColor(Color.white.opacity(0.78))
                 }
-            } label: {
-                Image(systemName: "doc.badge.plus")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(RexTheme.surfaceStyle(0.8)))
+                Spacer(minLength: 0)
+            }
+
+            addField(
+                symbol: "link",
+                placeholder: "粘贴订阅地址或猫源链接…",
+                text: $moduleURL,
+                trailing: nil
+            )
+
+            addField(
+                symbol: "textformat",
+                placeholder: "名称（猫源可填，留空自动识别）",
+                text: $moduleName,
+                trailing: AnyView(
+                    Button {
+                        addEntry()
+                    } label: {
+                        HStack(spacing: 4) {
+                            if adding {
+                                ProgressView()
+                                    .progressViewStyle(CircularProgressViewStyle(tint: Color(hex: 0x5B3CE0)))
+                                    .scaleEffect(0.7)
+                                    .frame(width: 12, height: 12)
+                            } else {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                            Text("添加")
+                                .font(.rex(12.5, .semibold))
+                        }
+                        .foregroundColor(Color(hex: 0x5B3CE0))
+                        .padding(.horizontal, 13)
+                        .frame(height: 32)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(adding)
+                )
+            )
+
+            HStack(spacing: 6) {
+                ForEach(["订阅 JSON", "/raw 单模块", "猫源 index.js.md5"], id: \.self) { tag in
+                    Text(tag)
+                        .font(.rex(10.5, .semibold))
+                        .foregroundColor(Color.white.opacity(0.9))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.white.opacity(0.14)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                }
+            }
+        }
+        .padding(14)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(hex: 0x8266F4), Color(hex: 0x6A4BEE), Color(hex: 0x5434D8)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Circle()
+                    .fill(RadialGradient(colors: [Color.white.opacity(0.26), .clear], center: .center, startRadius: 0, endRadius: 86))
+                    .frame(width: 172, height: 172)
+                    .offset(x: 132, y: -76)
+            }
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .shadow(color: Color(hex: 0x684CE8).opacity(0.26), radius: 16, y: 10)
+        .padding(.top, 16)
+    }
+
+    private func addField(symbol: String, placeholder: String, text: Binding<String>, trailing: AnyView?) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color.white.opacity(0.85))
+                .frame(width: 16)
+
+            ZStack(alignment: .leading) {
+                if text.wrappedValue.isEmpty {
+                    Text(placeholder)
+                        .font(.rex(12.5, .medium))
+                        .foregroundColor(Color.white.opacity(0.78))
+                        .lineLimit(1)
+                }
+                TextField("", text: text)
+                    .font(.rex(12.5, .medium))
+                    .foregroundColor(.white)
+                    .tint(.white)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .keyboardType(symbol == "link" ? .URL : .default)
+            }
+
+            if let trailing = trailing {
+                trailing
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, trailing == nil ? 12 : 5)
+        .frame(height: 42)
+        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white.opacity(0.17)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(Color.white.opacity(0.24), lineWidth: 1)
+        )
+    }
+
+    private func addEntry() {
+        let raw = moduleURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let customName = moduleName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, !adding else { return }
+
+        if CatSourceResolver.looksLikeCatSourceURL(raw) {
+            let norm = CatSourceResolver.normalizedAddress(raw)
+            if let existing = resourceStore.resources.first(where: {
+                $0.kind == .catSource && CatSourceResolver.normalizedAddress($0.address) == norm
+            }) {
+                if !customName.isEmpty {
+                    resourceStore.rename(existing, to: customName)
+                }
+                moduleURL = ""
+                moduleName = ""
+                showToast("该猫源已在列表中")
+                return
+            }
+            let last = URL(string: raw)?.lastPathComponent ?? ""
+            let presetName = CatSourceResolver.presets.first(where: { $0.url == raw })?.name
+            let fallback = presetName ?? (last.isEmpty ? "猫源" : "猫源 \(last)")
+            let name = customName.isEmpty ? fallback : customName
+            guard let resource = resourceStore.add(name: name, kind: .catSource, address: raw, catStatus: .unchecked) else {
+                showToast("猫源地址无效")
+                return
+            }
+            moduleURL = ""
+            moduleName = ""
+            showToast("已添加猫源：\(name)，正在校验")
+            Task { @MainActor in
+                let result = await CatSourceResolver.resolve(raw)
+                resourceStore.updateCatCheck(for: resource.id, result: result)
+                switch result.status {
+                case .verified: showToast("猫源校验通过：\(name)")
+                case .mismatch: showToast("猫源校验失败：\(name)")
+                case .unreachable: showToast("猫源无法访问：\(name)")
+                case .unchecked: showToast("已添加猫源：\(name)（未校验）")
+                }
+            }
+            return
+        }
+
+        adding = true
+        Task { @MainActor in
+            defer { adding = false }
+            do {
+                let sub = try await subscriptionStore.addSubscription(raw, name: customName)
+                moduleURL = ""
+                moduleName = ""
+                showToast("已添加订阅：\(sub.name)")
+            } catch {
+                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                showToast("添加失败：\(message)")
             }
         }
     }
 
-    private func sourceRow(_ source: ModuleSourceItem) -> some View {
-        HStack(spacing: 12) {
+    // MARK: - 模块订阅
+
+    private var subscriptionSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionHeader(title: "模块订阅", detail: "\(subscriptionStore.subscriptions.count) 个")
+
+            if subscriptionStore.subscriptions.isEmpty {
+                emptyCard(
+                    symbol: "plus",
+                    title: "还没有添加任何订阅",
+                    subtitle: "在上方粘贴订阅地址或 /raw 模块链接，即可开始使用"
+                )
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(subscriptionStore.subscriptions) { sub in
+                        SwipeToDeleteCard(onDelete: {
+                            subscriptionStore.remove(sub)
+                            showToast("已删除订阅")
+                        }) {
+                            Button {
+                                router.push(.subscriptionDetail(sub.url))
+                            } label: {
+                                subscriptionRow(sub)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func subscriptionRow(_ sub: RexSubscription) -> some View {
+        let enabled = sub.widgets.filter { !subscriptionStore.disabledWidgetIDs.contains($0.url) }.count
+        let allOff = !sub.widgets.isEmpty && enabled == 0
+        return HStack(spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(RexTheme.accent.opacity(0.12))
-                Image(systemName: source.description.contains("猫源") ? "pawprint.fill" : "shippingbox.fill")
-                    .font(.system(size: 15, weight: .semibold))
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(RexTheme.accent.opacity(0.13))
+                Image(systemName: "shippingbox.fill")
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(RexTheme.accent)
             }
             .frame(width: 40, height: 40)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(source.name)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(sub.name.isEmpty ? sub.url : sub.name)
                     .font(.rex(15, .semibold))
                     .foregroundColor(RexTheme.textPrimary)
                     .lineLimit(1)
-                Text(source.description)
-                    .font(.rex(12, .regular))
+                Text("\(sub.widgets.count) 个模块 · 已启用 \(enabled)")
+                    .font(.rex(11.5, .regular))
                     .foregroundColor(RexTheme.textSecondary)
                     .lineLimit(1)
-                Text(maskedURL(source.url))
-                    .font(.rex(10.5, .regular))
-                    .foregroundColor(RexTheme.textTertiary)
-                    .lineLimit(1)
-                if let note = source.note {
-                    Text(note)
-                        .font(.rex(10.5, .medium))
-                        .foregroundColor(Color(hex: 0xE8687A))
-                        .lineLimit(1)
-                }
             }
-            Spacer(minLength: 0)
-            if isCatSource(source) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(RexTheme.textTertiary)
-            }
+            Spacer(minLength: 6)
+
+            badge(text: allOff ? "已停用" : "已启用", color: allOff ? Color(hex: 0x8B8798) : Color(hex: 0x12A87A))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func isCatSource(_ source: ModuleSourceItem) -> Bool {
-        source.description.contains("猫源") || source.url.hasSuffix(".js.md5") || source.url.hasSuffix(".js")
-    }
+    // MARK: - 猫源
 
-    @ViewBuilder
-    private func sourceCard(_ source: ModuleSourceItem) -> some View {
-        if isCatSource(source) {
-            Button {
-                openCatSource(source)
-            } label: {
-                sourceRow(source)
+    private var catSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionHeader(title: "猫源", detail: catResources.isEmpty ? "0 个" : "\(catResources.count) 个 · 与资源库同步")
+
+            if catResources.isEmpty {
+                emptyCard(
+                    symbol: "pawprint.fill",
+                    title: "还没有猫源",
+                    subtitle: "粘贴 index.js.md5 或 index.js 地址，自动归类为猫源"
+                )
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(catResources) { resource in
+                        SwipeToDeleteCard(onDelete: {
+                            resourceStore.remove(resource)
+                            showToast("已删除猫源")
+                        }) {
+                            Button {
+                                router.push(.catSourceDetail(resource))
+                            } label: {
+                                catRow(resource)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
             }
-            .buttonStyle(.plain)
-        } else {
-            sourceRow(source)
         }
     }
 
-    private func openCatSource(_ source: ModuleSourceItem) {
-        let store = RexResourceStore.shared
-        if let existing = store.resources.first(where: { $0.address == source.url }) {
-            router.push(.catSourceDetail(existing))
-        } else {
-            let temp = RexResource(
-                id: UUID(),
-                name: source.name,
-                kind: .catSource,
-                address: source.url,
-                createdAt: Date()
-            )
-            router.push(.catSourceDetail(temp))
-        }
-    }
-
-    private func customRow(_ module: CustomModuleItem) -> some View {
+    private func catRow(_ resource: RexResource) -> some View {
         HStack(spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color(hex: 0x7A5AF8).opacity(0.12))
-                Image(systemName: "doc.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color(hex: 0x7A5AF8))
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(catTileColor(resource.address).opacity(0.14))
+                Image(systemName: "pawprint.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(catTileColor(resource.address))
             }
             .frame(width: 40, height: 40)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(module.name)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(resource.name)
                     .font(.rex(15, .semibold))
                     .foregroundColor(RexTheme.textPrimary)
                     .lineLimit(1)
-                Text("自定义模块")
-                    .font(.rex(12, .regular))
+                Text("猫源 · \(shortAddress(resource.address))")
+                    .font(.rex(11.5, .regular))
                     .foregroundColor(RexTheme.textSecondary)
                     .lineLimit(1)
-                Text(maskedURL(module.source))
-                    .font(.rex(10.5, .regular))
-                    .foregroundColor(RexTheme.textTertiary)
-                    .lineLimit(1)
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 6)
+
+            catStatusBadge(resource.catStatus)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// 只把账号密码替换成圆点，避免 URLComponents 把 "••••" 再 percent-encode 成一大串 %E2%80%A2。
-    private func maskedURL(_ raw: String) -> String {
-        guard let schemeRange = raw.range(of: "://") else { return raw }
-        let rest = raw[schemeRange.upperBound...]
-        if let at = rest.firstIndex(of: "@") {
-            return String(raw[..<schemeRange.upperBound]) + "••••@" + rest[rest.index(after: at)...]
+    @ViewBuilder
+    private func catStatusBadge(_ status: CatSourceStatus?) -> some View {
+        switch status {
+        case .verified:
+            badge(text: "已验证", color: Color(hex: 0x12A87A))
+        case .mismatch:
+            badge(text: "校验失败", color: Color(hex: 0xE8687A))
+        case .unreachable:
+            badge(text: "无法访问", color: Color(hex: 0xE8687A))
+        case .unchecked, .none:
+            badge(text: "未验证", color: Color(hex: 0xD8871A))
         }
-        return raw
     }
 
-    private func deleteSource(_ source: ModuleSourceItem) {
-        deletedSourceNames.append(source.name)
-        persist()
-        showToast("已删除模块源")
+    private func catTileColor(_ address: String) -> Color {
+        let palette: [Color] = [Color(hex: 0xE8687A), Color(hex: 0x2F7BEE), Color(hex: 0x7A5CF0), Color(hex: 0x12A87A)]
+        let sum = address.utf8.reduce(0) { ($0 + Int($1)) % 4 }
+        return palette[sum]
     }
 
-    private func deleteCustom(_ module: CustomModuleItem) {
-        customModules.removeAll { $0.id == module.id }
-        persist()
-        showToast("已删除模块")
-    }
+    // MARK: - 通用
 
-    private func handleFile(_ result: Result<URL, Error>) {
-        guard let url = try? result.get() else { return }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let content = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-        guard !content.isEmpty else {
-            showToast("文件内容为空")
-            return
+    private func sectionHeader(title: String, detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(.rex(13, .semibold))
+                .foregroundColor(RexTheme.textSecondary)
+            Spacer(minLength: 8)
+            Text(detail)
+                .font(.rex(11, .regular))
+                .foregroundColor(RexTheme.textTertiary)
         }
-        let name = url.lastPathComponent
-        customModules.append(CustomModuleItem(id: UUID().uuidString, name: name, source: "本地文件 · \(name)"))
-        persist()
-        showToast("已添加模块")
+        .padding(.horizontal, 6)
+        .padding(.top, 20)
+        .padding(.bottom, 9)
     }
 
-    private func load() {
-        let defaults = UserDefaults.standard
-        if let data = defaults.data(forKey: "rex.modules.custom.v1"),
-           let saved = try? JSONDecoder().decode([CustomModuleItem].self, from: data) {
-            customModules = saved
-        }
-        deletedSourceNames = defaults.stringArray(forKey: "rex.modules.deletedSources.v1") ?? []
-    }
-
-    private func persist() {
-        let defaults = UserDefaults.standard
-        if let data = try? JSONEncoder().encode(customModules) {
-            defaults.set(data, forKey: "rex.modules.custom.v1")
-        }
-        defaults.set(deletedSourceNames, forKey: "rex.modules.deletedSources.v1")
-    }
-
-    private var addModuleSheet: some View {
-        ZStack {
-            RexPageBackground()
-            VStack(alignment: .leading, spacing: 16) {
-                Text("添加模块")
-                    .font(.rex(20, .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.top, 18)
-
-                Text("请输入模块的地址。")
-                    .font(.rex(13, .regular))
-                    .foregroundColor(RexTheme.textSecondary)
-
-                TextField("模块地址", text: $moduleURL)
-                    .font(.rex(14, .medium))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .autocapitalization(.none)
-                    .disableAutocorrection(true)
-                    .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.85)))
-
-                HStack(spacing: 8) {
-                    Text("预置猫源")
-                        .font(.rex(12, .medium))
-                        .foregroundColor(RexTheme.textSecondary)
-                    ForEach(CatSourceResolver.presets) { preset in
-                        Button(preset.name) {
-                            moduleURL = preset.url
-                        }
-                        .font(.rex(12.5, .semibold))
-                        .foregroundColor(RexTheme.accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
-                        .buttonStyle(.plain)
-                    }
-                    Spacer(minLength: 0)
-                }
-
-                HStack(spacing: 12) {
-                    Button {
-                        showAddSheet = false
-                        moduleURL = ""
-                    } label: {
-                        Text("取消")
-                            .font(.rex(15, .semibold))
-                            .foregroundColor(RexTheme.textSecondary)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 46)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.8)))
-                    }
-                    .buttonStyle(RexPressStyle())
-
-                    Button {
-                        let trimmed = moduleURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty else { return }
-                        let last = URL(string: trimmed)?.lastPathComponent ?? ""
-                        let isCat = CatSourceResolver.looksLikeCatSourceURL(trimmed)
-                        let presetName = CatSourceResolver.presets.first(where: { $0.url == trimmed })?.name
-                        let displayName = presetName ?? (isCat ? "猫源 \(last)" : (last.isEmpty ? "自定义模块" : last))
-                        moduleURL = ""
-                        showAddSheet = false
-                        if isCat {
-                            // 猫源统一进入资源库（按地址去重），而不是塞进自定义模块列表
-                            let store = RexResourceStore.shared
-                            let norm = CatSourceResolver.normalizedAddress(trimmed)
-                            let resource = store.resources.first(where: {
-                                $0.kind == .catSource && CatSourceResolver.normalizedAddress($0.address) == norm
-                            }) ?? store.add(name: displayName, kind: .catSource, address: trimmed, catStatus: .unchecked)
-                            showToast("已添加猫源：\(displayName)，正在校验")
-                            Task { @MainActor in
-                                let result = await CatSourceResolver.resolve(trimmed)
-                                if let resource = resource {
-                                    store.updateCatCheck(for: resource.id, result: result)
-                                }
-                                switch result.status {
-                                case .verified: showToast("猫源校验通过：\(displayName)")
-                                case .mismatch: showToast("猫源校验失败：\(displayName)")
-                                case .unreachable: showToast("猫源无法访问：\(displayName)")
-                                case .unchecked: showToast("已添加猫源：\(displayName)（未校验）")
-                                }
-                            }
-                        } else {
-                            customModules.append(CustomModuleItem(
-                                id: UUID().uuidString,
-                                name: displayName,
-                                source: trimmed
-                            ))
-                            persist()
-                            showToast("已添加模块")
-                        }
-                    } label: {
-                        Text("添加")
-                            .font(.rex(15, .semibold))
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 46)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.accent))
-                    }
-                    .buttonStyle(RexPressStyle())
-                }
-
-                Spacer()
+    private func emptyCard(symbol: String, title: String, subtitle: String) -> some View {
+        VStack(spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(RexTheme.accent.opacity(0.11))
+                Image(systemName: symbol)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(RexTheme.accent)
             }
-            .padding(.horizontal, 18)
+            .frame(width: 48, height: 48)
+            .padding(.bottom, 2)
+
+            Text(title)
+                .font(.rex(14.5, .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+            Text(subtitle)
+                .font(.rex(12, .regular))
+                .foregroundColor(RexTheme.textSecondary)
+                .multilineTextAlignment(.center)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 24)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 26)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(RexTheme.surfaceStyle(0.72))
+        )
+    }
+
+    private func badge(text: String, color: Color) -> some View {
+        Text(text)
+            .font(.rex(10, .semibold))
+            .foregroundColor(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(color.opacity(0.13)))
+            .fixedSize()
+    }
+
+    /// 只展示域名 + 路径，避免把地址里的账号密码露出来。
+    private func shortAddress(_ raw: String) -> String {
+        guard let comps = URLComponents(string: raw), let host = comps.host, !host.isEmpty else {
+            return raw
+        }
+        let path = comps.path
+        return path.isEmpty || path == "/" ? host : host + path
     }
 
     private func showToast(_ text: String) {
         withAnimation { toast = text }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
             withAnimation { if toast == text { toast = nil } }
         }
     }

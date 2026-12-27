@@ -353,6 +353,14 @@ final class RexResourceStore: ObservableObject {
         return resource
     }
 
+    func rename(_ resource: RexResource, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let index = resources.firstIndex(where: { $0.id == resource.id }) else { return }
+        resources[index].name = trimmed
+        persist()
+    }
+
     func updateCatCheck(for id: UUID, result: CatSourceCheckResult) {
         guard let index = resources.firstIndex(where: { $0.id == id }) else { return }
         resources[index].resolvedAddress = result.jsURL
