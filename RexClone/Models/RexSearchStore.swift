@@ -339,7 +339,13 @@ final class RexSearchStore: ObservableObject {
         widgetHits = []
         tmdbHits = []
         let started = Date()
-        RexLog.info(.search, "搜索 \"\(q)\" 开始（TMDB \(tmdbEnabled ? "开" : "关") · 豆瓣 \(doubanEnabled ? "开" : "关") · 猫源 \(catEnabled ? "开" : "关") · 模块 \(moduleEnabled ? "开" : "关")）")
+        let resourceStore = RexResourceStore.shared
+        let visibleCatCount = resourceStore.searchableCatSources.count
+        let subStore = RexSubscriptionStore.shared
+        let visibleModuleCount = subStore.allWidgets.filter {
+            subStore.isEnabled($0.widget) && resourceStore.isModuleVisible($0.widget.url)
+        }.count
+        RexLog.info(.search, "搜索 \"\(q)\" 开始（TMDB \(tmdbEnabled ? "开" : "关") · 豆瓣 \(doubanEnabled ? "开" : "关") · 猫源 \(catEnabled ? "开" : "关") · 模块 \(moduleEnabled ? "开" : "关")；资源库可见 猫源 \(visibleCatCount) · 模块 \(visibleModuleCount)）")
         // 独立任务：离开搜索页（进入详情等）时不会被取消，返回时结果已经就绪
         searchTask = Task { [weak self] in
             guard let self = self, self.activeQuery == q else { return }

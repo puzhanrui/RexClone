@@ -65,6 +65,20 @@ final class RexSubscriptionStore: ObservableObject {
                 self?.load()
             }
         }
+        // 资源库分组 / 单项开关或资源增删变化时清空搜索缓存，保证搜索与资源库联动
+        NotificationCenter.default.addObserver(
+            forName: RexResourceStore.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.clearSearchCache()
+            }
+        }
+    }
+
+    func clearSearchCache() {
+        searchCache.removeAll()
     }
 
     // MARK: - 查询
@@ -380,7 +394,12 @@ final class RexSubscriptionStore: ObservableObject {
     ) async -> [RexWidgetSearchHit] {
         let started = Date()
         let deadline = started.addingTimeInterval(totalLimit)
-        let enabled = allWidgets.filter { isEnabled($0.widget) }
+        // 与资源库「模块」分组开关、单项开关完全联动：
+        // 资源库里关闭的模块（整组或单个）不参与搜索
+        let resourceStore = RexResourceStore.shared
+        let enabled = allWidgets.filter {
+            isEnabled($0.widget) && resourceStore.isModuleVisible($0.widget.url)
+        }
         let ordered = enabled.enumerated().sorted { a, b in
             let pa = searchPriority(a.element.widget)
             let pb = searchPriority(b.element.widget)

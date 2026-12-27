@@ -281,6 +281,8 @@ struct RexResource: Identifiable, Codable, Equatable {
 
 final class RexResourceStore: ObservableObject {
     static let shared = RexResourceStore()
+    /// 资源库内容或显隐开关变化时发出，搜索层据此清空缓存并重新联动
+    static let didChangeNotification = Notification.Name("RexResourceStoreDidChange")
 
     @Published private(set) var resources: [RexResource] = []
     /// 用户在「资源库分组」里关闭的分组（存 RexResourceCategory.rawValue 或 "模块"）
@@ -374,6 +376,21 @@ final class RexResourceStore: ObservableObject {
         persist()
     }
 
+    /// 搜索页可见的猫源：与资源库「猫源」分组开关、单项开关完全联动。
+    /// 新增任意猫源后无需单独适配，只要资源库里可见就会自动参与搜索。
+    var searchableCatSources: [RexResource] {
+        resources.filter { resource in
+            resource.kind == .catSource &&
+            isGroupVisible(resource.kind.category.rawValue) &&
+            isItemVisible(resource.id.uuidString)
+        }
+    }
+
+    /// 模块是否在资源库里可见（供模块搜索按 URL 过滤）
+    func isModuleVisible(_ url: String) -> Bool {
+        isGroupVisible("模块") && isItemVisible(url)
+    }
+
     /// 分组显隐开关（key 为 RexResourceCategory.rawValue 或 "模块"）
     func isGroupVisible(_ key: String) -> Bool {
         !hiddenGroupKeys.contains(key)
@@ -404,10 +421,16 @@ final class RexResourceStore: ObservableObject {
 
     private func persistHiddenGroups() {
         UserDefaults.standard.set(Array(hiddenGroupKeys), forKey: hiddenGroupsKey)
+        notifyChanged()
     }
 
     private func persistHiddenItems() {
         UserDefaults.standard.set(Array(hiddenItemKeys), forKey: hiddenItemsKey)
+        notifyChanged()
+    }
+
+    private func notifyChanged() {
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
     private func load() {
@@ -422,10 +445,12 @@ final class RexResourceStore: ObservableObject {
         resources = saved
         hiddenGroupKeys = Set(UserDefaults.standard.stringArray(forKey: hiddenGroupsKey) ?? [])
         hiddenItemKeys = Set(UserDefaults.standard.stringArray(forKey: hiddenItemsKey) ?? [])
+        notifyChanged()
     }
 
     private func persist() {
         guard let data = try? JSONEncoder().encode(resources) else { return }
         UserDefaults.standard.set(data, forKey: storageKey)
+        notifyChanged()
     }
 }

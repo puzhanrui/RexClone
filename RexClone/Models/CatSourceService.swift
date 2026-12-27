@@ -43,6 +43,24 @@ final class CatSourceService {
     private var searchCache: [String: (hits: [CatSourceHit], at: Date)] = [:]
     private let lock = NSLock()
     private let searchCacheTTL: TimeInterval = 180
+    private var changeObserver: NSObjectProtocol?
+
+    private init() {
+        changeObserver = NotificationCenter.default.addObserver(
+            forName: RexResourceStore.didChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.clearSearchCache()
+        }
+    }
+
+    /// 资源库增删或开关变化后清空搜索缓存，保证搜索与资源库实时联动
+    func clearSearchCache() {
+        lock.lock()
+        searchCache.removeAll()
+        lock.unlock()
+    }
 
     private static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
@@ -118,7 +136,7 @@ final class CatSourceService {
             guard !u.contains("example.com") else { continue }
             if seen.insert(u).inserted { out.append(u) }
         }
-        return Array(out.prefix(8))
+        return Array(out.prefix(24))
     }
 
     func endpoints(for resource: RexResource) async -> [String] {
@@ -306,13 +324,31 @@ final class CatSourceService {
         }
         lock.unlock()
         let started = Date()
+        // 与资源库「猫源」分组开关、单项开关完全联动：
+        // 新增任意猫源无需单独适配，只要资源库里可见就自动参与搜索
         let cats: [RexResource] = await MainActor.run {
-            RexResourceStore.shared.resources.filter { $0.kind == .catSource }
+            RexResourceStore.shared.searchableCatSources
         }
         guard !cats.isEmpty else { return [] }
         var hits: [CatSourceHit] = []
         for resource in cats {
             if Task.isCancelled { break }
+            let sourceStarted = Date()
+            // 优先走通用的 MacCMS 采集接口并发探测：
+            // 唐三 / 豆儿 / 彩豆 / 路遥及任意同类 CatPaw bundle 都从这里命中
+            let eps = await endpoints(for: resource)
+            if !eps.isEmpty {
+                let lists = await fetchListsConcurrently(endpoints: eps, query: q)
+                var sourceCount = 0
+                for (endpoint, list) in lists {
+                    hits.append(contentsOf: list.map { makeHit($0, sourceName: resource.name, endpoint: endpoint) })
+                    sourceCount += list.count
+                }
+                let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
+                RexLog.info(.cat, "猫源搜索 \"\(q)\" [\(resource.name)]: \(sourceCount) 条 · \(eps.count) 个采集接口 · \(ms)ms")
+                continue
+            }
+            // 没有内嵌 MacCMS 接口时，兜底尝试 TVBox / CatVod JS 爬虫
             if Self.macCMSBase(from: resource.address) == nil,
                let text = await jsSource(for: resource),
                Self.looksLikeCatVodJS(text),
@@ -320,14 +356,12 @@ final class CatSourceService {
                !list.isEmpty {
                 let endpoint = "catvod:" + resource.address
                 hits.append(contentsOf: list.map { makeHit($0, sourceName: resource.name, endpoint: endpoint) })
+                let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
+                RexLog.info(.cat, "猫源搜索 \"\(q)\" [\(resource.name)]: \(list.count) 条 · CatVod JS · \(ms)ms")
                 continue
             }
-            // 网页版猫源 bundle（唐三 / 豆儿）：脚本里没有 TVBox 爬虫入口，改为提取内嵌的 MacCMS 采集接口
-            let eps = await endpoints(for: resource)
-            for endpoint in eps {
-                guard let list = await fetchList(endpoint: endpoint, query: q) else { continue }
-                hits.append(contentsOf: list.map { makeHit($0, sourceName: resource.name, endpoint: endpoint) })
-            }
+            let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
+            RexLog.warn(.cat, "猫源搜索 \"\(q)\" [\(resource.name)]: 未提取到可用采集接口 (\(ms)ms)")
         }
         var seen = Set<String>()
         var unique: [CatSourceHit] = []
@@ -386,7 +420,27 @@ final class CatSourceService {
         return count
     }
 
-    private func fetchList(endpoint: String, query: String) async -> [[String: Any]]? {
+    /// 并发探测同一猫源的多个采集接口，任一接口超时不影响其他接口
+    private func fetchListsConcurrently(endpoints: [String], query: String) async -> [(String, [[String: Any]])] {
+        let results: [(String, [[String: Any]])] = await withTaskGroup(of: (String, [[String: Any]])?.self) { group in
+            for endpoint in endpoints {
+                if Task.isCancelled { break }
+                group.addTask {
+                    guard let list = await self.fetchList(endpoint: endpoint, query: query, timeout: 8), !list.isEmpty else {
+                        return nil
+                    }
+                    return (endpoint, list)
+                }
+            }
+            var results: [(String, [[String: Any]])] = []
+            for await item in group {
+                if let item { results.append(item) }
+            }
+            return results
+        }
+    }
+
+    private func fetchList(endpoint: String, query: String, timeout: TimeInterval = 12) async -> [[String: Any]]? {
         var comps = URLComponents(string: endpoint)
         var items = comps?.queryItems ?? []
         items.append(contentsOf: [
@@ -394,7 +448,7 @@ final class CatSourceService {
             URLQueryItem(name: "wd", value: query)
         ])
         comps?.queryItems = items
-        guard let url = comps?.url, let data = try? await Self.fetch(url, auth: nil, timeout: 12) else { return nil }
+        guard let url = comps?.url, let data = try? await Self.fetch(url, auth: nil, timeout: timeout) else { return nil }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             RexLog.warn(.cat, "MacCMS 响应非 JSON: \(comps?.host ?? endpoint)")
             return nil
