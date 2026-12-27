@@ -840,14 +840,18 @@ struct SearchView: View {
         }
     }
 
-    private var visibleCatHits: [CatSourceHit] {
-        let all = store.catHits
-        if isExpanded("cat") || all.count <= 6 { return all }
-        return Array(all.prefix(6))
+    /// 猫源结果按来源分区展示：每个来源独立一组，流式结果只往对应分组追加，不再整表重排
+    private var catDisplayGroups: [CatSourceHitGroup] {
+        if !store.catGroups.isEmpty { return store.catGroups }
+        guard !store.catHits.isEmpty else { return [] }
+        return [CatSourceHitGroup(sourceName: "猫源", hits: Array(store.catHits.prefix(80)))]
     }
 
     private var catSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let groups = catDisplayGroups
+        let expanded = isExpanded("cat")
+        let collapsedPerSource = 3
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 6) {
                 Text("猫源")
                     .font(.system(size: 19, weight: .bold))
@@ -859,21 +863,36 @@ struct SearchView: View {
             }
             .padding(.horizontal, 18)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(visibleCatHits) { hit in
-                        Button {
-                            openDetail(title: hit.title, seed: RexDetailSeed(cat: hit))
-                        } label: {
-                            CatSourceCard(hit: hit)
+            ForEach(groups) { group in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Text(group.sourceName)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(RexTheme.textSecondary)
+                        Text("\(group.hits.count)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(RexTheme.textTertiary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 18)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 14) {
+                            ForEach(expanded ? group.hits : Array(group.hits.prefix(collapsedPerSource))) { hit in
+                                Button {
+                                    openDetail(title: hit.title, seed: RexDetailSeed(cat: hit))
+                                } label: {
+                                    CatSourceCard(hit: hit)
+                                }
+                                .buttonStyle(RexPressStyle())
+                            }
                         }
-                        .buttonStyle(RexPressStyle())
+                        .padding(.horizontal, 18)
                     }
                 }
-                .padding(.horizontal, 18)
             }
 
-            if store.catHits.count > 6 {
+            if groups.contains(where: { $0.hits.count > collapsedPerSource }) {
                 expandButton("cat", total: store.catHits.count)
             }
         }

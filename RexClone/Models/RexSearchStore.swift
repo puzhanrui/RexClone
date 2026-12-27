@@ -207,6 +207,8 @@ final class RexSearchStore: ObservableObject {
     @Published var query: String = ""
     @Published private(set) var remoteHits: [DoubanHit] = []
     @Published private(set) var catHits: [CatSourceHit] = []
+    /// 猫源结果按来源分组：搜索过程中按来源增量追加，界面按分组渲染，不再整表重排
+    @Published private(set) var catGroups: [CatSourceHitGroup] = []
     @Published private(set) var widgetHits: [RexWidgetSearchHit] = []
     /// TMDB 搜索结果（仅在配置了 TMDB API 后出现）
     @Published private(set) var tmdbHits: [RexTMDBItem] = []
@@ -301,6 +303,7 @@ final class RexSearchStore: ObservableObject {
         activeQuery = nil
         remoteHits = []
         catHits = []
+        catGroups = []
         widgetHits = []
         tmdbHits = []
         isSearching = false
@@ -334,6 +337,31 @@ final class RexSearchStore: ObservableObject {
         }
     }
 
+    /// 搜索过程中应用按来源分组的增量快照
+    private func applyCatGroups(_ groups: [CatSourceHitGroup]) {
+        catGroups = groups
+        catHits = groups.flatMap(\.hits)
+    }
+
+    /// 搜索结束：用最终排序结果更新分组（保持来源首次出现顺序，组内为最终排序）
+    private func applyCatFinal(_ hits: [CatSourceHit]) {
+        var buckets: [String: [CatSourceHit]] = [:]
+        var order: [String] = []
+        for hit in hits {
+            if buckets[hit.sourceName] == nil { order.append(hit.sourceName) }
+            buckets[hit.sourceName, default: []].append(hit)
+        }
+        // 沿用流式阶段的来源顺序，最终新增的来源追加在后面
+        var mergedOrder = catGroups.map(\.sourceName).filter { buckets[$0] != nil }
+        for name in order where !mergedOrder.contains(name) { mergedOrder.append(name) }
+        let groups = mergedOrder.compactMap { name -> CatSourceHitGroup? in
+            guard let list = buckets[name], !list.isEmpty else { return nil }
+            return CatSourceHitGroup(sourceName: name, hits: Array(list.prefix(80)))
+        }
+        catGroups = groups
+        catHits = hits
+    }
+
     private func start(_ q: String) {
         searchTask?.cancel()
         debounceTask?.cancel()
@@ -348,6 +376,7 @@ final class RexSearchStore: ObservableObject {
         searchError = nil
         remoteHits = []
         catHits = []
+        catGroups = []
         widgetHits = []
         tmdbHits = []
         let started = Date()
@@ -370,7 +399,6 @@ final class RexSearchStore: ObservableObject {
             guard let self = self, self.activeQuery == q else { return }
 
             let throttle = PartialThrottle()
-            let catThrottle = PartialThrottle()
             var doubanCount = 0
             var catCount = 0
             var moduleCount = 0
@@ -385,13 +413,14 @@ final class RexSearchStore: ObservableObject {
                 }
                 if catActive {
                     group.addTask {
-                        let cats = await CatSourceService.shared.search(q) { partial in
-                            guard catThrottle.shouldEmit() else { return }
+                        let cats = await CatSourceService.shared.search(q) { partialGroups in
+                            // 聚合器已按 1 秒节流推送分组快照，这里直接落到主线程，不再额外节流
                             Task { @MainActor [weak self] in
-                                guard let self = self, self.activeQuery == q, !Task.isCancelled else { return }
+                                guard let self = self, self.activeQuery == q, self.isSearchingCat, !Task.isCancelled else { return }
                                 // 只增不减：避免比最终结果更早的旧快照覆盖掉更新后的列表
-                                guard partial.count >= self.catHits.count else { return }
-                                self.catHits = partial
+                                let count = partialGroups.reduce(0) { $0 + $1.hits.count }
+                                guard count >= self.catHits.count else { return }
+                                self.applyCatGroups(partialGroups)
                             }
                         }
                         return .cat(cats)
@@ -432,7 +461,7 @@ final class RexSearchStore: ObservableObject {
                     case .cat(let cats):
                         catPending = false
                         catCount = cats.count
-                        self.catHits = cats
+                        self.applyCatFinal(cats)
                         self.isSearchingCat = false
                         if !doubanPending { self.isSearching = false }
                         RexLog.info(.search, "搜索 \"\(q)\" 猫源: \(catCount) 条 · \(elapsed)ms")

@@ -193,39 +193,38 @@ enum CatSourceEpisodePlayResult {
     case failed(String)
 }
 
-/// 简易异步并发闸门：限制单个猫源同时发往内嵌 Node 服务的请求数，避免目录递归展开打爆源服务。
-private final class CatPlayAsyncGate: @unchecked Sendable {
+/// 简易异步并发闸门：限制同时发往猫源服务 / 采集接口的请求数，避免多源并发时打爆源服务或抢占 CPU。
+final class CatPlayAsyncGate: @unchecked Sendable {
+    /// 搜索页：所有猫源的 MacCMS 采集接口共享的全局并发上限，避免 4 个源瞬间发出近百个请求抢占 CPU
+    static let catMacCMS = CatPlayAsyncGate(limit: 12)
+    /// 详情页：所有猫源发往内嵌 Node 服务的请求共享的全局并发上限
+    static let catNode = CatPlayAsyncGate(limit: 12)
+
     private let lock = NSLock()
     private let limit: Int
     private var active = 0
-    private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init(limit: Int) { self.limit = limit }
 
-    func acquire() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+    /// 拿到名额返回 true；任务被取消时立刻返回 false（不会让取消后的请求继续发出，也不会卡住超时收尾）
+    func acquire() async -> Bool {
+        while true {
+            if Task.isCancelled { return false }
             lock.lock()
             if active < limit {
                 active += 1
                 lock.unlock()
-                continuation.resume()
-            } else {
-                waiters.append(continuation)
-                lock.unlock()
+                return true
             }
+            lock.unlock()
+            try? await Task.sleep(nanoseconds: 20_000_000)
         }
     }
 
     func release() {
         lock.lock()
-        if waiters.isEmpty {
-            active = max(0, active - 1)
-            lock.unlock()
-        } else {
-            let next = waiters.removeFirst()
-            lock.unlock()
-            next.resume()
-        }
+        active = max(0, active - 1)
+        lock.unlock()
     }
 }
 
@@ -242,7 +241,7 @@ private final class CatPlaySearchCollector: @unchecked Sendable {
     private var lastEmit = Date.distantPast
     private var hasPending = false
 
-    init(perSourceCap: Int, totalCap: Int, minEmitInterval: TimeInterval = 0.7) {
+    init(perSourceCap: Int, totalCap: Int, minEmitInterval: TimeInterval = 1.0) {
         self.perSourceCap = perSourceCap
         self.totalCap = totalCap
         self.minEmitInterval = minEmitInterval
@@ -448,7 +447,7 @@ final class CatSourceResourceService {
     }
 
     private static func gatedJSON(_ gate: CatPlayAsyncGate, url: String, body: [String: Any], timeout: TimeInterval) async -> [String: Any]? {
-        await gate.acquire()
+        guard await gate.acquire() else { return nil }
         defer { gate.release() }
         if Task.isCancelled { return nil }
         return await Self.postJSON(url, body: body, timeout: timeout)
@@ -1048,6 +1047,9 @@ final class CatSourceResourceService {
 
     static func postJSONRaw(_ urlString: String, body: [String: Any], timeout: TimeInterval) async -> (json: [String: Any]?, status: Int, message: String?) {
         guard let url = URL(string: urlString) else { return (nil, -1, "地址无效") }
+        guard await CatPlayAsyncGate.catNode.acquire() else { return (nil, -1, "cancelled") }
+        defer { CatPlayAsyncGate.catNode.release() }
+        if Task.isCancelled { return (nil, -1, "cancelled") }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = timeout

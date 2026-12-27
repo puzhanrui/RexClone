@@ -32,52 +32,87 @@ struct CatSourceHit: Identifiable, Hashable {
     var isCatVodJS: Bool { endpoint.hasPrefix("catvod:") }
 }
 
-/// 猫源搜索（搜索页「猫源」卡片）结果聚合器：多个猫源 / 多个采集接口并发返回时统一去重、排序、节流推送。
+/// 猫源搜索结果的单个来源分组：搜索过程中按到达顺序增量追加（不重排），全部搜完后组内排序一次。
+struct CatSourceHitGroup: Identifiable, Equatable {
+    let sourceName: String
+    let hits: [CatSourceHit]
+    var id: String { sourceName }
+}
+
+/// 猫源搜索（搜索页「猫源」卡片）结果聚合器：多个猫源 / 多个采集接口并发返回时统一去重、按来源分组、节流推送。
 private final class CatSourceSearchAccumulator: @unchecked Sendable {
     private let lock = NSLock()
     private let query: String
     private let minEmitInterval: TimeInterval
-    private var hits: [CatSourceHit] = []
+    /// 界面推送时每个来源最多展示的条数（完整结果仍保留在 fullHits 里，供最终排序与详情页匹配）
+    private let displayCapPerSource: Int
+    private var sourceOrder: [String] = []
+    private var displayBySource: [String: [CatSourceHit]] = [:]
+    private var fullHits: [CatSourceHit] = []
     private var seen = Set<String>()
     private var lastEmit = Date.distantPast
     private var hasPending = false
 
-    init(query: String, minEmitInterval: TimeInterval = 0.6) {
+    init(query: String, displayCapPerSource: Int = 80, minEmitInterval: TimeInterval = 1.0) {
         self.query = query
+        self.displayCapPerSource = displayCapPerSource
         self.minEmitInterval = minEmitInterval
     }
 
-    func add(_ list: [CatSourceHit], emit: ([CatSourceHit]) -> Void) {
+    /// 按来源追加一批结果；不排序，到节流间隔才推送分组快照（回调在锁外发出，避免持锁回调）
+    func add(_ list: [CatSourceHit], sourceName: String, emit: ([CatSourceHitGroup]) -> Void) {
         guard !list.isEmpty else { return }
         lock.lock()
-        defer { lock.unlock() }
         var added = 0
         for hit in list where seen.insert(hit.id).inserted {
-            hits.append(hit)
+            fullHits.append(hit)
             added += 1
+            if displayBySource[sourceName] == nil {
+                displayBySource[sourceName] = []
+                sourceOrder.append(sourceName)
+            }
+            if (displayBySource[sourceName]?.count ?? 0) < displayCapPerSource {
+                displayBySource[sourceName]?.append(hit)
+            }
         }
-        guard added > 0 else { return }
+        guard added > 0 else {
+            lock.unlock()
+            return
+        }
         hasPending = true
+        var snapshot: [CatSourceHitGroup]?
         if Date().timeIntervalSince(lastEmit) >= minEmitInterval {
             lastEmit = Date()
             hasPending = false
-            emit(Self.sorted(hits, query: query))
+            snapshot = Self.groups(order: sourceOrder, bySource: displayBySource)
         }
+        lock.unlock()
+        if let snapshot { emit(snapshot) }
     }
 
-    func flush(emit: ([CatSourceHit]) -> Void) {
+    /// 搜索结束：对每个来源组内按「精确匹配 > 集数多 > 标题」排序一次，推送最终分组，返回排序后的完整结果
+    func finish(emit: ([CatSourceHitGroup]) -> Void) -> [CatSourceHit] {
         lock.lock()
-        defer { lock.unlock() }
-        guard hasPending else { return }
+        let sortedAll = Self.sorted(fullHits, query: query)
+        var sortedBySource: [String: [CatSourceHit]] = [:]
+        for hit in sortedAll {
+            if (sortedBySource[hit.sourceName]?.count ?? 0) < displayCapPerSource {
+                sortedBySource[hit.sourceName, default: []].append(hit)
+            }
+        }
+        let groups = Self.groups(order: sourceOrder, bySource: sortedBySource)
         hasPending = false
         lastEmit = Date()
-        emit(Self.sorted(hits, query: query))
+        lock.unlock()
+        emit(groups)
+        return sortedAll
     }
 
-    func snapshot() -> [CatSourceHit] {
-        lock.lock()
-        defer { lock.unlock() }
-        return Self.sorted(hits, query: query)
+    private static func groups(order: [String], bySource: [String: [CatSourceHit]]) -> [CatSourceHitGroup] {
+        order.compactMap { name in
+            guard let list = bySource[name], !list.isEmpty else { return nil }
+            return CatSourceHitGroup(sourceName: name, hits: list)
+        }
     }
 
     static func sorted(_ unique: [CatSourceHit], query: String) -> [CatSourceHit] {
@@ -89,6 +124,24 @@ private final class CatSourceSearchAccumulator: @unchecked Sendable {
             if a.episodeCount != b.episodeCount { return a.episodeCount > b.episodeCount }
             return a.title < b.title
         }
+    }
+}
+
+/// 搜索总时限标记：线程安全，标记是否因为超时被取消
+private final class CatSearchTimeoutFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+
+    func set() {
+        lock.lock()
+        flag = true
+        lock.unlock()
+    }
+
+    var value: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return flag
     }
 }
 
@@ -147,7 +200,13 @@ final class CatSourceService {
         return s.hasSuffix(".md5") ? String(s.dropLast(4)) : s
     }
 
-    private static func fetch(_ url: URL, auth: String?, timeout: TimeInterval = 25) async throws -> Data {
+    private static func fetch(_ url: URL, auth: String?, timeout: TimeInterval = 25, deadline: Date? = nil) async throws -> Data {
+        // 全局并发上限：多个猫源同时探测几十个采集接口时，避免瞬间发出近百个请求拖慢界面
+        guard await CatPlayAsyncGate.catMacCMS.acquire() else { throw CancellationError() }
+        defer { CatPlayAsyncGate.catMacCMS.release() }
+        guard !Task.isCancelled else { throw CancellationError() }
+        // 排队拿到名额后已过截止时间就直接放弃，避免超时后仍继续发请求
+        if let deadline, Date() >= deadline { throw URLError(.timedOut) }
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.setValue(ua, forHTTPHeaderField: "User-Agent")
@@ -374,7 +433,7 @@ final class CatSourceService {
 
     // MARK: - 搜索 / 详情
 
-    func search(_ query: String, onUpdate: (([CatSourceHit]) -> Void)? = nil) async -> [CatSourceHit] {
+    func search(_ query: String, onUpdate: (([CatSourceHitGroup]) -> Void)? = nil) async -> [CatSourceHit] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
         lock.lock()
@@ -391,22 +450,26 @@ final class CatSourceService {
         }
         guard !cats.isEmpty else { return [] }
         let accumulator = CatSourceSearchAccumulator(query: q)
-        let emit: ([CatSourceHit]) -> Void = { snapshot in onUpdate?(snapshot) }
-        // 每个猫源并发搜索、每个采集接口返回即推：不再等最慢的源 / 接口（唐三固定超时接口）
-        // 拖到二十秒才一起出结果。
+        let emit: ([CatSourceHitGroup]) -> Void = { snapshot in onUpdate?(snapshot) }
+        // 每个猫源并发搜索、每个采集接口返回即推；进程内按来源分组增量追加，不每次重排；
+        // 整次搜索设 12 秒总时限（单请求超时不超过剩余时间），到点用现有结果定稿并组内排序一次，
+        // 避免搜索页长时间停在「猫源仍在搜索」且列表反复刷新。
+        let totalTimeout: TimeInterval = 12
+        let deadline = started.addingTimeInterval(totalTimeout)
         await withTaskGroup(of: Void.self) { group in
             for resource in cats {
-                if Task.isCancelled { break }
+                if Task.isCancelled || Date() >= deadline { break }
                 group.addTask {
-                    await self.searchOneSource(resource: resource, query: q, accumulator: accumulator, emit: emit)
+                    await self.searchOneSource(resource: resource, query: q, accumulator: accumulator, emit: emit, deadline: deadline)
                 }
             }
         }
-        accumulator.flush(emit: emit)
-        let sorted = accumulator.snapshot()
+        let sorted = accumulator.finish(emit: emit)
         let elapsed = Int(Date().timeIntervalSince(started) * 1000)
-        RexLog.info(.cat, "猫源搜索 \"\(q)\": \(sorted.count) 条 · \(cats.count) 个猫源并发 · \(elapsed)ms")
-        if !Task.isCancelled {
+        let timedOut = Date() >= deadline
+        RexLog.info(.cat, "猫源搜索 \"\(q)\": \(sorted.count) 条 · \(cats.count) 个猫源并发 · \(elapsed)ms\(timedOut ? "（到达总时限，已定稿）" : "")")
+        // 超时定稿的结果不完整，不缓存，下一次搜索重新拉
+        if !Task.isCancelled && !timedOut {
             lock.lock()
             searchCache[q] = (sorted, Date())
             lock.unlock()
@@ -419,20 +482,21 @@ final class CatSourceService {
         resource: RexResource,
         query q: String,
         accumulator: CatSourceSearchAccumulator,
-        emit: @escaping ([CatSourceHit]) -> Void
+        emit: @escaping ([CatSourceHitGroup]) -> Void,
+        deadline: Date
     ) async {
-        if Task.isCancelled { return }
+        if Task.isCancelled || Date() >= deadline { return }
         let sourceStarted = Date()
         // 优先走通用的 MacCMS 采集接口并发探测：
         // 唐三 / 豆儿 / 彩豆 / 路遥及任意同类 CatPaw bundle 都从这里命中
         let eps = await endpoints(for: resource)
-        if Task.isCancelled { return }
+        if Task.isCancelled || Date() >= deadline { return }
         if !eps.isEmpty {
             var sourceCount = 0
-            _ = await fetchListsConcurrently(endpoints: eps, query: q) { endpoint, list in
+            _ = await fetchListsConcurrently(endpoints: eps, query: q, deadline: deadline) { endpoint, list in
                 sourceCount += list.count
                 let hits = list.map { self.makeHit($0, sourceName: resource.name, endpoint: endpoint) }
-                accumulator.add(hits, emit: emit)
+                accumulator.add(hits, sourceName: resource.name, emit: emit)
             }
             let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
             RexLog.info(.cat, "猫源搜索 \"\(q)\" [\(resource.name)]: \(sourceCount) 条 · \(eps.count) 个采集接口 · \(ms)ms")
@@ -446,7 +510,7 @@ final class CatSourceService {
            !list.isEmpty {
             let endpoint = "catvod:" + resource.address
             let hits = list.map { self.makeHit($0, sourceName: resource.name, endpoint: endpoint) }
-            accumulator.add(hits, emit: emit)
+            accumulator.add(hits, sourceName: resource.name, emit: emit)
             let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
             RexLog.info(.cat, "猫源搜索 \"\(q)\" [\(resource.name)]: \(list.count) 条 · CatVod JS · \(ms)ms")
             return
@@ -495,13 +559,17 @@ final class CatSourceService {
     private func fetchListsConcurrently(
         endpoints: [String],
         query: String,
+        deadline: Date,
         onResult: ((String, [[String: Any]]) -> Void)? = nil
     ) async -> [(String, [[String: Any]])] {
         let results: [(String, [[String: Any]])] = await withTaskGroup(of: (String, [[String: Any]])?.self) { group in
             for endpoint in endpoints {
-                if Task.isCancelled { break }
+                if Task.isCancelled || Date() >= deadline { break }
                 group.addTask {
-                    guard let list = await self.fetchList(endpoint: endpoint, query: query, timeout: 8), !list.isEmpty else {
+                    let left = deadline.timeIntervalSinceNow
+                    guard left > 0.15 else { return nil }
+                    let timeout = min(8, left)
+                    guard let list = await self.fetchList(endpoint: endpoint, query: query, timeout: timeout, deadline: deadline), !list.isEmpty else {
                         return nil
                     }
                     return (endpoint, list)
@@ -513,13 +581,17 @@ final class CatSourceService {
                     results.append(item)
                     onResult?(item.0, item.1)
                 }
+                if Task.isCancelled || Date() >= deadline {
+                    group.cancelAll()
+                    break
+                }
             }
             return results
         }
         return results
     }
 
-    private func fetchList(endpoint: String, query: String, timeout: TimeInterval = 12) async -> [[String: Any]]? {
+    private func fetchList(endpoint: String, query: String, timeout: TimeInterval = 12, deadline: Date? = nil) async -> [[String: Any]]? {
         var comps = URLComponents(string: endpoint)
         var items = comps?.queryItems ?? []
         items.append(contentsOf: [
@@ -527,7 +599,7 @@ final class CatSourceService {
             URLQueryItem(name: "wd", value: query)
         ])
         comps?.queryItems = items
-        guard let url = comps?.url, let data = try? await Self.fetch(url, auth: nil, timeout: timeout) else { return nil }
+        guard let url = comps?.url, let data = try? await Self.fetch(url, auth: nil, timeout: timeout, deadline: deadline) else { return nil }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             RexLog.warn(.cat, "MacCMS 响应非 JSON: \(comps?.host ?? endpoint)")
             return nil
