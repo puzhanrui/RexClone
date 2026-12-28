@@ -31,25 +31,18 @@ struct MeView: View {
 
                 ScrollView(showsIndicators: false) {
                     let visible = configStore.visibleModules
-                    VStack(spacing: 14) {
+                    VStack(spacing: 12) {
+                        identityCard
+
                         ForEach(Array(visible.enumerated()), id: \.element.id) { index, module in
-                            if shouldSkipInPair(module, at: index, in: visible) {
-                                EmptyView()
-                            } else if isPairedWithWatching(module, at: index, in: visible) {
-                                HStack(alignment: .top, spacing: 12) {
-                                    moduleBlock(module, visibleIndex: index)
-                                    moduleBlock(visible[index + 1], visibleIndex: index + 1)
-                                }
-                            } else {
-                                moduleBlock(module, visibleIndex: index)
-                            }
+                            v1Block(module, visible: visible, index: index)
                         }
 
                         manageModulesButton
                         Spacer(minLength: 112)
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 8)
+                    .padding(.top, 4)
                 }
             }
 
@@ -68,25 +61,13 @@ struct MeView: View {
         }
     }
 
-    // MARK: - 顶栏（环境切换 + 编辑）
+    // MARK: - 顶栏
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            Button {
-                showEnvSheet = true
-            } label: {
-                HStack(spacing: 8) {
-                    RexEnvironmentAvatar(seed: envStore.active.colorSeed, size: 34)
-                    Text(envStore.active.name)
-                        .font(.rex(17, .bold))
-                        .foregroundColor(RexTheme.textPrimary)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(RexTheme.textSecondary)
-                }
-            }
-            .buttonStyle(.plain)
+            Text("我的")
+                .font(.rex(22, .bold))
+                .foregroundColor(RexTheme.textPrimary)
 
             Spacer(minLength: 0)
 
@@ -97,10 +78,12 @@ struct MeView: View {
                 }
             } label: {
                 Text(editing ? "完成" : "编辑")
-                    .font(.rex(14, .semibold))
+                    .font(.rex(13.5, .semibold))
                     .foregroundColor(editing ? RexTheme.accentText : RexTheme.textPrimary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 34)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Capsule().fill(RexTheme.surfaceStyle(0.85)))
+                    .overlay(Capsule().stroke(RexTheme.hairline(0.7), lineWidth: 0.8))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -108,6 +91,113 @@ struct MeView: View {
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .padding(.bottom, 4)
+    }
+
+    // MARK: - 身份总览卡
+
+    private var identityDateText: String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日"
+        let wd = Calendar.current.component(.weekday, from: Date())
+        let names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+        return "\(f.string(from: Date())) · \(names[max(0, min(6, wd - 1))])"
+    }
+
+    private var identityCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                RexEnvironmentAvatar(seed: envStore.active.colorSeed, size: 36)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(envStore.active.name)
+                        .font(.rex(16.5, .bold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .lineLimit(1)
+                    Text(identityDateText)
+                        .font(.rex(10.5, .regular))
+                        .foregroundColor(RexTheme.textSecondary)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    showEnvSheet = true
+                } label: {
+                    Text("切换环境")
+                        .font(.rex(10.5, .semibold))
+                        .foregroundColor(RexTheme.accentText)
+                        .padding(.horizontal, 9)
+                        .frame(height: 24)
+                        .background(Capsule().fill(RexTheme.accent.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 13)
+            .padding(.top, 11)
+            .padding(.bottom, 10)
+
+            RexDivider()
+
+            HStack(spacing: 0) {
+                identityStat(value: dayStats.hoursText, unit: "h", title: "今日观看", showDivider: false) {
+                    router.push(.stats)
+                }
+                identityStat(value: "\(watchingRecords.count)", unit: nil, title: "在看", showDivider: true) {
+                    router.push(.history)
+                }
+                identityStat(value: "\(favoriteItems.count)", unit: nil, title: "收藏", showDivider: true) {
+                    router.push(.favorites)
+                }
+                identityStat(value: "\(watchlistItems.count)", unit: nil, title: "待看", showDivider: true) {
+                    router.push(.watchlist)
+                }
+            }
+            .padding(.vertical, 10)
+        }
+        .background(myCardBackground(0.78))
+        .overlay(myCardStroke(0.92))
+    }
+
+    private func identityStat(value: String, unit: String?, title: String, showDivider: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 1) {
+                    Text(value)
+                        .font(.rexRounded(18, .bold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .lineLimit(1)
+                    if let unit = unit {
+                        Text(unit)
+                            .font(.rex(10.5, .semibold))
+                            .foregroundColor(RexTheme.textSecondary)
+                    }
+                }
+                Text(title)
+                    .font(.rex(10, .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+            }
+            .frame(maxWidth: .infinity)
+            .overlay(
+                Group {
+                    if showDivider {
+                        Rectangle()
+                            .fill(RexTheme.separator)
+                            .frame(width: 1)
+                            .padding(.vertical, 6)
+                    }
+                },
+                alignment: .leading
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func myCardBackground(_ alpha: Double = 0.76) -> some View {
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .fill(RexTheme.surfaceStyle(alpha))
+    }
+
+    private func myCardStroke(_ alpha: Double = 0.92) -> some View {
+        RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .stroke(RexTheme.hairline(alpha), lineWidth: 0.8)
     }
 
     /// 收藏（方块）与在看（方块）并排成一行
@@ -167,32 +257,379 @@ struct MeView: View {
         }
     }
 
+    // MARK: - v1 版式分发（保留模块开关与顺序）
+
+    private let quickKinds: [RexMyModuleKind] = [.watchlist, .favorites, .history, .subscriptions, .downloads, .watching]
+    private let reportKinds: [RexMyModuleKind] = [.monthly, .genre, .trend1, .trend2]
+
     @ViewBuilder
-    private func moduleContent(_ module: RexMyModuleConfig, visibleIndex: Int) -> some View {
+    private func v1Block(_ module: RexMyModuleConfig, visible: [RexMyModuleConfig], index: Int) -> some View {
         switch module.kind {
         case .calendar:
-            calendarModule
+            v1EditWrap(module) { myCalendarCard }
         case .overview:
-            overviewModule
+            EmptyView()
         case .history:
-            historyModule(module)
-        case .watchlist:
-            watchlistModule(module)
-        case .favorites:
-            favoritesModule(module)
-        case .watching:
-            watchingModule(module)
-        case .subscriptions:
-            subscriptionsModule
-        case .downloads:
-            downloadsModule
-        case .monthly:
-            monthlyModule
-        case .genre:
-            genreModule
-        case .trend1, .trend2:
-            trendModule(module)
+            v1EditWrap(module) { myResumeCard }
+        case .watchlist, .favorites, .watching, .subscriptions, .downloads:
+            if visible.firstIndex(where: { quickKinds.contains($0.kind) }) == index {
+                v1EditWrap(module) { myQuickGrid(visible) }
+            } else {
+                EmptyView()
+            }
+        case .monthly, .genre, .trend1, .trend2:
+            if visible.firstIndex(where: { reportKinds.contains($0.kind) }) == index {
+                v1EditWrap(module) { myReportCard }
+            } else {
+                EmptyView()
+            }
         }
+    }
+
+    private func v1EditWrap<Content: View>(_ module: RexMyModuleConfig, @ViewBuilder content: () -> Content) -> some View {
+        ZStack(alignment: .topTrailing) {
+            content()
+            if editing {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        editMenuModule = module
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(RexTheme.surfaceStyle(0.92)))
+                        .overlay(Circle().stroke(RexTheme.hairline(0.7), lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+                .padding(.trailing, 4)
+            }
+        }
+    }
+
+    // MARK: - v1 追剧日历卡
+
+    private var myCalendarCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Text("追剧日历")
+                    .font(.rex(14.5, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Spacer()
+                Button {
+                    router.push(.calendar)
+                } label: {
+                    HStack(spacing: 2) {
+                        Text("完整日历")
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .font(.rex(11, .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 4) {
+                ForEach(Array(calendar.enumerated()), id: \.element.id) { idx, day in
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) { selectedDay = idx }
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text("\(day.dayNumber)")
+                                .font(.rex(14, .bold))
+                            Text(day.weekdayText)
+                                .font(.rex(9.5, .medium))
+                        }
+                        .foregroundColor(idx == selectedDay ? .white : RexTheme.textPrimary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(idx == selectedDay ? Color(hex: 0x7A5CF0) : RexTheme.surface(0.0))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            RexDivider()
+
+            Button {
+                router.push(.calendar)
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "calendar.badge.plus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(RexTheme.accentText)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(RexTheme.accent.opacity(0.12)))
+                    Text("这天没有排播的剧")
+                        .font(.rex(11.5, .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                    Spacer(minLength: 0)
+                    Text("去添加")
+                        .font(.rex(11, .semibold))
+                        .foregroundColor(RexTheme.accentText)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .background(myCardBackground(0.76))
+        .overlay(myCardStroke())
+    }
+
+    // MARK: - v1 继续观看
+
+    private var myResumeCard: some View {
+        Group {
+            if let rec = recentRecords.first {
+                Button {
+                    resume(rec)
+                } label: {
+                    HStack(spacing: 10) {
+                        ZStack(alignment: .bottomLeading) {
+                            recordArt(rec)
+                                .frame(width: 52, height: 70)
+                                .clipped()
+                            LinearGradient(
+                                colors: [Color.black.opacity(0.0), Color.black.opacity(0.55)],
+                                startPoint: .center,
+                                endPoint: .bottom
+                            )
+                            Text(rec.isFinished ? "已看完" : rec.progressText)
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(5)
+                        }
+                        .frame(width: 52, height: 70)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(rec.title)
+                                .font(.rex(13.5, .bold))
+                                .foregroundColor(RexTheme.textPrimary)
+                                .lineLimit(1)
+                            Text(rec.isFinished ? "已看完" : rec.progressText)
+                                .font(.rex(10.5, .regular))
+                                .foregroundColor(RexTheme.textSecondary)
+                                .lineLimit(1)
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(RexTheme.track)
+                                    Capsule().fill(RexTheme.accent)
+                                        .frame(width: max(3, geo.size.width * CGFloat(rec.progress)))
+                                }
+                            }
+                            .frame(height: 3)
+                        }
+
+                        Spacer(minLength: 0)
+
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(RexTheme.accent))
+                    }
+                    .padding(10)
+                    .background(myCardBackground(0.78))
+                    .overlay(myCardStroke())
+                }
+                .buttonStyle(RexPressStyle())
+            } else {
+                Button {
+                    router.tab = .discover
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "play.circle")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(RexTheme.accentText)
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(RexTheme.accent.opacity(0.12)))
+                        Text("还没有观看记录，先去发现找部片吧")
+                            .font(.rex(11.5, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text("去发现")
+                            .font(.rex(11, .semibold))
+                            .foregroundColor(RexTheme.accentText)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(RexTheme.surfaceStyle(0.58))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(RexTheme.hairline(0.8), lineWidth: 0.8)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - v1 我的片单宫格
+
+    private func quickTiles(_ visible: [RexMyModuleConfig]) -> [(symbol: String, tint: Color, title: String, count: Int?, destination: RexRoute)] {
+        var tiles: [(symbol: String, tint: Color, title: String, count: Int?, destination: RexRoute)] = []
+        let has: (RexMyModuleKind) -> Bool = { kind in visible.contains { $0.kind == kind } }
+        if has(.watchlist) {
+            tiles.append(("rectangle.stack", RexTheme.accent, "待看", watchlistItems.count, .watchlist))
+        }
+        if has(.favorites) {
+            tiles.append(("heart.fill", RexTheme.pink, "收藏", favoriteItems.count, .favorites))
+        }
+        if has(.history) {
+            tiles.append(("clock.arrow.circlepath", RexTheme.warningFill, "历史", nil, .history))
+        }
+        if has(.subscriptions) {
+            tiles.append(("bell.fill", Color(hex: 0x4D7BFF), "订阅", subscriptionStore.subscriptions.count, .subscriptions))
+        }
+        if has(.downloads) {
+            tiles.append(("arrow.down.circle.fill", RexTheme.mint, "下载", downloadManager.visibleTasks.count, .downloads))
+        }
+        if has(.watching) {
+            tiles.append(("play.circle.fill", Color(hex: 0x8B93B0), "在看", watchingRecords.count, .history))
+        }
+        return tiles
+    }
+
+    private func myQuickGrid(_ visible: [RexMyModuleConfig]) -> some View {
+        let tiles = quickTiles(visible)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("我的片单")
+                    .font(.rex(14.5, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Spacer()
+                Button {
+                    showManageSheet = true
+                } label: {
+                    Text("管理模块")
+                        .font(.rex(11, .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(Array(tiles.enumerated()), id: \.offset) { _, tile in
+                    Button {
+                        router.push(tile.destination)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Image(systemName: tile.symbol)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 24, height: 24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(tile.tint)
+                                )
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text(tile.title)
+                                    .font(.rex(11.5, .semibold))
+                                    .foregroundColor(RexTheme.textPrimary)
+                                if let count = tile.count {
+                                    Text("\(count)")
+                                        .font(.rex(10.5, .bold))
+                                        .foregroundColor(RexTheme.accentText)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .fill(RexTheme.accent.opacity(0.055))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .stroke(RexTheme.hairline(0.6), lineWidth: 0.6)
+                        )
+                    }
+                    .buttonStyle(RexPressStyle())
+                }
+            }
+        }
+        .padding(12)
+        .background(myCardBackground(0.76))
+        .overlay(myCardStroke())
+    }
+
+    // MARK: - v1 观影小结
+
+    private func weekdayShortLabel(_ date: Date) -> String {
+        let wd = Calendar.current.component(.weekday, from: date)
+        return ["日", "一", "二", "三", "四", "五", "六"][max(0, min(6, wd - 1))]
+    }
+
+    private var myReportCard: some View {
+        let values = last7Seconds()
+        let totalSeconds = values.reduce(0, +)
+        let maxV = max(values.max() ?? 1, 1)
+        let days = last7Days()
+        let stats = Array(genreStats.prefix(4))
+        let totalGenre = max(1, stats.reduce(0) { $0 + $1.count })
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("观影小结")
+                    .font(.rex(14.5, .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Spacer()
+                Text("最近 7 天")
+                    .font(.rex(11, .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+            }
+
+            HStack(alignment: .bottom, spacing: 8) {
+                ForEach(Array(values.enumerated()), id: \.offset) { idx, v in
+                    VStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(totalSeconds < 1
+                                  ? RexTheme.accent.opacity(0.12)
+                                  : (v >= maxV * 0.85 ? RexTheme.accent : RexTheme.accent.opacity(0.35)))
+                            .frame(height: totalSeconds < 1 ? 5 : max(5, 40 * CGFloat(v / maxV)))
+                        Text(weekdayShortLabel(days[idx]))
+                            .font(.rex(9, .medium))
+                            .foregroundColor(RexTheme.textTertiary)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: 54, alignment: .bottom)
+
+            if totalSeconds < 1 {
+                Text("看了一部片子后，这里会出现你的时长与类型分布")
+                    .font(.rex(10.5, .regular))
+                    .foregroundColor(RexTheme.textSecondary)
+            } else if !stats.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(Array(stats.enumerated()), id: \.offset) { _, s in
+                        Text("\(s.name) \(Int(Double(s.count) / Double(totalGenre) * 100))%")
+                            .font(.rex(9.5, .semibold))
+                            .foregroundColor(RexTheme.accentText)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(RexTheme.accent.opacity(0.10)))
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(12)
+        .background(myCardBackground(0.76))
+        .overlay(myCardStroke())
     }
 
     // MARK: - 日历模块
@@ -1169,24 +1606,24 @@ struct MeView: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 13, weight: .semibold))
-                Text("管理模块")
-                    .font(.rex(13.5, .semibold))
+                    .font(.system(size: 12, weight: .semibold))
+                Text("管理模块 · 排序与显示")
+                    .font(.rex(11.5, .semibold))
             }
-            .foregroundColor(RexTheme.textPrimary)
-            .padding(.horizontal, 18)
-            .frame(height: 38)
+            .foregroundColor(RexTheme.textSecondary)
+            .padding(.horizontal, 15)
+            .frame(height: 30)
             .background(
                 Capsule()
-                    .fill(RexTheme.surfaceStyle(0.85))
+                    .fill(RexTheme.surfaceStyle(0.70))
             )
             .overlay(
                 Capsule()
-                    .stroke(RexTheme.hairline(0.7), lineWidth: 0.8)
+                    .stroke(RexTheme.hairline(0.9), lineWidth: 0.8)
             )
         }
         .buttonStyle(RexPressStyle())
-        .padding(.top, 6)
+        .padding(.top, 10)
     }
 
     // MARK: - 编辑菜单（样式 / 位置 / 隐藏）
