@@ -690,11 +690,6 @@ struct DataResourcesView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    // 点击空白处收起已展开的删除按钮
-                    if openRowID != nil { openRowID = nil }
-                }
             }
 
             if let toast = toast {
@@ -1355,11 +1350,6 @@ struct NotificationsView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    // 点击空白处收起已展开的删除按钮
-                    if openRowID != nil { openRowID = nil }
-                }
             }
 
             if let toast = toast {
@@ -1449,11 +1439,6 @@ struct ProxyView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    // 点击空白处收起已展开的删除按钮
-                    if openRowID != nil { openRowID = nil }
-                }
             }
 
             if let toast = toast {
@@ -1641,11 +1626,6 @@ struct AboutView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    // 点击空白处收起已展开的删除按钮
-                    if openRowID != nil { openRowID = nil }
-                }
             }
 
             if let toast = toast {
@@ -1715,11 +1695,6 @@ struct FeedbackView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    // 点击空白处收起已展开的删除按钮
-                    if openRowID != nil { openRowID = nil }
-                }
             }
 
             if let toast = toast {
