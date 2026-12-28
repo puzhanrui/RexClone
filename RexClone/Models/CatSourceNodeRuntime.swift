@@ -120,7 +120,8 @@ final class CatSourceNodeRuntime {
         let control = try await ensureBooted()
         let requestURL = URL(string: "http://127.0.0.1:\(control)/start?key=\(key)")!
         var request = URLRequest(url: requestURL)
-        request.timeoutInterval = 150
+        // runner 内单个源启动总限时 20 秒；这里留出余量，避免慢源无限等待拖住后面的源
+        request.timeoutInterval = 25
         request.cachePolicy = .reloadIgnoringLocalCacheData
 
         let session = URLSession(configuration: .ephemeral)
@@ -607,10 +608,11 @@ final class CatSourceNodeRuntime {
     }
 
     /// 探测源自带页面是否可用（与具体 bundle 的标记字符串无关）
-    function probePath(port, pathname) {
+    function probePath(port, pathname, timeoutMs) {
+      const limit = Math.max(300, timeoutMs || 4000);
       return new Promise(function (resolve) {
         try {
-          const req = http.get({ host: '127.0.0.1', port: port, path: pathname, timeout: 4000 }, function (res) {
+          const req = http.get({ host: '127.0.0.1', port: port, path: pathname, timeout: limit }, function (res) {
             let body = '';
             res.on('data', function (c) { if (body.length < 8192) body += c; });
             res.on('end', function () {
@@ -645,6 +647,9 @@ final class CatSourceNodeRuntime {
     }
 
     async function startSource(key, dir) {
+      // 单个源启动总限时 20 秒：慢源直接失败跳过，把启动队列让给后面的源，避免网盘搜索被一个坏源拖住
+      const deadline = Date.now() + 20000;
+      const remaining = function () { return Math.max(1000, deadline - Date.now()); };
       const indexFile = path.join(dir, 'index.js');
       if (!fs.existsSync(indexFile)) throw new Error('source file missing');
       let signature = '';
@@ -683,9 +688,9 @@ final class CatSourceNodeRuntime {
       const startConfig = { catpaw: { list: [] } };
       await Promise.race([
         Promise.resolve(mod.start(startConfig)),
-        new Promise(function (_, reject) { setTimeout(function () { reject(new Error('source start() timed out')); }, 30000); })
+        new Promise(function (_, reject) { setTimeout(function () { reject(new Error('source start() timed out')); }, remaining()); })
       ]);
-      await waitPort(port, 90000);
+      await waitPort(port, remaining());
       // 默认入口：先按 bundle 特征判定（豆儿 / 彩豆这类选项页走 /homepage），
       // 再对未知第三方源做实际 HTTP 探测兜底，避免绑定某个特定 bundle 的标识字符串。
       let page = '/website';
@@ -694,8 +699,10 @@ final class CatSourceNodeRuntime {
         if (src.indexOf('/homepage') !== -1 && src.indexOf('CatPawPlay') !== -1) page = '/homepage';
       } catch (e) {}
       if (page === '/website') {
-        const websiteOK = await probePath(port, '/website');
-        if (!websiteOK && (await probePath(port, '/homepage'))) page = '/homepage';
+        // 两个入口并行探测，省掉串行等待（原先最多 4 + 4 秒）
+        const limit = Math.min(4000, remaining());
+        const probed = await Promise.all([probePath(port, '/website', limit), probePath(port, '/homepage', limit)]);
+        if (!probed[0] && probed[1]) page = '/homepage';
       }
       const started = { key: key, mod: mod, port: port, page: page, signature: signature };
       active.set(key, started);

@@ -118,6 +118,8 @@ struct DetailView: View {
     @State private var widgetLoading = false
     @State private var playResources: [CatSourcePlayResource] = []
     @State private var playResLoading = false
+    /// 网盘搜索是否已经出现首条结果（或已结束），用来决定采集搜索何时开始
+    @State private var panFirstReady = false
     @State private var playResourcePan: CatSourcePanCategory? = nil
     @State private var playSourceFilter: PlayPanSourceFilter = .all
     @ObservedObject private var panOrderStore = CatSourcePanOrderStore.shared
@@ -513,13 +515,19 @@ struct DetailView: View {
         widgetHits = []
         modulePanItems = []
         playResources = []
+        panFirstReady = false
         rebuildPanItems()
         liveSites = []
         liveChannels = []
         liveLoading = true
         let catResources = RexResourceStore.shared.searchableCatSources
         let moduleVisible = RexResourceStore.shared.isGroupVisible("模块")
-        // 猫源、模块、猫源网盘/频道资源同时搜索：模块每完成一个就刷新一次，不必等最慢的模块
+        // 网盘优先：先启动网盘（猫源节点搜索）和模块搜索，等网盘首条结果出现（最多 1.5 秒）后再启动采集搜索，
+        // 避免采集的脚本下载 / 解析 / 并发请求抢占网盘所需的节点启动与网络，网盘先出、采集随后补齐。
+        async let playTask: Void = loadPlayResources(title: title, resources: catResources)
+        async let modTask = searchModulesIfVisible(title: title)
+        await waitForPanFirstResult(timeout: 1.5)
+        if Task.isCancelled { return }
         async let catTask = CatSourceService.shared.hits(forTitle: title) { partial in
             Task { @MainActor in
                 guard !Task.isCancelled, partial.count >= catHits.count else { return }
@@ -527,15 +535,6 @@ struct DetailView: View {
                 refreshCatFallback()
             }
         }
-        async let modTask = searchModulesIfVisible(title: title)
-        async let playTask: Void = loadPlayResources(title: title, resources: catResources)
-        let hits = await catTask
-        if Task.isCancelled { return }
-        catHits = hits
-        catLoading = false
-        absorbCover(from: hits)
-        refreshCatFallback()
-        loadCatDetailIfNeeded(hits)
         let mods = await modTask
         if Task.isCancelled { return }
         widgetHits = mods
@@ -544,10 +543,27 @@ struct DetailView: View {
         rebuildPanItems()
         widgetLoading = false
         RexLog.info(.module, "详情页模块搜索 \"\(title)\": \(mods.count) 条\(moduleVisible ? "" : "（资源库「模块」分组已关闭）")")
+        let hits = await catTask
+        if Task.isCancelled { return }
+        catHits = hits
+        catLoading = false
+        absorbCover(from: hits)
+        refreshCatFallback()
+        loadCatDetailIfNeeded(hits)
         RexLog.info(.app, "详情页剧集来源 \"\(title)\": \(episodeSourceLabel) · \(displayEpisodes.count) 集（TMDB \(tmdbEpisodes.count) / 猫源 \(catFallbackEpisodes.count) / 模块 \(moduleFallbackEpisodes.count)）")
         await playTask
         if Task.isCancelled { return }
         await loadLiveResources(title: title, resources: catResources)
+    }
+
+    /// 等网盘出现第一条结果（或超时 / 搜索结束），再让采集搜索开始，保证网盘先出
+    @MainActor
+    private func waitForPanFirstResult(timeout: TimeInterval) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !panFirstReady && Date() < deadline {
+            if Task.isCancelled { return }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
     }
 
     /// 用猫源搜索结果刷新剧集兜底列表（取集数最多的那条真实播放列表）
@@ -684,15 +700,18 @@ struct DetailView: View {
     @MainActor
     private func loadPlayResources(title: String, resources: [RexResource]) async {
         playResLoading = true
+        panFirstReady = false
         playResources = []
         rebuildPanItems()
         guard !resources.isEmpty else {
             playResLoading = false
+            panFirstReady = true
             return
         }
         var found = await CatSourceResourceService.shared.search(title: title, resources: resources) { partial in
             Task { @MainActor in
                 if !Task.isCancelled, partial.count >= playResources.count {
+                    if !partial.isEmpty { panFirstReady = true }
                     playResources = partial
                     rebuildPanItems()
                     syncPlayResourcePan()
@@ -705,6 +724,7 @@ struct DetailView: View {
             found = await CatSourceResourceService.shared.search(title: mainTitle, resources: resources) { partial in
                 Task { @MainActor in
                     if !Task.isCancelled, partial.count >= playResources.count {
+                        if !partial.isEmpty { panFirstReady = true }
                         playResources = partial
                         rebuildPanItems()
                         syncPlayResourcePan()
@@ -717,6 +737,7 @@ struct DetailView: View {
         rebuildPanItems()
         syncPlayResourcePan()
         playResLoading = false
+        panFirstReady = true
     }
 
     @MainActor

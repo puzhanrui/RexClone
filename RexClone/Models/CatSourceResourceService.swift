@@ -403,14 +403,15 @@ final class CatSourceResourceService {
                 let site = sites[next]
                 next += 1
                 group.addTask {
-                    await self.searchSite(port: port, site: site, title: title, sourceKey: sourceKey, sourceName: sourceName, deadline: deadline)
+                    await self.searchSite(port: port, site: site, title: title, sourceKey: sourceKey, sourceName: sourceName, deadline: deadline) { batch in
+                        onBatch?(batch)
+                    }
                 }
             }
             var stopped = false
             while let list = await group.next() {
                 if !list.isEmpty {
                     total += list.count
-                    onBatch?(list)
                 }
                 if Task.isCancelled {
                     group.cancelAll()
@@ -426,7 +427,9 @@ final class CatSourceResourceService {
                     let site = sites[next]
                     next += 1
                     group.addTask {
-                        await self.searchSite(port: port, site: site, title: title, sourceKey: sourceKey, sourceName: sourceName, deadline: deadline)
+                        await self.searchSite(port: port, site: site, title: title, sourceKey: sourceKey, sourceName: sourceName, deadline: deadline) { batch in
+                            onBatch?(batch)
+                        }
                     }
                 }
             }
@@ -453,7 +456,15 @@ final class CatSourceResourceService {
         return await Self.postJSON(url, body: body, timeout: timeout)
     }
 
-    private func searchSite(port: Int, site: CatSourceSite, title: String, sourceKey: String, sourceName: String, deadline: Date) async -> [CatSourcePlayResource] {
+    private func searchSite(
+        port: Int,
+        site: CatSourceSite,
+        title: String,
+        sourceKey: String,
+        sourceName: String,
+        deadline: Date,
+        onBatch: (([CatSourcePlayResource]) -> Void)? = nil
+    ) async -> [CatSourcePlayResource] {
         let rawKey = Self.rawKey(site.id)
         guard !rawKey.isEmpty, !Task.isCancelled else { return [] }
         let type = max(site.type, 0)
@@ -486,6 +497,8 @@ final class CatSourceResourceService {
                 }
             }
         }
+        // 搜索结果里直接给出的网盘条目先回传，不等目录展开（目录型站点常常要展开 10 秒以上）
+        if !out.isEmpty { onBatch?(out) }
         guard !folders.isEmpty, !Task.isCancelled, Date() < deadline else { return out }
 
         let folderResults = await withTaskGroup(of: [CatSourcePlayResource].self) { group in
@@ -501,7 +514,13 @@ final class CatSourceResourceService {
                 }
             }
             var merged: [CatSourcePlayResource] = []
-            for await list in group { merged.append(contentsOf: list) }
+            // 每个目录展开完就立刻回传，先出已拿到的分享
+            for await list in group {
+                if !list.isEmpty {
+                    merged.append(contentsOf: list)
+                    onBatch?(list)
+                }
+            }
             return merged
         }
         out.append(contentsOf: folderResults)

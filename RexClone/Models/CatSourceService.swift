@@ -152,6 +152,8 @@ final class CatSourceService {
 
     private var endpointCache: [String: [String]] = [:]
     private var jsSourceCache: [String: String] = [:]
+    /// 正在下载中的猫源脚本：同一地址只下载一次，网盘与采集同时请求时共享结果
+    private var jsDownloads: [String: Task<String?, Never>] = [:]
     private var bundleCache: [String: CatSourceBundle] = [:]
     private var searchCache: [String: (hits: [CatSourceHit], at: Date)] = [:]
     private let lock = NSLock()
@@ -338,15 +340,33 @@ final class CatSourceService {
             lock.unlock()
             return cached
         }
+        // 同一地址已有下载任务时直接等待它：详情页网盘与采集会同时请求同一猫源脚本，
+        // 合并后可避免重复下载整包 index.js，也不会两份下载互相抢带宽拖慢网盘首条结果。
+        if let running = jsDownloads[jsString] {
+            lock.unlock()
+            return await running.value
+        }
+        let task = Task.detached(priority: .userInitiated) { [weak self] () -> String? in
+            defer {
+                if let self {
+                    self.lock.lock()
+                    self.jsDownloads.removeValue(forKey: jsString)
+                    self.lock.unlock()
+                }
+            }
+            guard let self,
+                  let (_, auth) = Self.splitCredentials(raw),
+                  let jsURL = URL(string: jsString),
+                  let data = try? await Self.fetch(jsURL, auth: auth, timeout: 12, deadline: nil, gated: false) else { return nil }
+            let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+            self.lock.lock()
+            self.jsSourceCache[jsString] = text
+            self.lock.unlock()
+            return text
+        }
+        jsDownloads[jsString] = task
         lock.unlock()
-        guard let (_, auth) = Self.splitCredentials(raw),
-              let jsURL = URL(string: jsString),
-              let data = try? await Self.fetch(jsURL, auth: auth, timeout: 20, deadline: deadline, gated: false) else { return nil }
-        let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
-        lock.lock()
-        jsSourceCache[jsString] = text
-        lock.unlock()
-        return text
+        return await task.value
     }
 
     private func jsSource(for resource: RexResource) async -> String? {
