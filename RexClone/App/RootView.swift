@@ -7,6 +7,7 @@ enum RexRoute: Equatable {
     case search
     case module(String)
     case stats
+    case traktSettings
     case playbackSettings
     case danmakuSources
     case appearance
@@ -288,6 +289,8 @@ struct RootView: View {
             AboutView()
         case .feedback:
             FeedbackView()
+        case .traktSettings:
+            TraktSettingsView()
         case .calendar:
             CalendarView()
         case .history:

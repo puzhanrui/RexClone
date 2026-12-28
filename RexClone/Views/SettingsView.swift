@@ -2,8 +2,8 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var router: RexRouter
+    @ObservedObject private var trakt = RexTraktService.shared
     @State private var iCloudSyncing = true
-    @State private var traktConnected = false
     @State private var toast: String?
     @AppStorage(RexAppearance.storageKey) private var appearanceRaw = RexAppearance.light.rawValue
 
@@ -36,10 +36,9 @@ struct SettingsView: View {
                             icon: "checkmark.seal.fill",
                             tint: Color(hex: 0x8B6CF5),
                             title: "Trakt",
-                            status: traktConnected ? "已登录" : "未登录"
+                            status: trakt.isConnected ? "已连接 · \(trakt.username ?? "Trakt")" : "未连接"
                         ) {
-                            traktConnected.toggle()
-                            showToast(traktConnected ? "Trakt 已连接（演示）" : "Trakt 已断开")
+                            router.push(.traktSettings)
                         }
                     }
 
@@ -156,7 +155,7 @@ struct SettingsView: View {
                     .foregroundColor(RexTheme.textPrimary)
                 Text(status)
                     .font(.rex(11.5, .medium))
-                    .foregroundColor(status == "正常" || status == "已登录" ? Color(hex: 0x3BA578) : RexTheme.textSecondary)
+                    .foregroundColor(status == "正常" || status.hasPrefix("已连接") ? Color(hex: 0x3BA578) : RexTheme.textSecondary)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -1083,13 +1083,26 @@ struct CalendarView: View {
     @ObservedObject private var personalStore = RexPersonalStore.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @ObservedObject private var reminderStore = RexCalendarReminderStore.shared
+    @ObservedObject private var trakt = RexTraktService.shared
 
     @State private var weekOffset = 0
     @State private var selectedDay = 0
     @State private var toast: String?
     @State private var resumingID: String?
+    @State private var traktSyncedWeek: String?
 
     private var days: [CalendarDay] { CalendarDay.week(offset: weekOffset) }
+
+    private var traktDayEntries: [RexTraktCalendarEntry] {
+        trakt.entries(on: selected.date)
+    }
+
+    private var traktWeekKey: String {
+        guard let first = days.first else { return "" }
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: first.date)
+    }
 
     private var selected: CalendarDay {
         days.indices.contains(selectedDay) ? days[selectedDay] : CalendarDay.today
@@ -1137,24 +1150,30 @@ struct CalendarView: View {
         ZStack {
             RexPageBackground()
 
-            if followedItems.isEmpty {
+            if followedItems.isEmpty && !trakt.isConnected && trakt.entries.isEmpty {
                 calendarEmptyState
             } else {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "追剧日历")
+                    RexNavHeader(title: "追剧日历", trailing: trakt.isConnected ? "同步 Trakt" : nil) {
+                        Task { await trakt.refreshAll() }
+                    }
+
+                    if trakt.isConnected {
+                        traktStatusBanner
+                    }
 
                     weekNavigation
                     weekStrip
 
-                    if !followedItems.isEmpty {
+                    if !followedItems.isEmpty || !trakt.watching.isEmpty {
                         followedSection
                     }
 
                     airingCard
                     upcomingCard
 
-                    if !reminderStore.items.isEmpty {
+                    if !reminderStore.items.isEmpty || !reminderStore.savedItems.isEmpty {
                         reminderCard
                     }
 
@@ -1173,7 +1192,12 @@ struct CalendarView: View {
                 }
             }
         }
-        .onAppear { syncSelectedDay() }
+        .onAppear {
+            syncSelectedDay()
+            if trakt.isConnected {
+                Task { await trakt.refreshAll() }
+            }
+        }
         .onChange(of: weekOffset) { _ in syncSelectedDay() }
     }
 
@@ -1224,6 +1248,38 @@ struct CalendarView: View {
         } else if !days.indices.contains(selectedDay) {
             selectedDay = 0
         }
+        if trakt.isConnected {
+            if let synced = traktSyncedWeek, synced != traktWeekKey, let first = days.first {
+                traktSyncedWeek = traktWeekKey
+                Task { await trakt.refreshCalendar(weekStart: first.date) }
+            } else if traktSyncedWeek == nil {
+                traktSyncedWeek = traktWeekKey
+            }
+        }
+    }
+
+    private var traktStatusBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(Color(hex: 0x8B6CF5))
+            Text("Trakt 已连接 · \(trakt.entries.count) 条排播")
+                .font(.rex(12, .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+            Spacer()
+            if trakt.isLoading {
+                ProgressView().scaleEffect(0.7)
+            } else if let sync = trakt.lastSyncedAt {
+                let f = DateFormatter()
+                f.dateFormat = "HH:mm"
+                Text("同步 \(f.string(from: sync))")
+                    .font(.rex(10.5, .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.6)))
     }
 
     private var weekNavigation: some View {
@@ -1310,7 +1366,7 @@ struct CalendarView: View {
                 Text("我的追剧")
                     .font(.rex(17, .bold))
                     .foregroundColor(RexTheme.textPrimary)
-                Text("\(followedItems.count)")
+                Text("\(followedItems.count + trakt.watching.count)")
                     .font(.rex(12, .semibold))
                     .foregroundColor(RexTheme.textSecondary)
                 Spacer()
@@ -1320,6 +1376,9 @@ struct CalendarView: View {
             VStack(spacing: 8) {
                 ForEach(followedItems.prefix(12)) { item in
                     followedRow(item)
+                }
+                ForEach(trakt.watching.prefix(12)) { show in
+                    traktWatchingRow(show)
                 }
             }
         }
@@ -1403,7 +1462,7 @@ struct CalendarView: View {
                 Spacer()
             }
 
-            if selectedDayItems.isEmpty {
+            if selectedDayItems.isEmpty && traktDayEntries.isEmpty {
                 HStack(spacing: 10) {
                     Image(systemName: "calendar.badge.clock")
                         .font(.system(size: 20, weight: .medium))
@@ -1412,7 +1471,7 @@ struct CalendarView: View {
                         Text("当天没有开播的新片")
                             .font(.rex(13, .semibold))
                             .foregroundColor(RexTheme.textPrimary)
-                        Text("可以左右切换日期，或看下方「即将播出」提前设置提醒")
+                        Text(trakt.isConnected && trakt.isLoading ? "正在从 Trakt 同步排播…" : "可以左右切换日期，或看下方「即将播出」提前设置提醒")
                             .font(.rex(11.5, .regular))
                             .foregroundColor(RexTheme.textSecondary)
                             .lineLimit(2)
@@ -1424,6 +1483,9 @@ struct CalendarView: View {
             } else {
                 ForEach(selectedDayItems) { item in
                     airingRow(item)
+                }
+                ForEach(traktDayEntries) { entry in
+                    traktAiringRow(entry)
                 }
             }
         }
@@ -1464,6 +1526,112 @@ struct CalendarView: View {
         .buttonStyle(.plain)
     }
 
+    private var traktBadge: some View {
+        Text("Trakt")
+            .font(.rex(9.5, .bold))
+            .foregroundColor(Color(hex: 0x8B6CF5))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(Color(hex: 0x8B6CF5).opacity(0.14)))
+    }
+
+    private func traktAiringRow(_ entry: RexTraktCalendarEntry) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(hex: 0x8B6CF5).opacity(0.14))
+                Image(systemName: "tv")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Color(hex: 0x8B6CF5))
+            }
+            .frame(width: 42, height: 52)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.showTitle)
+                    .font(.rex(13.5, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(1)
+                Text(entry.episodeLine)
+                    .font(.rex(11, .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .lineLimit(1)
+                Text(RexTraktTimeFormat.hm.string(from: entry.airDate))
+                    .font(.rex(10.5, .medium))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+            Spacer(minLength: 0)
+            traktBadge
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
+    }
+
+    private func traktUpcomingRow(_ entry: RexTraktCalendarEntry) -> some View {
+        let dateText = RexCalendarDateFormat.monthDay.string(from: entry.airDate)
+        let countdown = countdownText(dateText)
+        return HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(hex: 0x8B6CF5).opacity(0.14))
+                Image(systemName: "calendar.badge.clock")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Color(hex: 0x8B6CF5))
+            }
+            .frame(width: 42, height: 52)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.showTitle)
+                    .font(.rex(13.5, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text("\(dateText) \(RexTraktTimeFormat.hm.string(from: entry.airDate))")
+                        .font(.rex(11, .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                    if !countdown.isEmpty {
+                        rexPill(countdown, tint: RexTheme.accent)
+                    }
+                }
+                Text(entry.episodeLine)
+                    .font(.rex(10.5, .medium))
+                    .foregroundColor(RexTheme.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            traktBadge
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
+    }
+
+    private func traktWatchingRow(_ show: RexTraktWatchingShow) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(hex: 0x8B6CF5).opacity(0.14))
+                Image(systemName: "play.tv")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Color(hex: 0x8B6CF5))
+            }
+            .frame(width: 42, height: 56)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(show.title)
+                    .font(.rex(13.5, .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(1)
+                Text(show.nextEpisodeLine)
+                    .font(.rex(11, .medium))
+                    .foregroundColor(RexTheme.accent)
+                    .lineLimit(1)
+                Text("已看 \(Int(show.progress * 100))%")
+                    .font(.rex(10.5, .medium))
+                    .foregroundColor(RexTheme.textSecondary)
+            }
+            Spacer(minLength: 0)
+            traktBadge
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
+    }
+
     private var upcomingCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
@@ -1473,7 +1641,7 @@ struct CalendarView: View {
                 Spacer()
             }
 
-            if upcomingItems.isEmpty {
+            if upcomingItems.isEmpty && trakt.upcomingEntries().isEmpty {
                 Text("暂无即将播出的影片")
                     .font(.rex(12.5, .medium))
                     .foregroundColor(RexTheme.textSecondary)
@@ -1481,6 +1649,9 @@ struct CalendarView: View {
             } else {
                 ForEach(upcomingItems.prefix(8)) { item in
                     upcomingRow(item)
+                }
+                ForEach(trakt.upcomingEntries().prefix(8)) { entry in
+                    traktUpcomingRow(entry)
                 }
             }
         }
@@ -1675,6 +1846,15 @@ private enum RexCalendarDateFormat {
         let f = DateFormatter()
         f.locale = Locale(identifier: "zh_CN")
         f.dateFormat = "M月d日"
+        return f
+    }()
+}
+
+private enum RexTraktTimeFormat {
+    static let hm: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "HH:mm"
         return f
     }()
 }
