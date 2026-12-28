@@ -151,6 +151,7 @@ struct RootView: View {
                 }
                 .ignoresSafeArea(edges: .bottom)
                 .allowsHitTesting(false)
+                .transition(.opacity)
 
                 RexDockBar(
                     tab: $router.tab,
@@ -165,6 +166,7 @@ struct RootView: View {
                         }
                     }
                 )
+                .transition(.opacity)
             }
 
             if dockMenuVisible && router.route == nil {
@@ -182,6 +184,7 @@ struct RootView: View {
         }
         .environmentObject(router)
         .preferredColorScheme(preferredScheme)
+        .animation(.easeInOut(duration: 0.2), value: router.route == nil)
         .onAppear {
             RexStatusBarStyleState.shared.installIfNeeded()
             updateStatusBarStyle()
