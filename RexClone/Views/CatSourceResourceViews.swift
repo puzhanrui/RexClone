@@ -1671,3 +1671,380 @@ struct CatSourceLiveSiteSheet: View {
         }
     }
 }
+
+// MARK: - 播放资源：筛选与排序面板（来源筛选 + 网盘类型顺序）
+
+struct PlayFilterSheet: View {
+    @Binding var sourceFilter: PlayPanSourceFilter
+    let totalCount: Int
+    let catCount: Int
+    let moduleCount: Int
+    let panCounts: [CatSourcePanCategory: Int]
+
+    @ObservedObject private var store = CatSourcePanOrderStore.shared
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var dragging: CatSourcePanCategory?
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("筛选与排序")
+                            .font(.rex(19, .bold))
+                            .foregroundColor(RexTheme.textPrimary)
+                            .lineLimit(1)
+                        Text("来源筛选立即生效，网盘顺序拖动调整")
+                            .font(.rex(12, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        presentationMode.wrappedValue.dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(RexTheme.surfaceStyle(0.42)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("来源")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .padding(.leading, 4)
+                            .padding(.bottom, 9)
+                        HStack(spacing: 8) {
+                            sourceChip(.all, text: "全部来源", count: totalCount)
+                            sourceChip(.catSource, text: "猫源", count: catCount)
+                            sourceChip(.module, text: "模块", count: moduleCount)
+                            Spacer(minLength: 0)
+                        }
+
+                        HStack(spacing: 6) {
+                            Text("网盘类型顺序")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundColor(RexTheme.textSecondary)
+                            Text("按住拖动，排在前面的先显示")
+                                .font(.system(size: 10.5, weight: .regular))
+                                .foregroundColor(RexTheme.textTertiary)
+                        }
+                        .padding(.leading, 4)
+                        .padding(.top, 20)
+                        .padding(.bottom, 9)
+
+                        VStack(spacing: 8) {
+                            ForEach(store.order) { category in
+                                orderRow(category)
+                            }
+                        }
+
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.15)) { store.reset() }
+                        } label: {
+                            Text("恢复默认顺序")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(RexTheme.textSecondary)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 38)
+                                .background(Capsule().fill(RexTheme.track))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 10)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 4)
+                    .padding(.bottom, 12)
+                }
+
+                Button {
+                    presentationMode.wrappedValue.dismiss()
+                } label: {
+                    Text("完成")
+                        .font(.system(size: 14.5, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 46)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color(hex: 0x8266F4), Color(hex: 0x6244E6)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                        )
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 18)
+                .padding(.top, 6)
+                .padding(.bottom, 10)
+            }
+        }
+    }
+
+    private func sourceChip(_ filter: PlayPanSourceFilter, text: String, count: Int) -> some View {
+        let active = sourceFilter == filter
+        let disabled = filter == .module && count == 0
+        let color: Color = filter == .catSource ? Color(hex: 0xB9A8FF) : (filter == .module ? Color(hex: 0x8FC2FF) : RexTheme.textPrimary)
+        return Button {
+            withAnimation(.easeInOut(duration: 0.15)) { sourceFilter = filter }
+        } label: {
+            HStack(spacing: 4) {
+                Text(text)
+                Text("\(count)")
+                    .opacity(0.68)
+            }
+            .font(.system(size: 12.5, weight: active ? .bold : .medium))
+            .foregroundColor(disabled ? RexTheme.textTertiary : (active ? color : RexTheme.textSecondary))
+            .padding(.horizontal, 13)
+            .frame(height: 34)
+            .background(
+                Capsule().fill(active ? RexTheme.surface(0.6) : RexTheme.surface(0.22))
+            )
+            .overlay(
+                Capsule()
+                    .stroke(filter == .module ? Color(hex: 0x4E9BF0).opacity(active ? 0.5 : 0) : Color(hex: 0x7A5CF0).opacity(active ? 0.5 : 0), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled && !active)
+    }
+
+    private func orderRow(_ category: CatSourcePanCategory) -> some View {
+        HStack(spacing: 10) {
+            RexPanBadge(category: category, size: 24)
+            Text(category.rawValue)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+            Spacer(minLength: 0)
+            if let n = panCounts[category], n > 0 {
+                Text("\(n) 条")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(RexTheme.textTertiary)
+            }
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(RexTheme.textTertiary)
+                .frame(width: 22)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 46)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(RexTheme.surfaceStyle(0.34))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(RexTheme.hairline(0.42), lineWidth: 1)
+        )
+        .opacity(dragging == category ? 0.45 : 1)
+        .onDrag {
+            dragging = category
+            return NSItemProvider(object: category.rawValue as NSString)
+        }
+        .onDrop(of: [UTType.text], delegate: PanOrderDropDelegate(item: category, store: store, dragging: $dragging))
+    }
+}
+
+// MARK: - 播放资源：来源页（单个猫源 / 模块的全部网盘资源，可按网盘类型再筛）
+
+struct PlaySourceListSheet: View {
+    let title: String
+    let items: [PlayResourceItem]
+    let resolvingID: String?
+    let onPickCat: (CatSourcePlayResource) -> Void
+    let onPickModule: (RexWidgetSearchHit) -> Void
+
+    @Environment(\.presentationMode) private var presentationMode
+    @ObservedObject private var panOrderStore = CatSourcePanOrderStore.shared
+    @State private var panFilter: CatSourcePanCategory? = nil
+
+    private var availablePans: [CatSourcePanCategory] {
+        panOrderStore.order.filter { p in items.contains { $0.panCategory == p } }
+    }
+
+    private var filtered: [PlayResourceItem] {
+        let base = panFilter == nil ? items : items.filter { $0.panCategory == panFilter }
+        let order = panOrderStore.order
+        return base.enumerated().sorted { a, b in
+            let ia = order.firstIndex(of: a.element.panCategory) ?? order.count
+            let ib = order.firstIndex(of: b.element.panCategory) ?? order.count
+            if ia != ib { return ia < ib }
+            return a.offset < b.offset
+        }.map { $0.element }
+    }
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                            .font(.rex(19, .bold))
+                            .foregroundColor(RexTheme.textPrimary)
+                            .lineLimit(1)
+                        Text("共 \(items.count) 条网盘资源")
+                            .font(.rex(12, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        presentationMode.wrappedValue.dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .frame(width: 32, height: 32)
+                            .background(Circle().fill(RexTheme.surfaceStyle(0.42)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 10)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        panChip(title: "全部", count: items.count, icon: nil, active: panFilter == nil) {
+                            panFilter = nil
+                        }
+                        ForEach(availablePans) { pan in
+                            let n = items.filter { $0.panCategory == pan }.count
+                            panChip(title: pan.rawValue, count: n, icon: pan, active: panFilter == pan) {
+                                panFilter = pan
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                }
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        let list = filtered
+                        ForEach(Array(list.enumerated()), id: \.element.id) { idx, res in
+                            Button {
+                                pick(res)
+                            } label: {
+                                row(res)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(resolvingID != nil)
+                            if idx < list.count - 1 {
+                                Rectangle()
+                                    .fill(RexTheme.surfaceStyle(0.28))
+                                    .frame(height: 1)
+                                    .padding(.leading, 13)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(RexTheme.surfaceStyle(0.34))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(RexTheme.hairline(0.45), lineWidth: 1)
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 20)
+                }
+            }
+        }
+    }
+
+    private func panChip(title: String, count: Int, icon: CatSourcePanCategory?, active: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.15)) { action() }
+        } label: {
+            HStack(spacing: 5) {
+                if let icon {
+                    RexPanBadge(category: icon, size: 16)
+                }
+                Text(title)
+                    .font(.system(size: 12, weight: active ? .bold : .medium))
+                Text("\(count)")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .opacity(0.66)
+            }
+            .foregroundColor(active ? RexTheme.textPrimary : RexTheme.textSecondary)
+            .padding(.horizontal, 11)
+            .frame(height: 30)
+            .background(
+                Capsule().fill(active ? RexTheme.surface(0.58) : RexTheme.surface(0.22))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func row(_ res: PlayResourceItem) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            RexPanBadge(category: res.panCategory, size: 26)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(res.title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(RexTheme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                let meta = rexPlayMetaText(res)
+                if !meta.isEmpty {
+                    Text(meta)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            if let rid = resolvingID, rid == res.catResource?.id || rid == res.moduleHit?.id || rid.hasPrefix((res.catResource?.id ?? "") + "|") {
+                ProgressView().scaleEffect(0.7)
+            } else if let size = res.catResource?.sizeText, !size.isEmpty {
+                Text(size)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(RexTheme.textTertiary)
+                    .lineLimit(1)
+                    .padding(.top, 2)
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 11)
+        .contentShape(Rectangle())
+    }
+
+    private func pick(_ item: PlayResourceItem) {
+        switch item.kind {
+        case .catSource:
+            if let cat = item.catResource { onPickCat(cat) }
+        case .module:
+            if let hit = item.moduleHit { onPickModule(hit) }
+        }
+    }
+}
+
+/// 资源行副标题：清晰度 + 标签（网盘类型由色块表达，不重复写网盘名）
+private func rexPlayMetaText(_ res: PlayResourceItem) -> String {
+    var parts: [String] = []
+    let quality = res.badgeTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !quality.isEmpty, quality != "其他" {
+        parts.append(quality)
+    }
+    for tag in res.tags where !parts.contains(tag) {
+        parts.append(tag)
+    }
+    return parts.prefix(3).joined(separator: " · ")
+}
