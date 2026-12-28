@@ -339,7 +339,17 @@ struct CatDetailView: View {
             sourceHits = [hit]
             absorbCover()
         }
-        async let catTask = CatSourceService.shared.hits(forTitle: hit.title)
+        async let catTask = CatSourceService.shared.hits(forTitle: hit.title) { partial in
+            Task { @MainActor in
+                guard !Task.isCancelled else { return }
+                var seen = Set<String>()
+                var merged: [CatSourceHit] = []
+                for h in [hit] + partial where seen.insert(h.id).inserted {
+                    merged.append(h)
+                }
+                sourceHits = merged
+            }
+        }
         async let panTask: Void = loadPanResources(title: hit.title)
         let found = await catTask
         if !Task.isCancelled {

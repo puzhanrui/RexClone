@@ -368,8 +368,8 @@ final class CatSourceService {
         return nil
     }
 
-    private func catvodList(src: String, action: String, args: [Any]) async -> [[String: Any]]? {
-        guard let json = try? await RexModuleEngine.shared.catvod(source: src, action: action, args: args) else { return nil }
+    private func catvodList(src: String, action: String, args: [Any], timeout: TimeInterval = 15) async -> [[String: Any]]? {
+        guard let json = try? await RexModuleEngine.shared.catvod(source: src, action: action, args: args, timeout: timeout) else { return nil }
         return Self.parseList(json)
     }
 
@@ -417,7 +417,7 @@ final class CatSourceService {
         let vid = parts[2]
         let raw = String(hit.endpoint.dropFirst("catvod:".count))
         guard let src = await jsSource(forRaw: raw) else { return nil }
-        guard let json = try? await RexModuleEngine.shared.catvod(source: src, action: "play", args: [flag, vid]) else { return nil }
+        guard let json = try? await RexModuleEngine.shared.catvod(source: src, action: "play", args: [flag, vid], timeout: 15) else { return nil }
         return Self.parsePlayResult(json)
     }
 
@@ -510,27 +510,42 @@ final class CatSourceService {
             RexLog.info(.cat, "猫源搜索 \"\(q)\" [\(resource.name)]: \(sourceCount) 条 · \(eps.count) 个采集接口 · \(ms)ms")
             return
         }
-        // 没有内嵌 MacCMS 接口时，兜底尝试 TVBox / CatVod JS 爬虫
+        // 没有内嵌 MacCMS 接口时，兜底尝试 TVBox / CatVod JS 爬虫。
+        // JS 执行必须按总时限剩余时间收紧：之前用默认 45 秒，一个慢脚本就能把整轮搜索拖过 12 秒上限。
         if Self.macCMSBase(from: resource.address) == nil,
            let text = await jsSource(forRaw: resource.address, deadline: deadline),
-           Self.looksLikeCatVodJS(text),
-           let list = await catvodList(src: text, action: "search", args: [q]),
-           !list.isEmpty {
-            let endpoint = "catvod:" + resource.address
-            let hits = list.map { self.makeHit($0, sourceName: resource.name, endpoint: endpoint) }
-            accumulator.add(hits, sourceName: resource.name, emit: emit)
-            let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
-            RexLog.info(.cat, "猫源搜索 \"\(q)\" [\(resource.name)]: \(list.count) 条 · CatVod JS · \(ms)ms")
-            return
+           Self.looksLikeCatVodJS(text) {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0.2 else { return }
+            if let list = await catvodList(src: text, action: "search", args: [q], timeout: min(8, left)),
+               !list.isEmpty {
+                let endpoint = "catvod:" + resource.address
+                let hits = list.map { self.makeHit($0, sourceName: resource.name, endpoint: endpoint) }
+                accumulator.add(hits, sourceName: resource.name, emit: emit)
+                let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
+                RexLog.info(.cat, "猫源搜索 \"\(q)\" [\(resource.name)]: \(list.count) 条 · CatVod JS · \(ms)ms")
+                return
+            }
         }
         let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
         RexLog.warn(.cat, "猫源搜索 \"\(q)\" [\(resource.name)]: 未提取到可用采集接口 (\(ms)ms)")
     }
 
-    func hits(forTitle title: String) async -> [CatSourceHit] {
+    func hits(forTitle title: String, onUpdate: (([CatSourceHit]) -> Void)? = nil) async -> [CatSourceHit] {
         let q = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
-        let all = await search(q)
+        let all = await search(q) { groups in
+            guard let onUpdate else { return }
+            let flat = groups.flatMap { $0.hits }
+            onUpdate(Self.filterHits(flat, forTitle: q))
+        }
+        return Self.filterHits(all, forTitle: q)
+    }
+
+    /// 把搜索结果收敛到与片名对得上的条目：精确 > 包含 > 归一化包含 > 公共前缀兜底
+    static func filterHits(_ all: [CatSourceHit], forTitle title: String) -> [CatSourceHit] {
+        let q = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !all.isEmpty else { return [] }
         let lower = q.lowercased()
         let norm = RexTitleMatcher.normalize(q)
         let exact = all.filter { $0.title.lowercased() == lower }

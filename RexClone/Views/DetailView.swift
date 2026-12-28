@@ -520,7 +520,13 @@ struct DetailView: View {
         let catResources = RexResourceStore.shared.searchableCatSources
         let moduleVisible = RexResourceStore.shared.isGroupVisible("模块")
         // 猫源、模块、猫源网盘/频道资源同时搜索：模块每完成一个就刷新一次，不必等最慢的模块
-        async let catTask = CatSourceService.shared.hits(forTitle: title)
+        async let catTask = CatSourceService.shared.hits(forTitle: title) { partial in
+            Task { @MainActor in
+                guard !Task.isCancelled, partial.count >= catHits.count else { return }
+                catHits = partial
+                refreshCatFallback()
+            }
+        }
         async let modTask = searchModulesIfVisible(title: title)
         async let playTask: Void = loadPlayResources(title: title, resources: catResources)
         let hits = await catTask
