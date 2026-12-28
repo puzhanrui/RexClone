@@ -722,7 +722,7 @@ private struct SwipeToDeleteCard<Content: View>: View {
     @State private var offset: CGFloat = 0
     @State private var startOffset: CGFloat = 0
     @State private var isDragging = false
-    private let revealWidth: CGFloat = 88
+    private let revealWidth: CGFloat = 84
 
     init(onDelete: @escaping () -> Void,
          onTap: @escaping () -> Void = {},
@@ -750,11 +750,15 @@ private struct SwipeToDeleteCard<Content: View>: View {
                         .font(.rex(11, .semibold))
                 }
                 .foregroundColor(.white)
-                .frame(width: revealWidth)
+                .frame(width: revealWidth - 8)
                 .frame(maxHeight: .infinity)
-                .background(Color(hex: 0xE8687A))
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color(hex: 0xE8687A))
+                )
             }
             .buttonStyle(.plain)
+            .padding(.trailing, 4)
             .opacity(offset < -4 ? 1 : 0)
             .allowsHitTesting(offset < -4)
 
@@ -776,7 +780,9 @@ private struct SwipeToDeleteCard<Content: View>: View {
                             let tx = value.translation.width
                             let ty = value.translation.height
                             if !isDragging {
+                                // 关闭状态只接左滑；已展开时允许右滑收回
                                 guard abs(tx) > 6, abs(tx) > abs(ty) * 0.8 else { return }
+                                guard tx < 0 || offset < 0 else { return }
                                 isDragging = true
                                 startOffset = offset
                             }
