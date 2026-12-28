@@ -374,9 +374,9 @@ final class CatSourceResourceService {
         resource: RexResource,
         onBatch: (([CatSourcePlayResource]) -> Void)? = nil
     ) async {
-        guard let bundle = await CatSourceService.shared.bundle(for: resource) else { return }
-        let sites = Self.searchSites(from: bundle)
-        guard !sites.isEmpty, !bundle.sourceScript.isEmpty else {
+        guard let lite = await CatSourceService.shared.liteBundle(for: resource) else { return }
+        let sites = Self.searchSites(from: lite.sites)
+        guard !sites.isEmpty, !lite.script.isEmpty else {
             RexLog.warn(.cat, "播放资源：\(resource.name) 未解析到可搜索站点")
             return
         }
@@ -384,7 +384,7 @@ final class CatSourceResourceService {
         let sourceKey = CatSourceConfigStore.key(forAddress: resource.address)
         let port: Int
         do {
-            port = try await CatSourceNodeRuntime.shared.servicePort(sourceKey: sourceKey, script: bundle.sourceScript)
+            port = try await CatSourceNodeRuntime.shared.servicePort(sourceKey: sourceKey, script: lite.script)
         } catch {
             RexLog.warn(.cat, "播放资源：猫源节点不可用 \(resource.name)：\(error.localizedDescription)")
             return
@@ -624,10 +624,14 @@ final class CatSourceResourceService {
     /// 这样彩豆（「盘」多多 / 木偶 / 花卷 …）和路遥（盘搜 / TG搜 …）这类新源无需单独适配。
     /// 已知常用的站点（pansou / tgsou …）排在最前，首屏先出结果。
     static func searchSites(from bundle: CatSourceBundle) -> [CatSourceSite] {
+        searchSites(from: bundle.sites)
+    }
+
+    static func searchSites(from sites: [CatSourceSite]) -> [CatSourceSite] {
         var preferred: [CatSourceSite] = []
         var normal: [CatSourceSite] = []
         var seen = Set<String>()
-        for site in bundle.sites {
+        for site in sites {
             let raw = rawKey(site.id)
             let lower = raw.lowercased()
             let name = site.name
@@ -660,11 +664,11 @@ final class CatSourceResourceService {
     private func endpoint(for resource: CatSourcePlayResource, catResources: [RexResource]) async -> (base: String, origin: String)? {
         let targetResource = catResources.first { CatSourceConfigStore.key(forAddress: $0.address) == resource.sourceKey }
         guard let source = targetResource,
-              let bundle = await CatSourceService.shared.bundle(for: source),
-              !bundle.sourceScript.isEmpty else { return nil }
+              let lite = await CatSourceService.shared.liteBundle(for: source),
+              !lite.script.isEmpty else { return nil }
         let port: Int
         do {
-            port = try await CatSourceNodeRuntime.shared.servicePort(sourceKey: resource.sourceKey, script: bundle.sourceScript)
+            port = try await CatSourceNodeRuntime.shared.servicePort(sourceKey: resource.sourceKey, script: lite.script)
         } catch {
             RexLog.warn(.cat, "播放资源：猫源节点不可用 \(error.localizedDescription)")
             return nil

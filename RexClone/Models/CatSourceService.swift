@@ -155,6 +155,8 @@ final class CatSourceService {
     /// 正在下载中的猫源脚本：同一地址只下载一次，网盘与采集同时请求时共享结果
     private var jsDownloads: [String: Task<String?, Never>] = [:]
     private var bundleCache: [String: CatSourceBundle] = [:]
+    /// 轻量解析得到的站源列表（详情页网盘 / 直播用，不触发完整配置中心解析）
+    private var liteSitesCache: [String: [CatSourceSite]] = [:]
     private var searchCache: [String: (hits: [CatSourceHit], at: Date)] = [:]
     private let lock = NSLock()
     private let searchCacheTTL: TimeInterval = 180
@@ -315,6 +317,40 @@ final class CatSourceService {
         return parsed
     }
 
+    /// 轻量解析：详情页网盘 / 直播只需要站源列表和脚本原文，不解析配置中心。
+    /// 完整解析会把几 MB 的脚本整份解码并跑多轮正则（实测 5～25 秒、内存峰值高），
+    /// 详情页走这里只需百毫秒级，避免多个猫源同时解析把手机拖卡甚至被系统杀掉。
+    func liteBundle(for resource: RexResource) async -> (sites: [CatSourceSite], script: String)? {
+        guard let jsString = Self.jsURLString(from: resource.address) else { return nil }
+        lock.lock()
+        if let full = bundleCache[jsString] {
+            lock.unlock()
+            return (full.sites, full.sourceScript)
+        }
+        if let cached = liteSitesCache[jsString] {
+            lock.unlock()
+            guard let text = await jsSource(forRaw: resource.address) else { return nil }
+            return (cached, text)
+        }
+        lock.unlock()
+        guard let text = await jsSource(forRaw: resource.address) else { return nil }
+        let started = Date()
+        let parsed = await Task.detached(priority: .userInitiated) {
+            CatSourceBundle.parseSites(js: text)
+        }.value
+        if parsed.isEmpty {
+            // 没有字面量 meta 站点表的源（少见）回退完整解析，保证站点列表正确
+            guard let full = await bundle(for: resource) else { return nil }
+            return (full.sites, full.sourceScript)
+        }
+        let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+        RexLog.info(.cat, "猫源站点轻量解析 \(URL(string: jsString)?.host ?? "猫源"): \(parsed.count) 站源 (\(elapsed)ms)")
+        lock.lock()
+        liteSitesCache[jsString] = parsed
+        lock.unlock()
+        return (parsed, text)
+    }
+
     // MARK: - TVBox / CatVod JS 猫源
 
     /// 网页版猫源 bundle（唐三 / 豆儿）里也有 UI 用的 `function search`，不能只凭单个函数名判定为 TVBox 爬虫。
@@ -357,7 +393,7 @@ final class CatSourceService {
             guard let self,
                   let (_, auth) = Self.splitCredentials(raw),
                   let jsURL = URL(string: jsString),
-                  let data = try? await Self.fetch(jsURL, auth: auth, timeout: 12, deadline: nil, gated: false) else { return nil }
+                  let data = try? await Self.fetch(jsURL, auth: auth, timeout: 20, deadline: nil, gated: false) else { return nil }
             let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
             self.lock.lock()
             self.jsSourceCache[jsString] = text

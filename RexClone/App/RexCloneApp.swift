@@ -8,6 +8,9 @@ struct RexCloneApp: App {
         RexLog.shared.bootstrap()
         RexHomeIndicatorState.shared.installIfNeeded()
         RexStatusBarStyleState.shared.installIfNeeded()
+        Task { @MainActor in
+            CatSourceWarmup.schedule()
+        }
     }
 
     var body: some Scene {

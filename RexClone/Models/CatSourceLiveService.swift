@@ -54,9 +54,9 @@ final class CatSourceLiveService {
         var seen = Set<String>()
         for resource in resources {
             if Task.isCancelled { break }
-            guard let bundle = await CatSourceService.shared.bundle(for: resource) else { continue }
+            guard let lite = await CatSourceService.shared.liteBundle(for: resource) else { continue }
             let sourceKey = CatSourceConfigStore.key(forAddress: resource.address)
-            for site in bundle.liveSites {
+            for site in lite.sites where site.category == .live || site.category == .sports {
                 let raw = CatSourceResourceService.rawKey(site.id)
                 guard !raw.isEmpty else { continue }
                 let id = "\(sourceKey)|\(raw)"
@@ -248,11 +248,11 @@ final class CatSourceLiveService {
 
     private func endpoint(for site: CatSourceLiveSite, catResources: [RexResource]) async -> (base: String, origin: String)? {
         guard let resource = catResources.first(where: { CatSourceConfigStore.key(forAddress: $0.address) == site.sourceKey }),
-              let bundle = await CatSourceService.shared.bundle(for: resource),
-              !bundle.sourceScript.isEmpty else { return nil }
+              let lite = await CatSourceService.shared.liteBundle(for: resource),
+              !lite.script.isEmpty else { return nil }
         let port: Int
         do {
-            port = try await CatSourceNodeRuntime.shared.servicePort(sourceKey: site.sourceKey, script: bundle.sourceScript)
+            port = try await CatSourceNodeRuntime.shared.servicePort(sourceKey: site.sourceKey, script: lite.script)
         } catch {
             RexLog.warn(.cat, "直播资源：猫源节点不可用 \(site.sourceName)：\(error.localizedDescription)")
             return nil

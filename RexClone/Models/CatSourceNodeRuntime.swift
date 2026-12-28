@@ -57,6 +57,11 @@ final class CatSourceNodeRuntime {
         return started.port
     }
 
+    /// 预热内嵌 Node 控制服务（不启动具体猫源）：首次启动约 8～9 秒，提前跑掉可省去详情页等待
+    func warmUp() async throws {
+        _ = try await ensureBooted()
+    }
+
     private func prepareSource(sourceKey: String, script: String) async throws -> (key: String, port: Int, page: String) {
         let key = Self.sanitized(key: sourceKey)
         let signature = script.hashValue
@@ -772,6 +777,33 @@ private actor AsyncMutex {
         } else {
             let next = waiters.removeFirst()
             next.resume()
+        }
+    }
+}
+
+/// App 启动后的后台预热：提前启动内嵌 Node 控制服务，并预启动资源库里第一个猫源，
+/// 用户进入详情页时网盘搜索直接复用已就绪的节点，不用再等 Node 冷启动与脚本 require。
+enum CatSourceWarmup {
+    private static var started = false
+
+    @MainActor
+    static func schedule() {
+        guard !started else { return }
+        started = true
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            do {
+                try await CatSourceNodeRuntime.shared.warmUp()
+            } catch {
+                RexLog.warn(.cat, "猫源节点预热失败：\(error.localizedDescription)")
+                return
+            }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            let resources: [RexResource] = await MainActor.run { RexResourceStore.shared.searchableCatSources }
+            guard let first = resources.first else { return }
+            guard let lite = await CatSourceService.shared.liteBundle(for: first), !lite.script.isEmpty else { return }
+            let key = CatSourceConfigStore.key(forAddress: first.address)
+            _ = try? await CatSourceNodeRuntime.shared.servicePort(sourceKey: key, script: lite.script)
         }
     }
 }

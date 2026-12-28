@@ -218,11 +218,12 @@ extension CatSourceBundle {
     static func parse(js: String) -> CatSourceBundle {
         let text = decodeEscapes(js)
 
-        // 1) 站源 meta
+        // 1) 站源 meta（手写扫描比全量正则快很多）
         var sites: [CatSourceSite] = []
         var seenKeys = Set<String>()
         var version: String? = nil
-        for meta in parseMetas(text) {
+        let metaBytes = Array(text.utf8)
+        for meta in parseMetaLiterals(metaBytes) {
             if meta.name.contains("日期:") || meta.name.contains("日期：") {
                 if version == nil {
                     let parts = meta.name.components(separatedBy: CharacterSet(charactersIn: ":："))
@@ -390,26 +391,9 @@ extension CatSourceBundle {
 
     // MARK: 正则提取
 
-    private static func parseMetas(_ text: String) -> [(key: String, name: String, type: Int)] {
-        let pattern = "meta\\s*:\\s*\\{\\s*key\\s*:\\s*[\"']([^\"']+)[\"']\\s*,\\s*name\\s*:\\s*[\"']([^\"']+)[\"']\\s*(?:,\\s*type\\s*:\\s*(\\d+))?"
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
-        let ns = text as NSString
-        var out: [(key: String, name: String, type: Int)] = []
-        for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            let key = ns.substring(with: m.range(at: 1))
-            let name = ns.substring(with: m.range(at: 2))
-            var type = 0
-            if m.range(at: 3).location != NSNotFound, let n = Int(ns.substring(with: m.range(at: 3))) {
-                type = n
-            }
-            out.append((key, name, type))
-        }
-        return out
-    }
-
-    /// 豆儿 bundle 的配置中心里有一张 nodejs_* 站点表，形如
-    /// `{key:"nodejs_muou",api:"/muou/urls"}` / `{key:"nodejs_guanying",api:"/guanying/config",type:"domain-cookie"}`
     private static func parseNodeSiteConfigs(_ text: String) -> [CatSourceSite] {
+        // 先做轻量判断再复制整份文本，避免每次都多占几 MB
+        guard text.contains("nodejs_baseset") else { return [] }
         let normalized = text.replacingOccurrences(of: "\\\"", with: "\"")
         guard normalized.contains("nodejs_baseset") else { return [] }
         let pattern = "\\{\\s*key\\s*:\\s*\"nodejs_([A-Za-z0-9_-]+)\"\\s*,\\s*api\\s*:\\s*\"[^\"]*\"(?:\\s*,\\s*type\\s*:\\s*\"([a-z-]+)\")?"
@@ -583,50 +567,246 @@ extension CatSourceBundle {
         return nil
     }
 
+    // MARK: 轻量解析（详情页网盘 / 直播只用站点列表）
+
+    /// 只提取站源 meta 列表：直接扫描原始 UTF-8 字节，不做整份转义解码、不跑多轮全量正则。
+    /// 几 MB 的猫源脚本完整解析要十几到二十几秒且内存峰值高，详情页只需要站点列表，
+    /// 用这里手写扫描可以降到百毫秒级。
+    static func parseSites(js: String) -> [CatSourceSite] {
+        let bytes = Array(js.utf8)
+        var sites: [CatSourceSite] = []
+        var seen = Set<String>()
+        for meta in parseMetaLiterals(bytes) {
+            if meta.name.contains("日期:") || meta.name.contains("日期：") { continue }
+            guard meta.type != 4, meta.key != "webpage" else { continue }
+            guard seen.insert(meta.key).inserted else { continue }
+            sites.append(CatSourceSite(
+                id: meta.key,
+                name: meta.name,
+                type: meta.type,
+                category: classify(name: meta.name, key: meta.key)
+            ))
+        }
+        return sites
+    }
+
+    private static func isIdentByte(_ b: UInt8) -> Bool {
+        (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 36
+    }
+
+    private static func skipWS(_ p: UnsafePointer<UInt8>, _ i: inout Int, _ n: Int) {
+        while i < n {
+            let b = p[i]
+            if b == 32 || b == 9 || b == 10 || b == 13 { i += 1 } else { break }
+        }
+    }
+
+    /// 读取一个引号字符串（支持单 / 双引号与反斜杠转义），返回解码后的文本与下一个位置
+    private static func readQuoted(_ p: UnsafePointer<UInt8>, _ start: Int, _ n: Int) -> (String, Int) {
+        let quote = p[start]
+        var j = start + 1
+        let contentStart = j
+        while j < n {
+            let b = p[j]
+            if b == 92 { j += 2; continue }
+            if b == quote { break }
+            j += 1
+        }
+        let end = min(j, n)
+        let raw = String(decoding: UnsafeBufferPointer(start: p + contentStart, count: max(0, end - contentStart)), as: UTF8.self)
+        let decoded = raw.contains("\\") ? decodeEscapes(raw) : raw
+        return (decoded, min(end + 1, n))
+    }
+
+    /// 跳过一个字段值（字符串 / 嵌套对象 / 数组 / 表达式），停在顶层 `,` 或 `}` 之前
+    private static func skipValue(_ p: UnsafePointer<UInt8>, _ idx: inout Int, _ n: Int) {
+        var depth = 0
+        while idx < n {
+            let b = p[idx]
+            if b == 34 || b == 39 || b == 96 {
+                let q = b
+                idx += 1
+                while idx < n {
+                    if p[idx] == 92 { idx += 2; continue }
+                    if p[idx] == q { idx += 1; break }
+                    idx += 1
+                }
+                continue
+            }
+            if b == 123 || b == 91 || b == 40 { depth += 1; idx += 1; continue }
+            if b == 125 || b == 93 || b == 41 {
+                if depth == 0 { return }
+                depth -= 1
+                idx += 1
+                continue
+            }
+            if depth == 0 && b == 44 { return }
+            idx += 1
+        }
+    }
+
+    /// 解析 `{ key: 'xxx', name: 'yyy', type: 1 }` 形式的 meta 对象；值不是字面量的返回 nil
+    private static func parseMetaObject(_ p: UnsafePointer<UInt8>, _ idx: inout Int, _ n: Int) -> (key: String, name: String, type: Int)? {
+        var key: String? = nil
+        var name: String? = nil
+        var type = 0
+        while idx < n {
+            skipWS(p, &idx, n)
+            guard idx < n else { break }
+            if p[idx] == 125 { idx += 1; break }
+            if p[idx] == 44 { idx += 1; continue }
+            let field: String
+            if p[idx] == 34 || p[idx] == 39 {
+                let (s, next) = readQuoted(p, idx, n)
+                field = s
+                idx = next
+            } else {
+                let start = idx
+                while idx < n, isIdentByte(p[idx]) { idx += 1 }
+                if idx == start { return nil }
+                field = String(decoding: UnsafeBufferPointer(start: p + start, count: idx - start), as: UTF8.self)
+            }
+            skipWS(p, &idx, n)
+            guard idx < n, p[idx] == 58 else { return nil } // ':'
+            idx += 1
+            skipWS(p, &idx, n)
+            if field == "key" || field == "name" {
+                guard idx < n, p[idx] == 34 || p[idx] == 39 else { return nil }
+                let (s, next) = readQuoted(p, idx, n)
+                idx = next
+                if field == "key" { key = s } else { name = s }
+            } else if field == "type" {
+                if idx < n, p[idx] >= 48, p[idx] <= 57 {
+                    var value = 0
+                    while idx < n, p[idx] >= 48, p[idx] <= 57 {
+                        value = value * 10 + Int(p[idx] - 48)
+                        idx += 1
+                    }
+                    type = value
+                } else {
+                    skipValue(p, &idx, n)
+                }
+            } else {
+                skipValue(p, &idx, n)
+            }
+            skipWS(p, &idx, n)
+            if idx < n, p[idx] == 44 {
+                idx += 1
+            } else if idx < n, p[idx] == 125 {
+                idx += 1
+                break
+            } else {
+                break
+            }
+        }
+        guard let k = key, !k.isEmpty, let nm = name else { return nil }
+        return (k, nm, type)
+    }
+
+    private static func parseMetaLiterals(_ bytes: [UInt8]) -> [(key: String, name: String, type: Int)] {
+        var out: [(key: String, name: String, type: Int)] = []
+        let n = bytes.count
+        bytes.withUnsafeBufferPointer { buf in
+            guard let p = buf.baseAddress else { return }
+            var i = 0
+            while i + 4 <= n {
+                if p[i] == 109, p[i + 1] == 101, p[i + 2] == 116, p[i + 3] == 97 { // "meta"
+                    let prevOK = i == 0 || !isIdentByte(p[i - 1])
+                    let nextOK = i + 4 >= n || !isIdentByte(p[i + 4])
+                    if prevOK && nextOK {
+                        var j = i + 4
+                        if j < n, p[j] == 34 || p[j] == 39 { j += 1 } // "meta" / 'meta'
+                        skipWS(p, &j, n)
+                        if j < n, p[j] == 58 { // ':'
+                            j += 1
+                            skipWS(p, &j, n)
+                            if j < n, p[j] == 123 { // '{'
+                                j += 1
+                                if let meta = parseMetaObject(p, &j, n) {
+                                    out.append(meta)
+                                }
+                                i = max(j, i + 4)
+                                continue
+                            }
+                        }
+                    }
+                }
+                i += 1
+            }
+        }
+        return out
+    }
+
     // MARK: 转义解码
 
-    /// 猫源 bundle 里中文以 \uXXXX 形式存在，解析前统一还原（同时处理 \/）。
+    /// 猫源 bundle 里中文以 \uXXXX 形式存在，解析前统一还原（同时处理 \xXX 与 \/）。
+    /// 直接按 UTF-8 字节处理，避免把几 MB 文本转成两份 UTF-16 数组造成内存峰值。
     private static func decodeEscapes(_ s: String) -> String {
-        let units = Array(s.utf16)
-        var out = [UInt16]()
-        out.reserveCapacity(units.count)
+        let bytes = Array(s.utf8)
+        var out = [UInt8]()
+        out.reserveCapacity(bytes.count)
+        let n = bytes.count
         var i = 0
-        let n = units.count
+        func appendCodePoint(_ v: UInt32) {
+            if v < 0x80 {
+                out.append(UInt8(v))
+            } else if v < 0x800 {
+                out.append(UInt8(0xC0 | (v >> 6)))
+                out.append(UInt8(0x80 | (v & 0x3F)))
+            } else if v < 0x10000 {
+                out.append(UInt8(0xE0 | (v >> 12)))
+                out.append(UInt8(0x80 | ((v >> 6) & 0x3F)))
+                out.append(UInt8(0x80 | (v & 0x3F)))
+            } else {
+                out.append(UInt8(0xF0 | (v >> 18)))
+                out.append(UInt8(0x80 | ((v >> 12) & 0x3F)))
+                out.append(UInt8(0x80 | ((v >> 6) & 0x3F)))
+                out.append(UInt8(0x80 | (v & 0x3F)))
+            }
+        }
         while i < n {
-            let u = units[i]
-            if u == 92 && i + 1 < n {
-                let next = units[i + 1]
-                if next == 117, i + 5 < n, let v = hex4(units, i + 2) {
-                    out.append(v)
+            let b = bytes[i]
+            if b == 92 && i + 1 < n {
+                let next = bytes[i + 1]
+                if next == 117, i + 5 < n, let v = hex4(bytes, i + 2) { // \uXXXX
+                    if v >= 0xD800 && v <= 0xDBFF,
+                       i + 11 < n, bytes[i + 6] == 92, bytes[i + 7] == 117,
+                       let low = hex4(bytes, i + 8), low >= 0xDC00 && low <= 0xDFFF {
+                        let code = 0x10000 + ((UInt32(v) - 0xD800) << 10) + (UInt32(low) - 0xDC00)
+                        appendCodePoint(code)
+                        i += 12
+                        continue
+                    }
+                    appendCodePoint(v >= 0xD800 && v <= 0xDFFF ? 0xFFFD : UInt32(v))
                     i += 6
                     continue
                 }
-                if next == 120, i + 3 < n, let v = hex2(units, i + 2) {
-                    out.append(v)
+                if next == 120, i + 3 < n, let v = hex2(bytes, i + 2) { // \xXX
+                    appendCodePoint(UInt32(v))
                     i += 4
                     continue
                 }
-                if next == 47 {
+                if next == 47 { // \/
                     out.append(47)
                     i += 2
                     continue
                 }
             }
-            out.append(u)
+            out.append(b)
             i += 1
         }
-        return String(decoding: out, as: UTF16.self)
+        return String(decoding: out, as: UTF8.self)
     }
 
-    private static func hex2(_ units: [UInt16], _ start: Int) -> UInt16? {
+    private static func hex2(_ bytes: [UInt8], _ start: Int) -> UInt16? {
         var value: UInt16 = 0
         for k in 0..<2 {
-            let c = units[start + k]
+            let c = bytes[start + k]
             let d: UInt16
             switch c {
-            case 48...57: d = c - 48
-            case 65...70: d = c - 55
-            case 97...102: d = c - 87
+            case 48...57: d = UInt16(c - 48)
+            case 65...70: d = UInt16(c - 55)
+            case 97...102: d = UInt16(c - 87)
             default: return nil
             }
             value = (value << 4) | d
@@ -634,15 +814,15 @@ extension CatSourceBundle {
         return value
     }
 
-    private static func hex4(_ units: [UInt16], _ start: Int) -> UInt16? {
+    private static func hex4(_ bytes: [UInt8], _ start: Int) -> UInt16? {
         var value: UInt16 = 0
         for k in 0..<4 {
-            let c = units[start + k]
+            let c = bytes[start + k]
             let d: UInt16
             switch c {
-            case 48...57: d = c - 48
-            case 65...70: d = c - 55
-            case 97...102: d = c - 87
+            case 48...57: d = UInt16(c - 48)
+            case 65...70: d = UInt16(c - 55)
+            case 97...102: d = UInt16(c - 87)
             default: return nil
             }
             value = (value << 4) | d
