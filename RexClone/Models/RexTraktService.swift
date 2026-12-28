@@ -243,7 +243,7 @@ final class RexTraktService: ObservableObject {
         let refresh = json["refresh_token"] as? String ?? token.refreshToken
         let expires = (json["expires_in"] as? Int) ?? 7776000
         let updated = Token(accessToken: access, refreshToken: refresh, expiresAt: Date().addingTimeInterval(TimeInterval(expires)))
-        token = updated
+        self.token = updated
         return updated.accessToken
     }
 

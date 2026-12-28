@@ -1270,9 +1270,7 @@ struct CalendarView: View {
             if trakt.isLoading {
                 ProgressView().scaleEffect(0.7)
             } else if let sync = trakt.lastSyncedAt {
-                let f = DateFormatter()
-                f.dateFormat = "HH:mm"
-                Text("同步 \(f.string(from: sync))")
+                Text("同步 \(RexTraktTimeFormat.hm.string(from: sync))")
                     .font(.rex(10.5, .medium))
                     .foregroundColor(RexTheme.textSecondary)
             }
@@ -1850,7 +1848,7 @@ private enum RexCalendarDateFormat {
     }()
 }
 
-private enum RexTraktTimeFormat {
+enum RexTraktTimeFormat {
     static let hm: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "zh_CN")

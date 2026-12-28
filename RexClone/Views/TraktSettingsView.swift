@@ -107,9 +107,7 @@ struct TraktSettingsView: View {
                     statMini(value: "\(trakt.entries.count)", title: "排播")
                     statMini(value: "\(trakt.watching.count)", title: "在追")
                     if let sync = trakt.lastSyncedAt {
-                        let f = DateFormatter()
-                        f.dateFormat = "HH:mm"
-                        statMini(value: f.string(from: sync), title: "上次同步")
+                        statMini(value: RexTraktTimeFormat.hm.string(from: sync), title: "上次同步")
                     }
                 }
                 .padding(.top, 4)
@@ -300,7 +298,7 @@ struct TraktSettingsView: View {
             }
 
             Button("取消授权") {
-                device = nil
+                self.device = nil
                 statusMessage = nil
                 errorMessage = nil
             }
