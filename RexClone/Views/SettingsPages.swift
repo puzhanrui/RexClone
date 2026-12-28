@@ -690,6 +690,11 @@ struct DataResourcesView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    // 点击空白处收起已展开的删除按钮
+                    if openRowID != nil { openRowID = nil }
+                }
             }
 
             if let toast = toast {
@@ -716,6 +721,8 @@ struct DataResourcesView: View {
 // MARK: - Modules settings
 
 private struct SwipeToDeleteCard<Content: View>: View {
+    let rowID: String
+    @Binding var openRowID: String?
     let onDelete: () -> Void
     let onTap: () -> Void
     private let content: Content
@@ -724,16 +731,20 @@ private struct SwipeToDeleteCard<Content: View>: View {
     @State private var isDragging = false
     private let revealWidth: CGFloat = 84
 
-    init(onDelete: @escaping () -> Void,
+    init(rowID: String,
+         openRowID: Binding<String?>,
+         onDelete: @escaping () -> Void,
          onTap: @escaping () -> Void = {},
          @ViewBuilder content: () -> Content) {
+        self.rowID = rowID
+        self._openRowID = openRowID
         self.onDelete = onDelete
         self.onTap = onTap
         self.content = content()
     }
 
     private func close() {
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { offset = 0 }
+        withAnimation(.easeOut(duration: 0.2)) { offset = 0 }
         startOffset = 0
     }
 
@@ -741,6 +752,7 @@ private struct SwipeToDeleteCard<Content: View>: View {
         ZStack(alignment: .trailing) {
             Button(role: .destructive) {
                 close()
+                if openRowID == rowID { openRowID = nil }
                 onDelete()
             } label: {
                 VStack(spacing: 4) {
@@ -769,6 +781,9 @@ private struct SwipeToDeleteCard<Content: View>: View {
                 .onTapGesture {
                     if offset < 0 {
                         close()
+                        if openRowID == rowID { openRowID = nil }
+                    } else if let open = openRowID, open != rowID {
+                        openRowID = nil
                     } else {
                         onTap()
                     }
@@ -780,11 +795,12 @@ private struct SwipeToDeleteCard<Content: View>: View {
                             let tx = value.translation.width
                             let ty = value.translation.height
                             if !isDragging {
-                                // 关闭状态只接左滑；已展开时允许右滑收回
                                 guard abs(tx) > 6, abs(tx) > abs(ty) * 0.8 else { return }
+                                // 关闭状态只接左滑；已展开时允许右滑收回
                                 guard tx < 0 || offset < 0 else { return }
                                 isDragging = true
                                 startOffset = offset
+                                if tx < 0, openRowID != rowID { openRowID = rowID }
                             }
                             offset = min(0, max(-revealWidth - 14, startOffset + tx))
                         }
@@ -794,21 +810,28 @@ private struct SwipeToDeleteCard<Content: View>: View {
                             let predicted = value.predictedEndTranslation.width
                             let willOpen = predicted < -revealWidth * 0.4 || value.translation.width < -revealWidth * 0.3
                             let target: CGFloat = willOpen ? -revealWidth : 0
-                            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            withAnimation(.easeOut(duration: 0.2)) {
                                 offset = target
                             }
                             startOffset = target
+                            if willOpen {
+                                if openRowID != rowID { openRowID = rowID }
+                            } else if openRowID == rowID {
+                                openRowID = nil
+                            }
                         }
                 )
-                .contextMenu {
-                    Button(role: .destructive) {
-                        onDelete()
-                    } label: {
-                        Label("删除", systemImage: "trash")
-                    }
+                .transaction { transaction in
+                    if isDragging { transaction.animation = nil }
                 }
         }
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .onChange(of: openRowID) { newValue in
+            // 别的行展开时，本行自动收回，保证同一时间只有一个删除按钮
+            if newValue != rowID, offset != 0 {
+                close()
+            }
+        }
     }
 }
 
@@ -823,6 +846,7 @@ struct ModulesSettingsView: View {
     @State private var moduleName = ""
     @State private var adding = false
     @State private var toast: String?
+    @State private var openRowID: String?
 
     private var catResources: [RexResource] {
         resourceStore.resources.filter { $0.kind == .catSource }
@@ -846,6 +870,11 @@ struct ModulesSettingsView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    // 点击空白处收起已展开的删除按钮
+                    if openRowID != nil { openRowID = nil }
+                }
             }
 
             if let toast = toast {
@@ -1070,7 +1099,7 @@ struct ModulesSettingsView: View {
             } else {
                 VStack(spacing: 10) {
                     ForEach(subscriptionStore.subscriptions) { sub in
-                        SwipeToDeleteCard(onDelete: {
+                        SwipeToDeleteCard(rowID: sub.url, openRowID: $openRowID, onDelete: {
                             subscriptionStore.remove(sub)
                             showToast("已删除订阅")
                         }, onTap: {
@@ -1131,7 +1160,7 @@ struct ModulesSettingsView: View {
             } else {
                 VStack(spacing: 10) {
                     ForEach(catResources) { resource in
-                        SwipeToDeleteCard(onDelete: {
+                        SwipeToDeleteCard(rowID: resource.id.uuidString, openRowID: $openRowID, onDelete: {
                             resourceStore.remove(resource)
                             showToast("已删除猫源")
                         }, onTap: {
@@ -1326,6 +1355,11 @@ struct NotificationsView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    // 点击空白处收起已展开的删除按钮
+                    if openRowID != nil { openRowID = nil }
+                }
             }
 
             if let toast = toast {
@@ -1415,6 +1449,11 @@ struct ProxyView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    // 点击空白处收起已展开的删除按钮
+                    if openRowID != nil { openRowID = nil }
+                }
             }
 
             if let toast = toast {
@@ -1602,6 +1641,11 @@ struct AboutView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    // 点击空白处收起已展开的删除按钮
+                    if openRowID != nil { openRowID = nil }
+                }
             }
 
             if let toast = toast {
@@ -1671,6 +1715,11 @@ struct FeedbackView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    // 点击空白处收起已展开的删除按钮
+                    if openRowID != nil { openRowID = nil }
+                }
             }
 
             if let toast = toast {
