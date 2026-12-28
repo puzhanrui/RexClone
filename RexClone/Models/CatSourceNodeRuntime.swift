@@ -53,7 +53,6 @@ final class CatSourceNodeRuntime {
     /// 只保证源服务已启动并返回 127.0.0.1 端口（详情页播放资源直接调用源自己的 /spider 搜索接口）。
     func servicePort(sourceKey: String, script: String) async throws -> Int {
         let started = try await prepareSource(sourceKey: sourceKey, script: script)
-        RexLog.info(.cat, "猫源资源节点 \(started.key)：端口 \(started.port)")
         return started.port
     }
 
@@ -149,6 +148,7 @@ final class CatSourceNodeRuntime {
             lock.lock()
             activeSources[key] = (signature, port, page)
             lock.unlock()
+            RexLog.info(.cat, "猫源资源节点 \(key)：端口 \(port)")
             let tail = Self.tail(of: logURL, lines: 12)
             if !tail.isEmpty {
                 for line in tail.split(separator: "\n").suffix(6) {
@@ -800,10 +800,13 @@ enum CatSourceWarmup {
             }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             let resources: [RexResource] = await MainActor.run { RexResourceStore.shared.searchableCatSources }
-            guard let first = resources.first else { return }
-            guard let lite = await CatSourceService.shared.liteBundle(for: first), !lite.script.isEmpty else { return }
-            let key = CatSourceConfigStore.key(forAddress: first.address)
-            _ = try? await CatSourceNodeRuntime.shared.servicePort(sourceKey: key, script: lite.script)
+            // 依次预热所有猫源（每个源首次启动要 3～6 秒），进入详情页时不用再等源启动
+            for (index, resource) in resources.enumerated() {
+                if index > 0 { try? await Task.sleep(nanoseconds: 500_000_000) }
+                guard let lite = await CatSourceService.shared.liteBundle(for: resource), !lite.script.isEmpty else { continue }
+                let key = CatSourceConfigStore.key(forAddress: resource.address)
+                _ = try? await CatSourceNodeRuntime.shared.servicePort(sourceKey: key, script: lite.script)
+            }
         }
     }
 }
