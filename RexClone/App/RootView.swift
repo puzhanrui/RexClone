@@ -567,13 +567,6 @@ private struct RexSwipeBackGesture: UIViewRepresentable {
             return true
         }
 
-        /// 允许与页面内的横滑手势（如模块页左滑删除）同时识别，
-        /// 避免子视图的 DragGesture 抢走左边缘右滑返回。
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard parent.enabled else { return false }
-            return otherGestureRecognizer is UIPanGestureRecognizer
-        }
-
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard parent.enabled, let view = gestureRecognizer.view else { return false }
             // 有弹层（sheet / alert）时不触发返回

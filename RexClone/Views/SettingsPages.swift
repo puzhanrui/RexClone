@@ -715,6 +715,75 @@ struct DataResourcesView: View {
 
 // MARK: - Modules settings
 
+/// 用 UIKit 的 UIPanGestureRecognizer 接管行内横滑。
+/// SwiftUI 的 DragGesture 挂在 ScrollView 里时，滚动视图的 pan 先识别就会把它取消，
+/// 表现就是“有时滑得动、有时没反应”；UIKit 手势可以在识别前用 delegate 精确判定方向。
+private struct RowPanGesture: UIViewRepresentable {
+    let canBegin: (_ velocity: CGPoint, _ location: CGPoint) -> Bool
+    let onBegan: () -> Void
+    let onChanged: (_ translationX: CGFloat) -> Void
+    let onEnded: (_ translationX: CGFloat, _ velocityX: CGFloat) -> Void
+    let onCancelled: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handle(_:)))
+        pan.delegate = context.coordinator
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = false
+        view.addGestureRecognizer(pan)
+        context.coordinator.pan = pan
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: RowPanGesture
+        weak var pan: UIPanGestureRecognizer?
+
+        init(_ parent: RowPanGesture) {
+            self.parent = parent
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view else { return false }
+            return parent.canBegin(pan.velocity(in: view), pan.location(in: view))
+        }
+
+        /// 只允许与 ScrollView 的 pan 同时识别，横向拖动不会被纵向滚动取消；
+        /// 页面右滑返回等其他手势仍按默认互斥，由各自的 shouldBegin 决定归属。
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard otherGestureRecognizer is UIPanGestureRecognizer else { return false }
+            return otherGestureRecognizer.view is UIScrollView
+        }
+
+        @objc func handle(_ gesture: UIPanGestureRecognizer) {
+            guard let view = gesture.view else { return }
+            let tx = gesture.translation(in: view).x
+            let vx = gesture.velocity(in: view).x
+            switch gesture.state {
+            case .began:
+                parent.onBegan()
+            case .changed:
+                parent.onChanged(tx)
+            case .ended:
+                parent.onEnded(tx, vx)
+            case .cancelled, .failed:
+                parent.onCancelled()
+            default:
+                break
+            }
+        }
+    }
+}
+
 private struct SwipeToDeleteCard<Content: View>: View {
     let rowID: String
     @Binding var openRowID: String?
@@ -741,6 +810,26 @@ private struct SwipeToDeleteCard<Content: View>: View {
     private func close() {
         withAnimation(.easeOut(duration: 0.2)) { offset = 0 }
         startOffset = 0
+    }
+
+    /// 松手后按速度与当前位移决定吸附到展开还是收回。
+    private func settle(velocityX: CGFloat) {
+        isDragging = false
+        let target: CGFloat
+        if velocityX > 260 {
+            target = 0
+        } else if velocityX < -260 {
+            target = -revealWidth
+        } else {
+            target = offset < -revealWidth * 0.5 ? -revealWidth : 0
+        }
+        withAnimation(.easeOut(duration: 0.2)) { offset = target }
+        startOffset = target
+        if target != 0 {
+            if openRowID != rowID { openRowID = rowID }
+        } else if openRowID == rowID {
+            openRowID = nil
+        }
     }
 
     var body: some View {
@@ -773,6 +862,37 @@ private struct SwipeToDeleteCard<Content: View>: View {
                 .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.9)))
                 .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .offset(x: offset)
+                .overlay(
+                    RowPanGesture(
+                        canBegin: { velocity, location in
+                            let vx = velocity.x
+                            let vy = velocity.y
+                            guard abs(vx) > abs(vy) * 1.1, abs(vx) > 40 else { return false }
+                            if vx > 0 {
+                                // 关闭状态不接右滑；左边缘右滑交给页面返回手势
+                                if offset == 0 { return false }
+                                if location.x <= 60 { return false }
+                            }
+                            return true
+                        },
+                        onBegan: {
+                            startOffset = offset
+                            isDragging = true
+                        },
+                        onChanged: { tx in
+                            offset = min(0, max(-revealWidth - 14, startOffset + tx))
+                        },
+                        onEnded: { _, vx in
+                            guard isDragging else { return }
+                            settle(velocityX: vx)
+                        },
+                        onCancelled: {
+                            guard isDragging else { return }
+                            isDragging = false
+                            withAnimation(.easeOut(duration: 0.2)) { offset = startOffset }
+                        }
+                    )
+                )
                 .onTapGesture {
                     if offset < 0 {
                         close()
@@ -783,47 +903,11 @@ private struct SwipeToDeleteCard<Content: View>: View {
                         onTap()
                     }
                 }
-                // 同时接手势，避免被外层 ScrollView 的纵向滚动吞掉；横向位移明显时才接管
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 8, coordinateSpace: .local)
-                        .onChanged { value in
-                            let tx = value.translation.width
-                            let ty = value.translation.height
-                            if !isDragging {
-                                guard abs(tx) > 6, abs(tx) > abs(ty) * 0.8 else { return }
-                                // 关闭状态只接左滑；已展开时允许右滑收回
-                                guard tx < 0 || offset < 0 else { return }
-                                isDragging = true
-                                startOffset = offset
-                                if tx < 0, openRowID != rowID { openRowID = rowID }
-                            }
-                            offset = min(0, max(-revealWidth - 14, startOffset + tx))
-                        }
-                        .onEnded { value in
-                            guard isDragging else { return }
-                            isDragging = false
-                            let predicted = value.predictedEndTranslation.width
-                            let willOpen = predicted < -revealWidth * 0.4 || value.translation.width < -revealWidth * 0.3
-                            let target: CGFloat = willOpen ? -revealWidth : 0
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                offset = target
-                            }
-                            startOffset = target
-                            if willOpen {
-                                if openRowID != rowID { openRowID = rowID }
-                            } else if openRowID == rowID {
-                                openRowID = nil
-                            }
-                        }
-                )
-                .transaction { transaction in
-                    if isDragging { transaction.animation = nil }
-                }
         }
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onChange(of: openRowID) { newValue in
-            // 别的行展开时，本行自动收回，保证同一时间只有一个删除按钮
-            if newValue != rowID, offset != 0 {
+            // 别的行展开时，本行自动收回；拖动中的行不被打断
+            if newValue != rowID, offset != 0, !isDragging {
                 close()
             }
         }
