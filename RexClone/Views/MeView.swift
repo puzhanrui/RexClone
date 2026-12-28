@@ -200,63 +200,6 @@ struct MeView: View {
             .stroke(RexTheme.hairline(alpha), lineWidth: 0.8)
     }
 
-    /// 收藏（方块）与在看（方块）并排成一行
-    private func isPairedWithWatching(_ module: RexMyModuleConfig, at index: Int, in visible: [RexMyModuleConfig]) -> Bool {
-        guard module.kind == .favorites, module.style != "poster" else { return false }
-        guard index + 1 < visible.count else { return false }
-        let next = visible[index + 1]
-        guard next.kind == .watching, next.style != "poster" else { return false }
-        return !watchingRecords.isEmpty || editing
-    }
-
-    private func shouldSkipInPair(_ module: RexMyModuleConfig, at index: Int, in visible: [RexMyModuleConfig]) -> Bool {
-        guard module.kind == .watching, module.style != "poster", index > 0 else { return false }
-        let prev = visible[index - 1]
-        return prev.kind == .favorites && prev.style != "poster"
-    }
-
-    // MARK: - 模块包装（编辑态显示 ... 按钮）
-
-    @ViewBuilder
-    private func moduleBlock(_ module: RexMyModuleConfig, visibleIndex: Int) -> some View {
-        if module.kind == .watching && watchingRecords.isEmpty && !editing {
-            EmptyView()
-        } else if isEmptyForHiddenRule(module.kind) && !editing {
-            EmptyView()
-        } else {
-            ZStack(alignment: .topTrailing) {
-                moduleContent(module, visibleIndex: visibleIndex)
-
-                if editing {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            editMenuModule = module
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(RexTheme.textPrimary)
-                            .frame(width: 30, height: 30)
-                            .background(Circle().fill(RexTheme.surfaceStyle(0.92)))
-                            .overlay(Circle().stroke(RexTheme.hairline(0.7), lineWidth: 0.8))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.top, 2)
-                    .padding(.trailing, 4)
-                }
-            }
-        }
-    }
-
-    private func isEmptyForHiddenRule(_ kind: RexMyModuleKind) -> Bool {
-        switch kind {
-        case .subscriptions: return subscriptionStore.subscriptions.isEmpty
-        case .downloads: return downloadManager.visibleTasks.isEmpty
-        case .watching: return watchingRecords.isEmpty
-        default: return false
-        }
-    }
-
     // MARK: - v1 版式分发（保留模块开关与顺序）
 
     private let quickKinds: [RexMyModuleKind] = [.watchlist, .favorites, .history, .subscriptions, .downloads, .watching]
