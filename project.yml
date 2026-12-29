@@ -29,12 +29,8 @@ targets:
       properties:
         CFBundleDisplayName: RexClone
         CFBundleName: RexClone
-        CFBundleURLTypes:
-          - CFBundleURLName: trakt-oauth
-            CFBundleURLSchemes:
-              - rexclone
-        CFBundleShortVersionString: "3.16"
-        CFBundleVersion: "134"
+        CFBundleShortVersionString: "3.17"
+        CFBundleVersion: "135"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: 用于在本机运行猫源配置服务（仅 127.0.0.1 本地通信）

@@ -1,15 +1,28 @@
 import SwiftUI
-import AuthenticationServices
-import UIKit
+import SafariServices
 
-private final class TraktAuthPresentation: NSObject, ASWebAuthenticationPresentationContextProviding {
-    static let shared = TraktAuthPresentation()
+private struct TraktAuthBrowser: UIViewControllerRepresentable {
+    let url: URL
+    @Binding var isPresented: Bool
 
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        let scenes = UIApplication.shared.connectedScenes
-        let windowScene = scenes.first { $0.activationState == .foregroundActive } as? UIWindowScene
-        let window = windowScene?.windows.first { $0.isKeyWindow }
-        return window ?? ASPresentationAnchor()
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let vc = SFSafariViewController(url: url)
+        vc.delegate = context.coordinator
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(isPresented: $isPresented)
+    }
+
+    final class Coordinator: NSObject, SFSafariViewControllerDelegate {
+        let isPresented: Binding<Bool>
+        init(isPresented: Binding<Bool>) { self.isPresented = isPresented }
+        func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+            isPresented.wrappedValue = false
+        }
     }
 }
 
@@ -17,9 +30,8 @@ struct TraktSettingsView: View {
     @ObservedObject private var trakt = RexTraktService.shared
     @State private var clientID: String = ""
     @State private var clientSecret: String = ""
-    @State private var showSecret = false
-    @State private var authSession: ASWebAuthenticationSession?
-    @State private var authState: String?
+    @State private var authPageURL: URL?
+    @State private var showBrowser = false
     @State private var authorizing = false
     @State private var statusMessage: String?
     @State private var errorMessage: String?
@@ -31,7 +43,7 @@ struct TraktSettingsView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    RexNavHeader(title: "Trakt")
+                    RexNavHeader(title: "Trakt 追更")
 
                     connectionCard
                     credentialsCard
@@ -74,6 +86,11 @@ struct TraktSettingsView: View {
             clientID = trakt.clientID
             clientSecret = trakt.clientSecret
         }
+        .sheet(isPresented: $showBrowser) {
+            if let authPageURL {
+                TraktAuthBrowser(url: authPageURL, isPresented: $showBrowser)
+            }
+        }
     }
 
     private var connectionCard: some View {
@@ -81,17 +98,17 @@ struct TraktSettingsView: View {
             HStack(spacing: 9) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Color(hex: 0x8B6CF5).opacity(0.14))
+                        .fill(Color(hex: 0xE84B5B).opacity(0.14))
                     Image(systemName: "checkmark.seal.fill")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(Color(hex: 0x8B6CF5))
+                        .foregroundColor(Color(hex: 0xE84B5B))
                 }
                 .frame(width: 34, height: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("连接状态")
                         .font(.rex(14, .semibold))
                         .foregroundColor(RexTheme.textPrimary)
-                    Text(trakt.isConnected ? "已连接 · \(trakt.username ?? "Trakt")" : "未连接")
+                    Text(trakt.isConnected ? "已登录 Trakt: \(trakt.username ?? "Trakt")" : "未登录")
                         .font(.rex(11.5, .medium))
                         .foregroundColor(trakt.isConnected ? Color(hex: 0x3BA578) : RexTheme.textSecondary)
                 }
@@ -120,6 +137,16 @@ struct TraktSettingsView: View {
                 }
                 .padding(.top, 4)
 
+                Button("更新排播日历") {
+                    Task { await trakt.refreshAll() }
+                }
+                .font(.rex(13, .semibold))
+                .foregroundColor(RexTheme.accentText)
+                .frame(maxWidth: .infinity)
+                .frame(height: 38)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.accent))
+                .buttonStyle(RexPressStyle())
+
                 Button {
                     trakt.disconnect()
                     showToast("已断开 Trakt")
@@ -132,7 +159,6 @@ struct TraktSettingsView: View {
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(hex: 0xE86B6B).opacity(0.10)))
                 }
                 .buttonStyle(RexPressStyle())
-                .padding(.top, 4)
             }
         }
         .padding(15)
@@ -157,48 +183,12 @@ struct TraktSettingsView: View {
                 .font(.rex(15, .bold))
                 .foregroundColor(RexTheme.textPrimary)
 
-            Text("在 trakt.tv/oauth/applications 创建应用，Redirect URI 填写 \(RexTraktService.redirectURI)，然后填入 Client ID 和 Client Secret。")
+            Text("在 trakt.tv/oauth/applications 创建应用，复制 Client ID 填入即可；新应用不需要 Client Secret，也不需要 Redirect URI。")
                 .font(.rex(11.5, .regular))
                 .foregroundColor(RexTheme.textSecondary)
 
-            HStack(spacing: 6) {
-                Text(RexTraktService.redirectURI)
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundColor(RexTheme.accent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Spacer(minLength: 0)
-                Button {
-                    UIPasteboard.general.string = RexTraktService.redirectURI
-                    showToast("回调地址已复制")
-                } label: {
-                    Text("复制")
-                        .font(.rex(11, .semibold))
-                        .foregroundColor(RexTheme.accentText)
-                        .padding(.horizontal, 8)
-                        .frame(height: 24)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(RexTheme.accent.opacity(0.16)))
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
-
             field(label: "Client ID", text: $clientID, secure: false)
-            HStack(spacing: 8) {
-                field(label: "Client Secret", text: $clientSecret, secure: !showSecret)
-                Button {
-                    showSecret.toggle()
-                } label: {
-                    Image(systemName: showSecret ? "eye.slash" : "eye")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(RexTheme.textSecondary)
-                        .frame(width: 36, height: 40)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RexTheme.surfaceStyle(0.6)))
-                }
-                .buttonStyle(.plain)
-            }
+            field(label: "Client Secret（旧应用选填）", text: $clientSecret, secure: true)
 
             Button {
                 trakt.clientID = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -243,10 +233,10 @@ struct TraktSettingsView: View {
 
     private var connectHintCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("连接 Trakt")
+            Text(trakt.isConnected ? "重新登录" : "登录到 Trakt")
                 .font(.rex(15, .bold))
                 .foregroundColor(RexTheme.textPrimary)
-            Text("点击下方登录，在网页输入 Trakt 账号与邮箱验证码完成授权后会自动跳回本 App，在追剧集的排播随即同步到「追剧日历」。")
+            Text("会打开系统自带的 Trakt 授权页，登录成功后自动读取授权，已注册应用；在追剧集的排播会同步到「追剧日历」。")
                 .font(.rex(11.5, .regular))
                 .foregroundColor(RexTheme.textSecondary)
 
@@ -265,7 +255,7 @@ struct TraktSettingsView: View {
                 HStack(spacing: 7) {
                     Image(systemName: "person.crop.circle.badge.checkmark")
                         .font(.system(size: 15, weight: .semibold))
-                    Text(authorizing ? "正在打开 Trakt 登录页…" : "登录 Trakt 并授权")
+                    Text(authorizing ? "等待网页授权…" : "登录到 Trakt")
                         .font(.rex(13.5, .semibold))
                 }
                 .foregroundColor(RexTheme.accentText)
@@ -284,73 +274,39 @@ struct TraktSettingsView: View {
     private func startAuthorization() {
         let id = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
         let secret = clientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !id.isEmpty && !secret.isEmpty else {
+        guard !id.isEmpty else {
             errorMessage = RexTraktService.TraktError.missingCredentials.localizedDescription
             return
         }
         trakt.clientID = id
         trakt.clientSecret = secret
         errorMessage = nil
-        let state = UUID().uuidString
-        authState = state
-        guard let url = trakt.authorizeURL(state: state) else {
-            errorMessage = RexTraktService.TraktError.missingCredentials.localizedDescription
-            return
-        }
-
         authorizing = true
-        statusMessage = "正在等待网页登录与授权…"
-        let session = ASWebAuthenticationSession(
-            url: url,
-            callbackURLScheme: RexTraktService.callbackScheme
-        ) { callbackURL, error in
-            Task { @MainActor in
-                self.handleAuthCallback(callbackURL, error)
-            }
-        }
-        session.presentationContextProvider = TraktAuthPresentation.shared
-        session.prefersEphemeralWebBrowserSession = false
-        authSession = session
-        if !session.start() {
-            authorizing = false
-            statusMessage = nil
-            errorMessage = "无法打开 Trakt 登录页，请稍后重试"
-        }
-    }
-
-    private func handleAuthCallback(_ callbackURL: URL?, _ error: Error?) {
-        authorizing = false
-        authSession = nil
-        if let error {
-            statusMessage = nil
-            if let authError = error as? ASWebAuthenticationSessionError,
-               authError.code == .canceledLogin {
-                return
-            }
-            errorMessage = error.localizedDescription
-            return
-        }
-        guard let url = callbackURL else {
-            statusMessage = nil
-            errorMessage = RexTraktService.TraktError.invalidResponse.localizedDescription
-            return
-        }
-        let returnedState = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?.first { $0.name == "state" }?.value
-        if let expected = authState, let returnedState, returnedState != expected {
-            statusMessage = nil
-            errorMessage = "授权状态校验失败，请重新登录"
-            return
-        }
-        statusMessage = "授权成功，正在同步追剧排播…"
+        statusMessage = "正在打开 Trakt 授权页…"
         Task {
             do {
-                try await trakt.handleCallbackURL(url)
-                statusMessage = nil
-                showToast("Trakt 已连接")
+                let device = try await trakt.requestDeviceCode()
+                if let url = trakt.authorizationPageURL(for: device) {
+                    authPageURL = url
+                    showBrowser = true
+                }
+                statusMessage = "在网页完成登录并点「授权」（验证码 \(device.userCode)），自动连接…"
+                do {
+                    try await trakt.pollForToken(device: device)
+                    showBrowser = false
+                    authorizing = false
+                    statusMessage = nil
+                    showToast("Trakt 已连接")
+                } catch {
+                    showBrowser = false
+                    authorizing = false
+                    statusMessage = nil
+                    errorMessage = error.localizedDescription
+                }
             } catch {
-                errorMessage = error.localizedDescription
+                authorizing = false
                 statusMessage = nil
+                errorMessage = error.localizedDescription
             }
         }
     }

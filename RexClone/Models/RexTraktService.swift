@@ -86,7 +86,7 @@ final class RexTraktService: ObservableObject {
 
         var errorDescription: String? {
             switch self {
-            case .missingCredentials: return "请先在设置中填写 Trakt Client ID 与 Client Secret"
+            case .missingCredentials: return "请先在设置中填写 Trakt Client ID"
             case .invalidResponse: return "Trakt 返回的数据无法识别"
             case .pending: return "等待你在 Trakt 页面完成授权"
             case .rejected: return "你拒绝了 Trakt 授权"
@@ -99,8 +99,6 @@ final class RexTraktService: ObservableObject {
     private let defaults = UserDefaults.standard
     private let session = URLSession.shared
     private let baseURL = "https://api.trakt.tv"
-    static let redirectURI = "rexclone://trakt/callback"
-    static let callbackScheme = "rexclone"
 
     @Published private(set) var isConnected = false
     @Published private(set) var username: String?
@@ -131,9 +129,19 @@ final class RexTraktService: ObservableObject {
         set { defaults.set(newValue, forKey: Keys.clientSecret) }
     }
 
+    /// Trakt 新应用只有 Client ID，无需 Client Secret；设备流也不需要 Redirect URI
     var hasCredentials: Bool {
-        !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        !clientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 自动打开带 user_code 的 Trakt 授权页，用户在网页完成登录与授权即可
+    func authorizationPageURL(for device: DeviceCode) -> URL? {
+        guard var c = URLComponents(string: device.verificationURL) else { return nil }
+        let existing = c.queryItems ?? []
+        if !existing.contains(where: { $0.name == "user_code" }) {
+            c.queryItems = existing + [URLQueryItem(name: "user_code", value: device.userCode)]
+        }
+        return c.url
     }
 
     private init() {
@@ -168,55 +176,7 @@ final class RexTraktService: ObservableObject {
         defaults.removeObject(forKey: Keys.lastSynced)
     }
 
-    /// 标准网页登录授权地址（在网页输账号密码与邮箱验证码，同意后自动跳回 App）
-    func authorizeURL(state: String) -> URL? {
-        guard hasCredentials else { return nil }
-        var c = URLComponents(string: "https://trakt.tv/oauth/authorize")
-        c?.queryItems = [
-            URLQueryItem(name: "response_type", value: "code"),
-            URLQueryItem(name: "client_id", value: clientID),
-            URLQueryItem(name: "redirect_uri", value: Self.redirectURI),
-            URLQueryItem(name: "state", value: state)
-        ]
-        return c?.url
-    }
-
-    /// 处理跳回 App 的回调 URL，换取 token 并同步排播
-    func handleCallbackURL(_ url: URL) async throws {
-        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let code = comps.queryItems?.first(where: { $0.name == "code" })?.value,
-              !code.isEmpty else {
-            throw TraktError.invalidResponse
-        }
-        try await exchangeAuthorizationCode(code)
-    }
-
-    /// 用授权码换取 access_token / refresh_token
-    func exchangeAuthorizationCode(_ code: String) async throws {
-        guard hasCredentials else { throw TraktError.missingCredentials }
-        let body: [String: Any] = [
-            "code": code,
-            "client_id": clientID,
-            "client_secret": clientSecret,
-            "redirect_uri": Self.redirectURI,
-            "grant_type": "authorization_code"
-        ]
-        let (data, response) = try await send(method: "POST", path: "/oauth/token", body: body, auth: false)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let access = json["access_token"] as? String,
-              let refresh = json["refresh_token"] as? String else {
-            throw TraktError.http(status, errorMessage(data))
-        }
-        let expires = (json["expires_in"] as? Int) ?? 7776000
-        let updated = Token(accessToken: access, refreshToken: refresh, expiresAt: Date().addingTimeInterval(TimeInterval(expires)))
-        token = updated
-        lastError = nil
-        await refreshAll()
-    }
-
-    /// 第一步：申请设备码，展示 user_code 让用户在浏览器完成授权
+    /// 第一步：申请设备码，自动打开授权页让用户在网页完成登录与授权
     func requestDeviceCode() async throws -> DeviceCode {
         guard hasCredentials else { throw TraktError.missingCredentials }
         let body: [String: Any] = ["client_id": clientID]
@@ -242,11 +202,13 @@ final class RexTraktService: ObservableObject {
     func pollForToken(device: DeviceCode) async throws {
         guard hasCredentials else { throw TraktError.missingCredentials }
         let deadline = Date().addingTimeInterval(TimeInterval(device.expiresIn))
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "code": device.deviceCode,
-            "client_id": clientID,
-            "client_secret": clientSecret
+            "client_id": clientID
         ]
+        if !clientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["client_secret"] = clientSecret
+        }
         while Date() < deadline {
             try await Task.sleep(nanoseconds: UInt64(device.interval) * 1_000_000_000)
             let (data, response) = try await send(method: "POST", path: "/oauth/device/token", body: body, auth: false)
@@ -276,12 +238,14 @@ final class RexTraktService: ObservableObject {
         guard hasCredentials else { throw TraktError.missingCredentials }
         guard let token else { throw TraktError.missingCredentials }
         if token.expiresAt.timeIntervalSinceNow > 300 { return token.accessToken }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "refresh_token": token.refreshToken,
             "client_id": clientID,
-            "client_secret": clientSecret,
             "grant_type": "refresh_token"
         ]
+        if !clientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["client_secret"] = clientSecret
+        }
         let (data, response) = try await send(method: "POST", path: "/oauth/token", body: body, auth: false)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200,
