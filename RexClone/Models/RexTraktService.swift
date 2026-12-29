@@ -28,6 +28,7 @@ struct RexTraktWatchingShow: Identifiable, Codable, Hashable {
     let nextSeason: Int?
     let nextNumber: Int?
     let nextAirDate: Date?
+    let tmdbID: Int?
 
     var nextEpisodeLine: String {
         guard let s = nextSeason, let n = nextNumber else {
@@ -432,7 +433,8 @@ final class RexTraktService: ObservableObject {
                 nextEpisodeTitle: next?["title"] as? String ?? "",
                 nextSeason: next?["season"] as? Int,
                 nextNumber: next?["number"] as? Int,
-                nextAirDate: aired.flatMap { iso.date(from: $0) ?? ISO8601DateFormatter().date(from: $0) }
+                nextAirDate: aired.flatMap { iso.date(from: $0) ?? ISO8601DateFormatter().date(from: $0) },
+                tmdbID: ids?["tmdb"] as? Int
             ))
         }
         return out
@@ -460,5 +462,53 @@ final class RexTraktService: ObservableObject {
 
     private func hash(_ text: String) -> Int {
         text.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+    }
+}
+
+// MARK: - Trakt 与本地目录的适配
+
+/// 把 Trakt 的英文剧名 / TMDB ID 对齐到本地目录，避免同一部剧出现中英文两条、英文名被截断、没有海报
+enum RexTraktLocalMatch {
+    /// 已知英文译名 → 本地标题（仅覆盖本地目录里确实存在的剧，避免误匹配）
+    private static let alias: [String: String] = [
+        "a record of a mortal's journey to immortality": "凡人修仙传",
+        "a record of a mortal's journey of immortality": "凡人修仙传",
+        "battle through the heavens": "斗破苍穹",
+        "battle through the heavens annual": "斗破苍穹年番",
+        "joy of life": "庆余年",
+        "frieren: beyond journey's end": "葬送的芙莉莲",
+        "frieren beyond journey's end": "葬送的芙莉莲",
+        "the untamed": "陈情令",
+        "the knocking on the door": "叩问仙道"
+    ]
+
+    static func normalize(_ s: String) -> String {
+        let lower = s.lowercased()
+        let allowed = lower.unicodeScalars.filter { c in
+            (c.value >= 48 && c.value <= 57) || (c.value >= 97 && c.value <= 122) || c.value >= 0x4E00
+        }
+        return String(String.UnicodeScalarView(allowed))
+    }
+
+    static func item(for title: String, tmdbID: Int? = nil) -> MediaItem? {
+        if let tmdbID, tmdbID > 0,
+           let hit = RexCatalog.all.first(where: { $0.tmdbID == tmdbID }) {
+            return hit
+        }
+        let cleaned = title.replacingOccurrences(of: "[\\(\\[]\\s*\\d{4}\\s*[\\)\\]]", with: "", options: .regularExpression)
+        let key = normalize(cleaned)
+        guard !key.isEmpty else { return nil }
+        let wanted = alias.first(where: { normalize($0.key) == key })?.value ?? key
+        return RexCatalog.all.first {
+            normalize($0.title) == wanted || normalize($0.originalTitle) == wanted
+        }
+    }
+
+    static func displayTitle(for title: String, tmdbID: Int? = nil) -> String {
+        item(for: title, tmdbID: tmdbID)?.title ?? title
+    }
+
+    static func poster(for title: String, tmdbID: Int? = nil) -> String? {
+        item(for: title, tmdbID: tmdbID)?.poster
     }
 }

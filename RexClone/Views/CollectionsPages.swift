@@ -1130,10 +1130,51 @@ struct CalendarView: View {
     }
 
     private var selectedDayItems: [MediaItem] {
+        localItems(on: selected.date)
+    }
+
+    private func localItems(on date: Date) -> [MediaItem] {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
-        let key = f.string(from: selected.date)
+        let key = f.string(from: date)
         return RexCatalog.all.filter { $0.dateLine == key }
+    }
+
+    private func hasBroadcast(on date: Date) -> Bool {
+        !localItems(on: date).isEmpty || !trakt.entries(on: date).isEmpty
+    }
+
+    /// 本地追剧与 Trakt 在追去重后合并：同一部剧只保留本地行，避免中英文重复
+    private struct MergedFollowed: Identifiable {
+        let id: String
+        let local: MediaItem?
+        let trakt: RexTraktWatchingShow?
+    }
+
+    private var mergedFollowed: [MergedFollowed] {
+        var out: [MergedFollowed] = []
+        var matched = Set<Int>()
+        for item in followedItems {
+            let idx = trakt.watching.firstIndex { show in
+                RexTraktLocalMatch.item(for: show.title, tmdbID: show.tmdbID)?.id == item.id
+            }
+            if let idx { matched.insert(idx) }
+            out.append(MergedFollowed(id: "local-\(item.id)", local: item, trakt: idx.map { trakt.watching[$0] }))
+        }
+        for (idx, show) in trakt.watching.enumerated() where !matched.contains(idx) {
+            out.append(MergedFollowed(id: "trakt-\(show.id)", local: nil, trakt: show))
+        }
+        return out
+    }
+
+    private func traktEpisodeLine(_ entry: RexTraktCalendarEntry) -> String {
+        let local = RexTraktLocalMatch.item(for: entry.showTitle, tmdbID: entry.tmdbID)
+        let title = entry.episodeTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let placeholder = title.isEmpty || title.lowercased().hasPrefix("episode ")
+        if let local, entry.season == 1, entry.number > 0, local.isSeries {
+            return placeholder ? "第 \(entry.number) 集" : "第 \(entry.number) 集 · \(title)"
+        }
+        return placeholder ? String(format: "S%02dE%02d", entry.season, entry.number) : entry.episodeLine
     }
 
     private var upcomingItems: [MediaItem] {
@@ -1339,7 +1380,7 @@ struct CalendarView: View {
                             .font(.rex(15, .bold))
                             .foregroundColor(day.isToday ? Color(hex: 0xE85C6A) : RexTheme.textPrimary)
                         Circle()
-                            .fill(idx == selectedDay ? RexTheme.accent : Color.clear)
+                            .fill(hasBroadcast(on: day.date) ? Color(hex: 0x8B6CF5) : Color.clear)
                             .frame(width: 4, height: 4)
                     }
                     .frame(maxWidth: .infinity)
@@ -1359,12 +1400,13 @@ struct CalendarView: View {
     }
 
     private var followedSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let merged = mergedFollowed
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text("我的追剧")
                     .font(.rex(17, .bold))
                     .foregroundColor(RexTheme.textPrimary)
-                Text("\(followedItems.count + trakt.watching.count)")
+                Text("\(merged.count)")
                     .font(.rex(12, .semibold))
                     .foregroundColor(RexTheme.textSecondary)
                 Spacer()
@@ -1372,11 +1414,12 @@ struct CalendarView: View {
             .padding(.horizontal, 2)
 
             VStack(spacing: 8) {
-                ForEach(followedItems.prefix(12)) { item in
-                    followedRow(item)
-                }
-                ForEach(trakt.watching.prefix(12)) { show in
-                    traktWatchingRow(show)
+                ForEach(merged.prefix(12)) { entry in
+                    if let item = entry.local {
+                        followedRow(item, trakt: entry.trakt)
+                    } else if let show = entry.trakt {
+                        traktWatchingRow(show)
+                    }
                 }
             }
         }
@@ -1384,9 +1427,16 @@ struct CalendarView: View {
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(RexTheme.surfaceStyle(0.6)))
     }
 
-    private func followedRow(_ item: MediaItem) -> some View {
+    private func followedRow(_ item: MediaItem, trakt: RexTraktWatchingShow? = nil) -> some View {
         let rec = historyStore.latest(mediaID: item.id, title: item.title)
         let reminded = reminderStore.isReminded(item.id)
+        let traktLine = trakt.flatMap { show -> String? in
+            guard let s = show.nextSeason, let n = show.nextNumber, n > 0 else { return nil }
+            let title = show.nextEpisodeTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let placeholder = title.isEmpty || title.lowercased().hasPrefix("episode ")
+            let ep = "第 \(n) 集"
+            return placeholder ? ep : "\(ep) · \(title)"
+        }
         return HStack(spacing: 10) {
             Button {
                 if let rec = rec, !rec.isFinished {
@@ -1414,6 +1464,14 @@ struct CalendarView: View {
                                 .font(.rex(11, .medium))
                                 .foregroundColor(RexTheme.accent)
                                 .lineLimit(1)
+                        } else if let traktLine {
+                            HStack(spacing: 5) {
+                                Text(traktLine)
+                                    .font(.rex(11, .medium))
+                                    .foregroundColor(RexTheme.accent)
+                                    .lineLimit(1)
+                                traktBadge
+                            }
                         } else if personalStore.isWatchlisted(item.id) {
                             Text("待看 · \(item.isSeries ? "共 \(item.episodeCount) 集" : "电影")")
                                 .font(.rex(11, .medium))
@@ -1533,101 +1591,125 @@ struct CalendarView: View {
             .background(Capsule().fill(Color(hex: 0x8B6CF5).opacity(0.14)))
     }
 
-    private func traktAiringRow(_ entry: RexTraktCalendarEntry) -> some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(hex: 0x8B6CF5).opacity(0.14))
-                Image(systemName: "tv")
+    private func traktArt(_ local: MediaItem?, symbol: String) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(hex: 0x8B6CF5).opacity(0.14))
+            if let poster = local?.poster, !poster.isEmpty {
+                RexArt(name: poster, contentMode: .fill)
+            } else {
+                Image(systemName: symbol)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(Color(hex: 0x8B6CF5))
             }
-            .frame(width: 42, height: 52)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(entry.showTitle)
-                    .font(.rex(13.5, .semibold))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .lineLimit(1)
-                Text(entry.episodeLine)
-                    .font(.rex(11, .medium))
-                    .foregroundColor(RexTheme.textSecondary)
-                    .lineLimit(1)
-                Text(RexTraktTimeFormat.hm.string(from: entry.airDate))
-                    .font(.rex(10.5, .medium))
-                    .foregroundColor(RexTheme.textTertiary)
-            }
-            Spacer(minLength: 0)
-            traktBadge
         }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
+        .frame(width: 42, height: 56)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func traktAiringRow(_ entry: RexTraktCalendarEntry) -> some View {
+        let local = RexTraktLocalMatch.item(for: entry.showTitle, tmdbID: entry.tmdbID)
+        return Button {
+            if let local { router.push(.detail(local.id)) }
+        } label: {
+            HStack(spacing: 10) {
+                traktArt(local, symbol: "tv")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(local?.title ?? entry.showTitle)
+                        .font(.rex(13.5, .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .lineLimit(1)
+                    Text(traktEpisodeLine(entry))
+                        .font(.rex(11, .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                        .lineLimit(1)
+                    Text(RexTraktTimeFormat.hm.string(from: entry.airDate))
+                        .font(.rex(10.5, .medium))
+                        .foregroundColor(RexTheme.textTertiary)
+                }
+                Spacer(minLength: 0)
+                traktBadge
+            }
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
+        }
+        .buttonStyle(.plain)
     }
 
     private func traktUpcomingRow(_ entry: RexTraktCalendarEntry) -> some View {
+        let local = RexTraktLocalMatch.item(for: entry.showTitle, tmdbID: entry.tmdbID)
         let dateText = RexCalendarDateFormat.monthDay.string(from: entry.airDate)
         let countdown = countdownText(dateText)
-        return HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(hex: 0x8B6CF5).opacity(0.14))
-                Image(systemName: "calendar.badge.clock")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Color(hex: 0x8B6CF5))
-            }
-            .frame(width: 42, height: 52)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(entry.showTitle)
-                    .font(.rex(13.5, .semibold))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .lineLimit(1)
-                HStack(spacing: 6) {
-                    Text("\(dateText) \(RexTraktTimeFormat.hm.string(from: entry.airDate))")
-                        .font(.rex(11, .medium))
-                        .foregroundColor(RexTheme.textSecondary)
-                    if !countdown.isEmpty {
-                        rexPill(countdown, tint: RexTheme.accent)
+        return Button {
+            if let local { router.push(.detail(local.id)) }
+        } label: {
+            HStack(spacing: 10) {
+                traktArt(local, symbol: "calendar.badge.clock")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(local?.title ?? entry.showTitle)
+                        .font(.rex(13.5, .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text("\(dateText) \(RexTraktTimeFormat.hm.string(from: entry.airDate))")
+                            .font(.rex(11, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                        if !countdown.isEmpty {
+                            rexPill(countdown, tint: RexTheme.accent)
+                        }
                     }
+                    Text(traktEpisodeLine(entry))
+                        .font(.rex(10.5, .medium))
+                        .foregroundColor(RexTheme.textTertiary)
+                        .lineLimit(1)
                 }
-                Text(entry.episodeLine)
-                    .font(.rex(10.5, .medium))
-                    .foregroundColor(RexTheme.textTertiary)
-                    .lineLimit(1)
+                Spacer(minLength: 0)
+                traktBadge
             }
-            Spacer(minLength: 0)
-            traktBadge
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
         }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
+        .buttonStyle(.plain)
     }
 
     private func traktWatchingRow(_ show: RexTraktWatchingShow) -> some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(hex: 0x8B6CF5).opacity(0.14))
-                Image(systemName: "play.tv")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Color(hex: 0x8B6CF5))
+        let local = RexTraktLocalMatch.item(for: show.title, tmdbID: show.tmdbID)
+        let title = local?.title ?? show.title
+        let epTitle = show.nextEpisodeTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let placeholder = epTitle.isEmpty || epTitle.lowercased().hasPrefix("episode ")
+        let nextLine: String = {
+            guard let s = show.nextSeason, let n = show.nextNumber, n > 0 else {
+                return placeholder ? "继续观看" : epTitle
             }
-            .frame(width: 42, height: 56)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(show.title)
-                    .font(.rex(13.5, .semibold))
-                    .foregroundColor(RexTheme.textPrimary)
-                    .lineLimit(1)
-                Text(show.nextEpisodeLine)
-                    .font(.rex(11, .medium))
-                    .foregroundColor(RexTheme.accent)
-                    .lineLimit(1)
-                Text("已看 \(Int(show.progress * 100))%")
-                    .font(.rex(10.5, .medium))
-                    .foregroundColor(RexTheme.textSecondary)
+            let ep = s > 1 ? "S\(s) 第 \(n) 集" : "第 \(n) 集"
+            return placeholder ? ep : "\(ep) · \(epTitle)"
+        }()
+        return Button {
+            if let local { router.push(.detail(local.id)) }
+        } label: {
+            HStack(spacing: 10) {
+                traktArt(local, symbol: "play.tv")
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.rex(13.5, .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .lineLimit(1)
+                    Text(nextLine)
+                        .font(.rex(11, .medium))
+                        .foregroundColor(RexTheme.accent)
+                        .lineLimit(1)
+                    Text(show.progress > 0.01 ? "已看 \(Int(show.progress * 100))%" : "Trakt 在追")
+                        .font(.rex(10.5, .medium))
+                        .foregroundColor(RexTheme.textSecondary)
+                }
+                Spacer(minLength: 0)
+                traktBadge
             }
-            Spacer(minLength: 0)
-            traktBadge
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
         }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
+        .buttonStyle(.plain)
     }
 
     private var upcomingCard: some View {

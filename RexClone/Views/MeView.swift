@@ -337,21 +337,36 @@ struct MeView: View {
     }
 
     private func traktMeRow(_ entry: RexTraktCalendarEntry) -> some View {
-        HStack(spacing: 9) {
+        let local = RexTraktLocalMatch.item(for: entry.showTitle, tmdbID: entry.tmdbID)
+        let epTitle = entry.episodeTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let placeholder = epTitle.isEmpty || epTitle.lowercased().hasPrefix("episode ")
+        let line: String = {
+            if let local, entry.season == 1, entry.number > 0, local.isSeries {
+                return placeholder ? "第 \(entry.number) 集" : "第 \(entry.number) 集 · \(epTitle)"
+            }
+            return placeholder ? String(format: "S%02dE%02d", entry.season, entry.number) : entry.episodeLine
+        }()
+        return HStack(spacing: 9) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color(hex: 0x8B6CF5).opacity(0.14))
-                Image(systemName: "tv")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(Color(hex: 0x8B6CF5))
+                if let poster = local?.poster, !poster.isEmpty {
+                    RexArt(name: poster, contentMode: .fill)
+                } else {
+                    Image(systemName: "tv")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Color(hex: 0x8B6CF5))
+                }
             }
             .frame(width: 34, height: 38)
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.showTitle)
+                Text(local?.title ?? entry.showTitle)
                     .font(.rex(13, .semibold))
                     .foregroundColor(RexTheme.textPrimary)
                     .lineLimit(1)
-                Text(entry.episodeLine)
+                Text(line)
                     .font(.rex(10.5, .medium))
                     .foregroundColor(RexTheme.textSecondary)
                     .lineLimit(1)
