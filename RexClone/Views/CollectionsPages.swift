@@ -1502,9 +1502,9 @@ struct CalendarView: View {
                         Color(hex: 0x2E2A45)
                         RexMediaCover(item: item)
                     }
-                    .frame(width: 56, height: 80)
+                    .frame(width: 108, height: 162)
                     .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.title)
@@ -1611,9 +1611,9 @@ struct CalendarView: View {
                     Color(hex: 0x2E2A45)
                     RexMediaCover(item: item)
                 }
-                .frame(width: 56, height: 80)
+                .frame(width: 108, height: 162)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title)
                         .font(.rex(13.5, .semibold))
@@ -1656,9 +1656,9 @@ struct CalendarView: View {
                     .foregroundColor(Color(hex: 0x8B6CF5))
             }
         }
-        .frame(width: 56, height: 80)
+        .frame(width: 108, height: 162)
         .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func traktAiringRow(_ entry: RexTraktCalendarEntry) -> some View {
@@ -1805,9 +1805,9 @@ struct CalendarView: View {
                         Color(hex: 0x2E2A45)
                         RexMediaCover(item: item)
                     }
-                    .frame(width: 56, height: 80)
+                    .frame(width: 108, height: 162)
                     .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.title)
                             .font(.rex(14, .semibold))
@@ -1879,15 +1879,17 @@ struct CalendarView: View {
     private func savedPoster(_ saved: RexCalendarSavedItem) -> some View {
         if !saved.poster.isEmpty {
             RexRemoteImage(urlString: saved.poster)
-                .frame(width: 38, height: 52)
+                .frame(width: 108, height: 162)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         } else {
-            Image(systemName: "calendar.badge.clock")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundColor(RexTheme.accent)
-                .frame(width: 38, height: 52)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.surfaceStyle(0.7))
+                Image(systemName: "calendar.badge.clock")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundColor(RexTheme.accent)
+            }
+            .frame(width: 108, height: 162)
         }
     }
 
