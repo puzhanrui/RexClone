@@ -16,6 +16,12 @@ struct RexCloneApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .onOpenURL { url in
+                    guard url.scheme == RexTraktService.callbackScheme else { return }
+                    Task { @MainActor in
+                        try? await RexTraktService.shared.handleCallbackURL(url)
+                    }
+                }
         }
     }
 }

@@ -99,6 +99,8 @@ final class RexTraktService: ObservableObject {
     private let defaults = UserDefaults.standard
     private let session = URLSession.shared
     private let baseURL = "https://api.trakt.tv"
+    static let redirectURI = "rexclone://trakt/callback"
+    static let callbackScheme = "rexclone"
 
     @Published private(set) var isConnected = false
     @Published private(set) var username: String?
@@ -164,6 +166,54 @@ final class RexTraktService: ObservableObject {
         defaults.removeObject(forKey: Keys.entries)
         defaults.removeObject(forKey: Keys.watching)
         defaults.removeObject(forKey: Keys.lastSynced)
+    }
+
+    /// 标准网页登录授权地址（在网页输账号密码与邮箱验证码，同意后自动跳回 App）
+    func authorizeURL(state: String) -> URL? {
+        guard hasCredentials else { return nil }
+        var c = URLComponents(string: "https://trakt.tv/oauth/authorize")
+        c?.queryItems = [
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "client_id", value: clientID),
+            URLQueryItem(name: "redirect_uri", value: Self.redirectURI),
+            URLQueryItem(name: "state", value: state)
+        ]
+        return c?.url
+    }
+
+    /// 处理跳回 App 的回调 URL，换取 token 并同步排播
+    func handleCallbackURL(_ url: URL) async throws {
+        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let code = comps.queryItems?.first(where: { $0.name == "code" })?.value,
+              !code.isEmpty else {
+            throw TraktError.invalidResponse
+        }
+        try await exchangeAuthorizationCode(code)
+    }
+
+    /// 用授权码换取 access_token / refresh_token
+    func exchangeAuthorizationCode(_ code: String) async throws {
+        guard hasCredentials else { throw TraktError.missingCredentials }
+        let body: [String: Any] = [
+            "code": code,
+            "client_id": clientID,
+            "client_secret": clientSecret,
+            "redirect_uri": Self.redirectURI,
+            "grant_type": "authorization_code"
+        ]
+        let (data, response) = try await send(method: "POST", path: "/oauth/token", body: body, auth: false)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let access = json["access_token"] as? String,
+              let refresh = json["refresh_token"] as? String else {
+            throw TraktError.http(status, errorMessage(data))
+        }
+        let expires = (json["expires_in"] as? Int) ?? 7776000
+        let updated = Token(accessToken: access, refreshToken: refresh, expiresAt: Date().addingTimeInterval(TimeInterval(expires)))
+        token = updated
+        lastError = nil
+        await refreshAll()
     }
 
     /// 第一步：申请设备码，展示 user_code 让用户在浏览器完成授权
