@@ -25,6 +25,7 @@ struct MeView: View {
 
     @State private var segment: MeSegment = .watching
     @State private var pillExpanded = false
+    @State private var segmentDirection: CGFloat = 1
     @State private var toast: String?
     @State private var resuming = false
     @State private var showEnvSheet = false
@@ -38,11 +39,18 @@ struct MeView: View {
                 VStack(spacing: 12) {
                     MeStageView(items: stageItems)
 
-                    MePillBar(segment: $segment, expanded: $pillExpanded)
-                        .padding(.top, -10)
+                    MePillBar(segment: $segment, expanded: $pillExpanded, direction: $segmentDirection)
+                        .padding(.top, -14)
 
                     content
                         .padding(.horizontal, 16)
+                        .id(segment)
+                        .transition(
+                            .asymmetric(
+                                insertion: .move(edge: segmentDirection > 0 ? .trailing : .leading).combined(with: .opacity),
+                                removal: .move(edge: segmentDirection > 0 ? .leading : .trailing).combined(with: .opacity)
+                            )
+                        )
 
                     footer
                         .padding(.horizontal, 16)
@@ -87,12 +95,16 @@ struct MeView: View {
                 emptyMessage: "在详情页点「待看」按钮，想看的会收在这里"
             )
         case .favorites:
-            mediaSection(
-                items: personalStore.favoriteItems,
-                symbol: "heart",
-                emptyTitle: "还没有收藏",
-                emptyMessage: "在详情页点 ♡，喜欢的作品会收在这里"
-            )
+            if personalStore.favoriteItems.isEmpty {
+                favoritesEmpty
+            } else {
+                mediaSection(
+                    items: personalStore.favoriteItems,
+                    symbol: "heart",
+                    emptyTitle: "还没有收藏",
+                    emptyMessage: "在详情页点 ♡，喜欢的作品会收在这里"
+                )
+            }
         case .modules:
             MeModulesSection()
         }
@@ -113,7 +125,7 @@ struct MeView: View {
     private var stageItems: [MeStageItem] {
         var out: [MeStageItem] = []
         var seen = Set<String>()
-        for rec in watchingRecords.prefix(3) {
+        for rec in watchingRecords.prefix(6) {
             let key = rec.mediaID ?? RexTitleMatcher.normalize(rec.title)
             guard seen.insert(key).inserted else { continue }
             var url: String?
@@ -129,8 +141,8 @@ struct MeView: View {
                 title: rec.title
             ))
         }
-        if out.count < 3 {
-            for item in personalStore.watchlistItems + personalStore.favoriteItems where out.count < 3 {
+        if out.count < 6 {
+            for item in personalStore.watchlistItems + personalStore.favoriteItems where out.count < 6 {
                 guard seen.insert(item.id).inserted else { continue }
                 let url = posterStore.url(for: item.id)
                     ?? coverStore.url(for: item.id)
@@ -138,8 +150,8 @@ struct MeView: View {
                 out.append(MeStageItem(id: "fav-\(item.id)", url: url, artName: url == nil ? item.poster : nil, title: item.title))
             }
         }
-        if out.count < 3 {
-            for item in RexCatalog.all where out.count < 3 && !item.poster.isEmpty {
+        if out.count < 6 {
+            for item in RexCatalog.all where out.count < 6 && !item.poster.isEmpty {
                 guard seen.insert(item.id).inserted else { continue }
                 let url = posterStore.url(for: item.id) ?? coverStore.url(for: item.id)
                 out.append(MeStageItem(id: "cat-\(item.id)", url: url, artName: url == nil ? item.poster : nil, title: item.title))
@@ -159,18 +171,7 @@ struct MeView: View {
                 message: "去发现页挑一部开始看，这里会记住你的进度"
             )
         } else {
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 6) {
-                    Text("在看")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(.white)
-                    Text("\(watchingRecords.count) 部")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(.white.opacity(0.42))
-                    Spacer()
-                }
-                .padding(.horizontal, 2)
-
+            VStack(spacing: 9) {
                 ForEach(watchingRecords) { rec in
                     watchRow(rec)
                 }
@@ -187,60 +188,60 @@ struct MeView: View {
                     Color(hex: 0x2A2138)
                     recordArt(rec)
                 }
-                .frame(width: 104, height: 74)
+                .frame(width: 104, height: 72)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(alignment: .bottomLeading) {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .font(.system(size: 8, weight: .bold))
                         .foregroundColor(.white)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 16, height: 16)
                         .background(Circle().fill(Color.black.opacity(0.45)))
-                        .padding(6)
+                        .padding(5)
                 }
                 .overlay(alignment: .bottomTrailing) {
                     Text(progressPercentText(rec))
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.system(size: 9, weight: .bold))
                         .foregroundColor(.white)
                         .shadow(color: .black.opacity(0.85), radius: 2)
-                        .padding(6)
+                        .padding(5)
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(rec.title)
-                        .font(.system(size: 14.5, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.white)
                         .lineLimit(1)
                     Text(watchMetaLine(rec))
                         .font(.system(size: 10.5, weight: .regular))
-                        .foregroundColor(.white.opacity(0.42))
+                        .foregroundColor(.white.opacity(0.46))
                         .lineLimit(1)
                     Spacer(minLength: 2)
                     Text(watchProgressLine(rec))
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(.white.opacity(0.82))
+                        .foregroundColor(.white.opacity(0.85))
                         .lineLimit(1)
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.14))
+                            Capsule().fill(Color.white.opacity(0.12))
                             Capsule()
                                 .fill(Color(hex: 0xEDE4FF))
-                                .frame(width: max(3, geo.size.width * CGFloat(min(1, max(0.02, rec.progress)))))
+                                .frame(width: max(2, geo.size.width * CGFloat(min(1, max(0.02, rec.progress)))))
                         }
                     }
-                    .frame(height: 3)
+                    .frame(height: 2.5)
                 }
             }
             .padding(8)
             .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.white.opacity(0.055))
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(0.065))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(Color.white.opacity(0.075), lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(RexPressStyle())
     }
@@ -366,6 +367,17 @@ struct MeView: View {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .stroke(Color.white.opacity(0.075), lineWidth: 1)
             )
+            .overlay(alignment: .topTrailing) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.white.opacity(0.08))
+                    Image(systemName: segment == .watchlist ? "bookmark" : "heart")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.62))
+                }
+                .frame(width: 24, height: 24)
+                .padding(9)
+            }
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(RexPressStyle())
@@ -390,6 +402,20 @@ struct MeView: View {
     }
 
     // MARK: - 空态 / 底部入口
+
+    /// 收藏空态与参考视频一致：居中大空心爱心 + 一行提示，不套卡片底
+    private var favoritesEmpty: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "heart")
+                .font(.system(size: 56, weight: .thin))
+                .foregroundColor(.white.opacity(0.22))
+            Text("长按节目卡片，添加到收藏")
+                .font(.system(size: 12, weight: .regular))
+                .foregroundColor(.white.opacity(0.42))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 70)
+    }
 
     private func emptyCard(symbol: String, title: String, message: String) -> some View {
         VStack(spacing: 8) {
@@ -497,28 +523,28 @@ struct MeStageBackdrop: View {
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: [Color(hex: 0x2C1B3A), Color(hex: 0x261732), Color(hex: 0x1B1226)],
+                colors: [Color(hex: 0x34213B), Color(hex: 0x2B1B33), Color(hex: 0x1E142B)],
                 startPoint: .top,
                 endPoint: .bottom
             )
             RadialGradient(
-                colors: [Color(hex: 0x4C2E5E).opacity(0.95), Color.clear],
-                center: UnitPoint(x: 0.5, y: 0.1),
-                startRadius: 12,
-                endRadius: 380
+                colors: [Color(hex: 0x5A355A).opacity(0.75), Color.clear],
+                center: UnitPoint(x: 0.5, y: 0.12),
+                startRadius: 10,
+                endRadius: 360
             )
             RadialGradient(
-                colors: [Color(hex: 0x7C487E).opacity(0.28), Color.clear],
-                center: UnitPoint(x: 0.92, y: 0.03),
-                startRadius: 10,
-                endRadius: 300
+                colors: [Color(hex: 0x8A4F68).opacity(0.22), Color.clear],
+                center: UnitPoint(x: 0.88, y: 0.04),
+                startRadius: 8,
+                endRadius: 280
             )
         }
         .ignoresSafeArea()
     }
 }
 
-// MARK: - 3D 悬浮海报舞台
+// MARK: - 3D 旋转海报舞台
 
 struct MeStageItem: Identifiable {
     let id: String
@@ -527,69 +553,103 @@ struct MeStageItem: Identifiable {
     let title: String
 }
 
+/// 参考视频的顶部舞台：多张海报与一把金剑固定在同一个 3D 圆环上，
+/// 绕垂直 Y 轴匀速连续旋转（近大远小、侧向透视压缩、深度遮挡），不是静态倾斜贴卡。
 struct MeStageView: View {
     let items: [MeStageItem]
-    @State private var floatUp = false
+
+    private let slotCount = 6
+    private let degreesPerSecond: Double = 30
 
     var body: some View {
-        ZStack {
-            // 金色装饰斜线
-            Capsule()
-                .fill(
-                    LinearGradient(
-                        colors: [Color.clear, Color(hex: 0xE8C98A).opacity(0.7), Color(hex: 0xE8C98A).opacity(0.05)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .frame(width: 1.4, height: 240)
-                .rotationEffect(.degrees(17))
-                .offset(x: -18, y: 8)
-            Capsule()
-                .fill(
-                    LinearGradient(
-                        colors: [Color(hex: 0xFFE2A8).opacity(0.45), Color.clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .frame(width: 1.4, height: 210)
-                .rotationEffect(.degrees(-21))
-                .offset(x: 26, y: 14)
-
-            if items.isEmpty {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.white.opacity(0.05))
-                    .frame(width: 138, height: 200)
-                    .overlay(
-                        Image(systemName: "film")
-                            .font(.system(size: 30, weight: .light))
-                            .foregroundColor(.white.opacity(0.28))
-                    )
-            } else {
-                ForEach(Array(items.prefix(3).enumerated()), id: \.element.id) { idx, item in
-                    stageCard(item, index: idx)
-                }
-            }
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let angle = timeline.date.timeIntervalSinceReferenceDate * degreesPerSecond
+            stageContent(angle: angle)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 306)
+        .frame(height: 300)
         .clipped()
-        .onAppear {
-            withAnimation(.easeInOut(duration: 6.5).repeatForever(autoreverses: true)) {
-                floatUp = true
+    }
+
+    private var ringItems: [MeStageItem] {
+        if items.isEmpty {
+            return (0..<slotCount).map { i in
+                MeStageItem(id: "placeholder-\(i)", url: nil, artName: nil, title: "")
             }
+        }
+        return (0..<slotCount).map { i in
+            let base = items[i % items.count]
+            // 同一张海报复用时给稳定唯一身份，避免 SwiftUI 视图身份冲突
+            if i < items.count { return base }
+            return MeStageItem(id: "\(base.id)-ring\(i)", url: base.url, artName: base.artName, title: base.title)
         }
     }
 
     @ViewBuilder
-    private func stageCard(_ item: MeStageItem, index: Int) -> some View {
-        let dy: CGFloat = floatUp ? (index == 1 ? -6 : 7) : (index == 1 ? 6 : -7)
-        let baseY: CGFloat = index == 0 ? 16 : (index == 1 ? 34 : -4)
-        let baseX: CGFloat = index == 0 ? -92 : (index == 1 ? -12 : 90)
-        let angle: Double = index == 0 ? -16 : (index == 1 ? 8 : 15)
-        let yaw: Double = index == 0 ? 20 : (index == 1 ? 8 : -18)
+    private func stageContent(angle: Double) -> some View {
+        ZStack {
+            // 中心随旋转轻微呼吸的暖光
+            RadialGradient(
+                colors: [Color(hex: 0xFFC882).opacity(0.10 + 0.06 * (1 + cos(angle * .pi / 180)) / 2), Color.clear],
+                center: UnitPoint(x: 0.5, y: 0.42),
+                startRadius: 4,
+                endRadius: 150
+            )
 
+            // 金剑位于两张海报的槽位之间（偏移半槽），随 3D 旋转正面/侧面交替
+            rotatingSword(angle: angle + 150)
+                .zIndex(2.6)
+
+            ForEach(Array(ringItems.enumerated()), id: \.element.id) { index, item in
+                rotatingCard(item, index: index, angle: angle)
+            }
+        }
+    }
+
+    private func rotatingCard(_ item: MeStageItem, index: Int, angle: Double) -> some View {
+        let theta = angle + Double(index) * (360.0 / Double(slotCount))
+        let rad = theta * .pi / 180
+        let depth = cos(rad)                  // 1 = 离观察者最近，-1 = 最远
+        let side = sin(rad)
+        let x = side * 112
+        let y = depth * 8 - 2
+        let yaw = -side * 34                  // 左右位置变化时卡片自身绕 Y 轴转向
+        let scale = 0.76 + 0.28 * (depth + 1) / 2
+        let frontness = (depth + 1) / 2
+        // 转到背面后平滑淡出，避免镜像文字突兀闪现
+        let opacity = depth > -0.18
+            ? (0.62 + 0.38 * frontness)
+            : max(0, min(0.4, (depth + 0.58) / 0.40 * 0.4))
+        let z = depth + 2
+
+        return MeStageCardView(item: item)
+            .frame(width: 104, height: 156)
+            .rotation3DEffect(.degrees(yaw), axis: (x: 0, y: 1, z: 0), perspective: 0.42)
+            .rotationEffect(.degrees(-17))
+            .scaleEffect(scale)
+            .offset(x: x, y: y)
+            .opacity(opacity)
+            .zIndex(z)
+    }
+
+    private func rotatingSword(angle: Double) -> some View {
+        let rad = angle * .pi / 180
+        let depth = cos(rad)
+        // 正面朝观察者时剑身最宽最亮，侧转时收成一条金线
+        let shine = 0.35 + 0.65 * abs(depth)
+        return MeStageSwordView(shine: shine)
+            .frame(width: 44, height: 190)
+            .rotation3DEffect(.degrees(angle.truncatingRemainder(dividingBy: 360)), axis: (x: 0, y: 1, z: 0), perspective: 0.38)
+            .rotationEffect(.degrees(17))
+            .opacity(depth > -0.35 ? shine : 0)
+    }
+}
+
+/// 舞台中的单张海报卡（固定视图身份，避免每帧动画重建远程图片状态）
+private struct MeStageCardView: View {
+    let item: MeStageItem
+
+    var body: some View {
         ZStack {
             Color(hex: 0x241B33)
             if let url = item.url, !url.isEmpty {
@@ -599,21 +659,72 @@ struct MeStageView: View {
             } else {
                 Image(systemName: "film")
                     .font(.system(size: 26, weight: .light))
-                    .foregroundColor(.white.opacity(0.25))
+                    .foregroundColor(.white.opacity(0.28))
             }
         }
-        .frame(width: 136, height: 202)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.white.opacity(0.13), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(Color.white.opacity(0.14), lineWidth: 0.8)
         )
-        .shadow(color: .black.opacity(0.55), radius: 16, x: 0, y: 14)
-        .rotation3DEffect(.degrees(yaw), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
-        .rotationEffect(.degrees(angle))
-        .scaleEffect(index == 1 ? 1.04 : 0.96)
-        .offset(x: baseX, y: baseY + dy)
-        .zIndex(index == 1 ? 5 : (index == 0 ? 3 : 2))
+        .shadow(color: .black.opacity(0.5), radius: 12, x: 0, y: 10)
+    }
+}
+
+/// 3D 舞台中央的斜立金剑：正面可见剑脊与剑格，侧转时收为细金线
+private struct MeStageSwordView: View {
+    let shine: Double
+
+    var body: some View {
+        ZStack {
+            // 剑身
+            Path { p in
+                p.move(to: CGPoint(x: 22, y: 6))
+                p.addLine(to: CGPoint(x: 26, y: 24))
+                p.addLine(to: CGPoint(x: 25, y: 138))
+                p.addLine(to: CGPoint(x: 22, y: 146))
+                p.addLine(to: CGPoint(x: 19, y: 138))
+                p.addLine(to: CGPoint(x: 18, y: 24))
+                p.closeSubpath()
+            }
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color(hex: 0xFFE7AE).opacity(shine),
+                        Color(hex: 0xC88A44).opacity(shine),
+                        Color(hex: 0x6B3F24).opacity(shine)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            // 剑脊高光
+            Rectangle()
+                .fill(Color(hex: 0xFFF3D0).opacity(0.75 * shine))
+                .frame(width: 1, height: 118)
+                .offset(x: 22.5, y: 78)
+            // 剑格
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color(hex: 0xFFD98C).opacity(shine), Color(hex: 0x9B622E).opacity(shine)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .frame(width: 30, height: 5)
+                .offset(y: 144)
+            // 剑柄
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(Color(hex: 0x5C321F).opacity(shine))
+                .frame(width: 5.5, height: 26)
+                .offset(x: 22, y: 160)
+            Circle()
+                .fill(Color(hex: 0xF7C878).opacity(shine))
+                .frame(width: 7, height: 7)
+                .offset(x: 22, y: 175)
+        }
+        .shadow(color: Color(hex: 0xFFB85C).opacity(0.45 * shine), radius: 8, x: 0, y: 0)
     }
 }
 
@@ -622,6 +733,7 @@ struct MeStageView: View {
 struct MePillBar: View {
     @Binding var segment: MeSegment
     @Binding var expanded: Bool
+    @Binding var direction: CGFloat
 
     @State private var drag: CGFloat = 0
 
@@ -730,35 +842,50 @@ struct MePillBar: View {
         }
     }
 
+    /// 展开态：视频中五个选项一行完整排开、居中胶囊，当前项浅色高亮；同样可左右滑切换
     private var expandedBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                ForEach(MeSegment.allCases) { item in
-                    Button {
-                        pick(item)
-                    } label: {
-                        Text(item.rawValue)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundColor(item == segment ? .white : .white.opacity(0.5))
-                            .lineLimit(1)
-                            .padding(.horizontal, 11)
-                            .frame(height: 30)
-                            .background(
-                                Capsule()
-                                    .fill(item == segment ? Color.white.opacity(0.16) : Color.clear)
-                            )
-                    }
-                    .buttonStyle(.plain)
+        HStack(spacing: 0) {
+            ForEach(MeSegment.allCases) { item in
+                Button {
+                    pick(item)
+                } label: {
+                    Text(item.rawValue)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(item == segment ? .white : .white.opacity(0.48))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(
+                            Capsule()
+                                .fill(item == segment ? Color.white.opacity(0.14) : Color.clear)
+                        )
                 }
+                .buttonStyle(.plain)
             }
-            .padding(4)
         }
-        .frame(width: 322)
+        .padding(4)
         .background(pillBackground)
+        .contentShape(Capsule())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 8)
+                .onEnded { value in
+                    if abs(value.translation.width) > abs(value.translation.height) {
+                        handleDragEnd(value.translation.width)
+                    }
+                }
+        )
+    }
+
+    private func setDirection(to target: MeSegment) {
+        let from = currentIndex
+        let to = MeSegment.allCases.firstIndex(of: target) ?? from
+        direction = to >= from ? 1 : -1
     }
 
     private func pick(_ item: MeSegment) {
         UISelectionFeedbackGenerator().selectionChanged()
+        setDirection(to: item)
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
             drag = 0
             segment = item
@@ -773,8 +900,10 @@ struct MePillBar: View {
         }
         guard let target, target != segment else { return }
         UISelectionFeedbackGenerator().selectionChanged()
-        withAnimation(.easeInOut(duration: 0.18)) {
+        setDirection(to: target)
+        withAnimation(.easeInOut(duration: 0.22)) {
             segment = target
+            expanded = false
         }
     }
 
@@ -792,6 +921,7 @@ struct MePillBar: View {
 struct MeCalendarSection: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var trakt = RexTraktService.shared
+    @ObservedObject private var historyStore = RexWatchHistoryStore.shared
 
     private struct AgendaItem: Identifiable {
         let id: String
@@ -812,6 +942,12 @@ struct MeCalendarSection: View {
         return f
     }()
 
+    private static let slashDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM/dd"
+        return f
+    }()
+
     private static let weekdayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "zh_CN")
@@ -820,10 +956,8 @@ struct MeCalendarSection: View {
     }()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            header
-
-            todayCard
+        VStack(alignment: .leading, spacing: 10) {
+            todayRow
 
             let upcoming = groupedAgenda(fromOffset: 1, toOffset: 7)
             let past = groupedAgenda(fromOffset: -7, toOffset: -1)
@@ -832,114 +966,103 @@ struct MeCalendarSection: View {
                 emptyCard
             } else {
                 if !upcoming.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        sectionTitle("下周播出")
-                        ForEach(upcoming, id: \.key) { group in
-                            dayHeader(group.date, tag: nil)
-                            ForEach(group.items) { entry in
-                                agendaCard(entry)
-                            }
+                    sectionDivider("下周播出")
+                    ForEach(upcoming, id: \.key) { group in
+                        ForEach(group.items) { entry in
+                            agendaCard(entry, date: group.date, tag: dayTag(group.offset), past: false)
                         }
                     }
                 }
                 if !past.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        sectionTitle("过去一周")
-                        ForEach(past, id: \.key) { group in
-                            dayHeader(group.date, tag: "已播")
-                            ForEach(group.items) { entry in
-                                agendaCard(entry)
-                            }
+                    sectionDivider("过去一周")
+                    ForEach(past, id: \.key) { group in
+                        ForEach(group.items) { entry in
+                            agendaCard(entry, date: group.date, tag: "已播", past: true)
                         }
                     }
+                    Text("已完结，长按查看剧集详情")
+                        .font(.system(size: 10, weight: .regular))
+                        .foregroundColor(.white.opacity(0.34))
+                        .padding(.horizontal, 4)
                 }
             }
         }
-    }
-
-    private var header: some View {
-        HStack(spacing: 6) {
-            Text("日历")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundColor(.white)
-            if trakt.isConnected {
-                Text("Trakt 已连接")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(Color(hex: 0x7CE0A8))
-                    .padding(.horizontal, 7)
-                    .frame(height: 20)
-                    .background(Capsule().fill(Color(hex: 0x7CE0A8).opacity(0.12)))
-            }
-            Spacer()
-            if trakt.isLoading {
-                ProgressView().scaleEffect(0.7)
-            } else {
-                Button {
-                    if trakt.isConnected {
-                        Task { await trakt.refreshAll() }
-                    } else {
-                        router.push(.traktSettings)
-                    }
-                } label: {
-                    Text(trakt.isConnected ? "同步" : "连接 Trakt")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundColor(Color(hex: 0xC9B8FF))
-                        .padding(.horizontal, 10)
-                        .frame(height: 26)
-                        .background(Capsule().fill(Color(hex: 0x8B6CF5).opacity(0.16)))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 2)
     }
 
     private var todayItems: [AgendaItem] {
         items(on: Date())
     }
 
-    private var todayCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            dayHeader(Date(), tag: "今天")
-            if todayItems.isEmpty {
-                HStack(spacing: 9) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(Color(hex: 0x8B6CF5).opacity(0.14))
-                        Image(systemName: "calendar")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(Color(hex: 0xC9B8FF))
+    /// 参考视频：左列「周二 / 12/29 / 今天」，右侧「今日无剧更新」，下方细分隔线
+    private var todayRow: some View {
+        VStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                dateColumn(Date(), tag: "今天")
+                if todayItems.isEmpty {
+                    Spacer(minLength: 8)
+                    VStack(alignment: .trailing, spacing: 5) {
+                        Text("今日无剧更新")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.white.opacity(0.55))
+                        if trakt.isConnected {
+                            Button {
+                                Task { await trakt.refreshAll() }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                    Text("Trakt 已同步")
+                                        .font(.system(size: 9.5, weight: .medium))
+                                }
+                                .foregroundColor(Color(hex: 0x7CE0A8).opacity(0.75))
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Button {
+                                router.push(.traktSettings)
+                            } label: {
+                                Text("连接 Trakt 同步排播")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundColor(Color(hex: 0xC9B8FF).opacity(0.7))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .frame(width: 30, height: 30)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("今日无更新")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.86))
-                        Text(trakt.isConnected ? "Trakt 与本地排播均已同步" : "连接 Trakt 后自动同步追剧排播")
-                            .font(.system(size: 10.5, weight: .regular))
-                            .foregroundColor(.white.opacity(0.42))
+                    .padding(.top, 2)
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(todayItems) { entry in
+                            agendaCard(entry, date: Date(), tag: "今天", past: false)
+                        }
                     }
-                    Spacer(minLength: 0)
-                    if trakt.isConnected {
-                        Text("已同步")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundColor(Color(hex: 0x7CE0A8))
-                            .padding(.horizontal, 7)
-                            .frame(height: 20)
-                            .background(Capsule().fill(Color(hex: 0x7CE0A8).opacity(0.1)))
-                    }
-                }
-                .padding(9)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.white.opacity(0.045))
-                )
-            } else {
-                ForEach(todayItems) { entry in
-                    agendaCard(entry)
                 }
             }
+            Rectangle()
+                .fill(Color.white.opacity(0.09))
+                .frame(height: 1)
         }
+        .padding(.horizontal, 2)
+    }
+
+    private func dateColumn(_ date: Date, tag: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(Self.weekdayFormatter.string(from: date))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white)
+            Text(Self.slashDateFormatter.string(from: date))
+                .font(.system(size: 10.5, weight: .regular))
+                .foregroundColor(.white.opacity(0.48))
+            Text(tag)
+                .font(.system(size: 10, weight: .regular))
+                .foregroundColor(.white.opacity(0.4))
+        }
+        .frame(width: 46, alignment: .leading)
+    }
+
+    private func dayTag(_ offset: Int) -> String {
+        if offset == 1 { return "明天" }
+        if offset <= 7 { return "下周" }
+        return "\(offset / 7)周后"
     }
 
     private var emptyCard: some View {
@@ -959,92 +1082,99 @@ struct MeCalendarSection: View {
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.045)))
     }
 
-    private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 14.5, weight: .bold))
-            .foregroundColor(.white.opacity(0.86))
-            .padding(.horizontal, 2)
-    }
-
-    private func dayHeader(_ date: Date, tag: String?) -> some View {
-        HStack(spacing: 6) {
-            Text("\(Self.monthDayFormatter.string(from: date)) \(Self.weekdayFormatter.string(from: date))")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundColor(.white.opacity(0.5))
-            if let tag, !tag.isEmpty {
-                Text(tag)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.46))
-                    .padding(.horizontal, 6)
-                    .frame(height: 18)
-                    .background(Capsule().fill(Color.white.opacity(0.08)))
-            }
+    private func sectionDivider(_ text: String) -> some View {
+        HStack(spacing: 10) {
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+            Text(text)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundColor(.white.opacity(0.45))
+                .fixedSize()
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
         }
-        .padding(.horizontal, 2)
-        .padding(.top, 2)
+        .padding(.vertical, 2)
     }
 
-    private func agendaCard(_ entry: AgendaItem) -> some View {
-        Button {
+    private func agendaCard(_ entry: AgendaItem, date: Date, tag: String, past: Bool) -> some View {
+        let progress = historyProgress(entry)
+        return Button {
             open(entry)
         } label: {
-            HStack(spacing: 10) {
+            HStack(alignment: .center, spacing: 9) {
+                dateColumn(date, tag: tag)
+
                 ZStack {
                     Color(hex: 0x2A2138)
                     agendaArt(entry)
                 }
                 .frame(width: 56, height: 84)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title(of: entry))
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(.white)
                         .lineLimit(1)
-                    HStack(spacing: 5) {
-                        Text(subMeta(entry))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundColor(.white.opacity(0.45))
-                            .lineLimit(1)
-                        if entry.trakt != nil {
-                            Text("Trakt")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundColor(Color(hex: 0xC9B8FF))
-                                .padding(.horizontal, 5)
-                                .frame(height: 16)
-                                .background(Capsule().fill(Color(hex: 0x8B6CF5).opacity(0.2)))
+                    Text(subMeta(entry))
+                        .font(.system(size: 10.5, weight: .regular))
+                        .foregroundColor(.white.opacity(0.45))
+                        .lineLimit(1)
+                    Text(episodeLine(entry))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(Color(hex: 0xE6DCFF))
+                        .lineLimit(1)
+                    if progress > 0.001 {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.12))
+                                Capsule()
+                                    .fill(Color.white.opacity(0.9))
+                                    .frame(width: max(2, geo.size.width * CGFloat(min(1, progress))))
+                            }
+                        }
+                        .frame(height: 2.5)
+                        .padding(.top, 2)
+                    }
+                    Spacer(minLength: 1)
+                    HStack(spacing: 4) {
+                        Spacer(minLength: 0)
+                        if let air = entry.trakt?.airDate {
+                            Image(systemName: "bell.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.55))
+                            Text(RexTraktTimeFormat.hm.string(from: air))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(.white.opacity(0.6))
                         }
                     }
-                    Text(episodeLine(entry))
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundColor(Color(hex: 0xC9B8FF))
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    Text(timeLine(entry))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundColor(.white.opacity(0.55))
-                        .lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
             .padding(8)
             .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.white.opacity(0.055))
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(0.06))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(Color.white.opacity(0.075), lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(RexPressStyle())
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+                if past || entry.local != nil { open(entry) }
+            }
+        )
     }
 
     @ViewBuilder
     private func agendaArt(_ entry: AgendaItem) -> some View {
         if let local = entry.local {
+            RexMediaCover(item: local)
+        } else if let t = entry.trakt,
+                  let local = RexTraktLocalMatch.item(for: t.showTitle, tmdbID: t.tmdbID) {
             RexMediaCover(item: local)
         } else {
             ZStack {
@@ -1054,6 +1184,16 @@ struct MeCalendarSection: View {
                     .foregroundColor(Color(hex: 0xC9B8FF))
             }
         }
+    }
+
+    private func historyProgress(_ entry: AgendaItem) -> Double {
+        let target = entry.local ?? entry.trakt.flatMap({ RexTraktLocalMatch.item(for: $0.showTitle, tmdbID: $0.tmdbID) })
+        guard let target else { return 0 }
+        let matched = historyStore.records.first { rec in
+            if let mid = rec.mediaID, mid == target.id { return true }
+            return RexTitleMatcher.normalize(rec.title) == RexTitleMatcher.normalize(target.title)
+        }
+        return matched?.progress ?? 0
     }
 
     private func title(of entry: AgendaItem) -> String {
@@ -1087,15 +1227,11 @@ struct MeCalendarSection: View {
         return ""
     }
 
-    private func timeLine(_ entry: AgendaItem) -> String {
-        if let t = entry.trakt {
-            return "\(Self.monthDayFormatter.string(from: t.airDate)) \(RexTraktTimeFormat.hm.string(from: t.airDate)) 播出"
-        }
-        return "\(Self.monthDayFormatter.string(from: Date())) 起可看"
-    }
-
     private func open(_ entry: AgendaItem) {
         if let local = entry.local {
+            router.push(.detail(local.id))
+        } else if let t = entry.trakt,
+                  let local = RexTraktLocalMatch.item(for: t.showTitle, tmdbID: t.tmdbID) {
             router.push(.detail(local.id))
         }
     }
@@ -1125,6 +1261,7 @@ struct MeCalendarSection: View {
     private struct AgendaGroup {
         let key: String
         let date: Date
+        let offset: Int
         let items: [AgendaItem]
     }
 
@@ -1136,7 +1273,7 @@ struct MeCalendarSection: View {
             guard let date = cal.date(byAdding: .day, value: offset, to: today) else { continue }
             let list = items(on: date)
             if !list.isEmpty {
-                groups.append(AgendaGroup(key: Self.dayKeyFormatter.string(from: date), date: date, items: list))
+                groups.append(AgendaGroup(key: Self.dayKeyFormatter.string(from: date), date: date, offset: offset, items: list))
             }
         }
         // 过去一周按时间倒序更自然，下周播出保持正序
@@ -1147,59 +1284,7 @@ struct MeCalendarSection: View {
 // MARK: - 资源库分段
 
 struct MeModulesSection: View {
-    @EnvironmentObject private var router: RexRouter
-    @ObservedObject private var resourceStore = RexResourceStore.shared
-    @ObservedObject private var subscriptionStore = RexSubscriptionStore.shared
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            RexLibraryModulesSection()
-
-            VStack(spacing: 8) {
-                entryRow(symbol: "square.grid.2x2", title: "管理资源库分组", subtitle: "猫源与模块的显示、排序") {
-                    router.push(.libraryGroups)
-                }
-                entryRow(symbol: "plus.circle", title: "添加资源", subtitle: "网盘 / 猫源 / 媒体服务器") {
-                    router.push(.addResource)
-                }
-            }
-        }
-    }
-
-    private func entryRow(symbol: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.white.opacity(0.07))
-                    Image(systemName: symbol)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.78))
-                }
-                .frame(width: 34, height: 34)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.88))
-                    Text(subtitle)
-                        .font(.system(size: 10.5, weight: .regular))
-                        .foregroundColor(.white.opacity(0.42))
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(.white.opacity(0.3))
-            }
-            .padding(10)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.white.opacity(0.05))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color.white.opacity(0.07), lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
+        RexLibraryModulesSection()
     }
 }
