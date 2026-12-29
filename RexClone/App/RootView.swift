@@ -250,7 +250,9 @@ struct RootView: View {
             discoverContent
                 .environment(\.colorScheme, .dark)
         case .me:
+            // 「我的」页改为深紫舞台风格：固定深色，避免浅色模式下文字与海报舞台对比度不足
             MeView()
+                .environment(\.colorScheme, .dark)
         case .library:
             LibraryView()
         case .settings:

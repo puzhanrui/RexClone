@@ -370,7 +370,7 @@ struct LibraryView: View {
 /// 资源库「模块」分区：单独观察订阅 store，模块元数据批量加载时不会重绘整个资源库页面；
 /// 标题旁的折叠按钮收起后只保留第一行的完整大卡片（其余淡出隐藏），与 Rex 视频里的收拢效果一致；
 /// 展开态支持长按拖动换位，管理入口已移到「猫源」分区那一行。
-private struct RexLibraryModulesSection: View {
+struct RexLibraryModulesSection: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var store = RexSubscriptionStore.shared
     @ObservedObject private var resourceStore = RexResourceStore.shared

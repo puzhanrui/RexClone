@@ -111,36 +111,43 @@ struct RexDockBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(RexTab.allCases) { item in
-                tabButton(item)
+        HStack(spacing: 10) {
+            HStack(spacing: 0) {
+                ForEach(RexTab.allCases) { item in
+                    tabButton(item)
+                }
             }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(
+                RexGlassBackground(
+                    dark: dark,
+                    cornerRadius: 999,
+                    tintOpacity: dark ? 0.11 : 0.14,
+                    highlightOpacity: dark ? 0.26 : 0.84,
+                    shadowOpacity: dark ? 0.42 : 0.16,
+                    shadowRadius: 14,
+                    shadowOffsetY: 8
+                )
+            )
+            .overlay(Capsule().stroke(Color.white.opacity(dark ? 0.28 : 0.46), lineWidth: 1))
+            .frame(maxWidth: .infinity)
 
             Button(action: onAccessory) {
                 Image(systemName: accessorySymbol)
                     .font(.system(size: 21, weight: .semibold))
                     .foregroundColor(dark ? .white : RexTheme.textPrimary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 54)
-                    .contentShape(Rectangle())
+                    .frame(width: 58, height: 58)
+                    .background(
+                        Circle().fill(dark ? Color.white.opacity(0.11) : Color.white.opacity(0.32))
+                    )
+                    .overlay(Circle().stroke(Color.white.opacity(dark ? 0.28 : 0.46), lineWidth: 1))
+                    .shadow(color: .black.opacity(dark ? 0.34 : 0.12), radius: 10, x: 0, y: 6)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 2)
-        .background(
-            RexGlassBackground(
-                dark: dark,
-                cornerRadius: 999,
-                tintOpacity: dark ? 0.11 : 0.14,
-                highlightOpacity: dark ? 0.26 : 0.84,
-                shadowOpacity: dark ? 0.42 : 0.16,
-                shadowRadius: 14,
-                shadowOffsetY: 8
-            )
-        )
-        .overlay(Capsule().stroke(Color.white.opacity(dark ? 0.28 : 0.46), lineWidth: 1))
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 16)
         .padding(.bottom, 6)
     }
 
