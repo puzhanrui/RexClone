@@ -45,7 +45,8 @@ final class RexTraktService: ObservableObject {
     static let shared = RexTraktService()
 
     private enum Keys {
-        static let clientID = "rex.trakt.clientID"
+        static let clientID = "rex.trakt.customClientID"
+        static let legacyClientID = "rex.trakt.clientID"
         static let clientSecret = "rex.trakt.clientSecret"
         static let token = "rex.trakt.token"
         static let username = "rex.trakt.username"
@@ -155,6 +156,8 @@ final class RexTraktService: ObservableObject {
     }
 
     private init() {
+        // 清理旧版本可能残留的无效自定义 Client ID，避免覆盖内置应用
+        defaults.removeObject(forKey: Keys.legacyClientID)
         if let data = defaults.data(forKey: Keys.token),
            let saved = try? JSONDecoder().decode(Token.self, from: data) {
             token = saved
@@ -189,9 +192,19 @@ final class RexTraktService: ObservableObject {
     /// 第一步：申请设备码，自动打开授权页让用户在网页完成登录与授权
     func requestDeviceCode() async throws -> DeviceCode {
         guard hasCredentials else { throw TraktError.missingCredentials }
-        let body: [String: Any] = ["client_id": effectiveClientID]
-        let (data, response) = try await send(method: "POST", path: "/oauth/device/code", body: body, auth: false, host: authBaseURL)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        func request() async throws -> (Data, Int) {
+            let body: [String: Any] = ["client_id": effectiveClientID]
+            let (data, response) = try await send(method: "POST", path: "/oauth/device/code", body: body, auth: false, host: authBaseURL)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        var (data, status) = try await request()
+        // 若自定义凭据失效，自动清除并回退到内置应用重试一次
+        if status == 401 && errorMessage(data).lowercased().contains("client not found"),
+           !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            clientID = ""
+            clientSecret = ""
+            (data, status) = try await request()
+        }
         guard status == 200 else { throw TraktError.http(status, errorMessage(data)) }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let deviceCode = json["device_code"] as? String,

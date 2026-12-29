@@ -260,7 +260,9 @@ struct TraktSettingsView: View {
             .buttonStyle(.plain)
 
             if showAdvanced {
-                Text("App 已内置 Trakt 应用，无需填写任何内容。只有想换用自己的另一个 Trakt 应用时，才需要填写下面的 Client ID（填写后将覆盖内置）。新应用只需 Client ID，Client Secret 与 Redirect URI 都可以不填。")
+                Text(clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                     ? "当前使用 App 内置的 Trakt 应用，无需填写任何内容。只有想换用自己的另一个 Trakt 应用时，才需要填写下面的 Client ID。新应用只需 Client ID，Client Secret 与 Redirect URI 都可以不填。"
+                     : "当前使用你填写的自定义 Client ID；清空并保存即可恢复内置应用。")
                     .font(.rex(11, .regular))
                     .foregroundColor(RexTheme.textSecondary)
                     .lineSpacing(2)
@@ -271,9 +273,10 @@ struct TraktSettingsView: View {
                 Button {
                     trakt.clientID = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
                     trakt.clientSecret = clientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
-                    showToast("凭据已保存到本机")
+                    errorMessage = nil
+                    showToast(clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "已恢复内置 Trakt 应用" : "凭据已保存到本机")
                 } label: {
-                    Text("保存凭据")
+                    Text(clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "恢复内置应用" : "保存凭据")
                         .font(.rex(13, .semibold))
                         .foregroundColor(RexTheme.accentText)
                         .frame(maxWidth: .infinity)
