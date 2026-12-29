@@ -303,9 +303,9 @@ struct TraktSettingsView: View {
         let session = ASWebAuthenticationSession(
             url: url,
             callbackURLScheme: RexTraktService.callbackScheme
-        ) { [weak self] callbackURL, error in
+        ) { callbackURL, error in
             Task { @MainActor in
-                self?.handleAuthCallback(callbackURL, error)
+                self.handleAuthCallback(callbackURL, error)
             }
         }
         session.presentationContextProvider = TraktAuthPresentation.shared
