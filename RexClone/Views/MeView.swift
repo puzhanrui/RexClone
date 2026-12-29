@@ -393,9 +393,9 @@ struct MeView: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color(hex: 0x2E2A45))
-                    RexArt(name: item.poster, contentMode: .fill)
+                    RexMediaCover(item: item)
                 }
-                .frame(width: 34, height: 38)
+                .frame(width: 48, height: 68)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
@@ -449,15 +449,15 @@ struct MeView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color(hex: 0x8B6CF5).opacity(0.14))
-                if let poster = local?.poster, !poster.isEmpty {
-                    RexArt(name: poster, contentMode: .fill)
+                if let local {
+                    RexMediaCover(item: local)
                 } else {
                     Image(systemName: "tv")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(Color(hex: 0x8B6CF5))
                 }
             }
-            .frame(width: 34, height: 38)
+            .frame(width: 48, height: 68)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
@@ -801,7 +801,7 @@ struct MeView: View {
 
     private func mediaPosterCard(_ item: MediaItem) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            RexArt(name: item.poster, contentMode: .fill)
+            RexMediaCover(item: item)
                 .frame(width: 108, height: 162)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -815,8 +815,8 @@ struct MeView: View {
 
     private func mediaTicketCard(_ item: MediaItem) -> some View {
         HStack(spacing: 8) {
-            RexArt(name: item.poster, contentMode: .fill)
-                .frame(width: 44, height: 62)
+            RexMediaCover(item: item)
+                .frame(width: 52, height: 74)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {

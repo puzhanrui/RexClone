@@ -244,9 +244,14 @@ struct RexMediaCover: View {
 
     @ObservedObject private var posterStore = RexMediaPosterStore.shared
     @ObservedObject private var coverStore = RexCoverOverrideStore.shared
+    @ObservedObject private var historyStore = RexWatchHistoryStore.shared
+    @State private var useLocalFallback = false
 
     private var remoteURL: String? {
+        if useLocalFallback { return nil }
         if let url = posterStore.url(for: item.id) ?? coverStore.url(for: item.id) { return url }
+        // 播放记录回填的真实封面（历史观看里已显示的那张）优先于目录里的旧占位海报
+        if let url = historyStore.latest(mediaID: item.id, title: item.title)?.displayCoverURL { return url }
         let direct = item.posterURL.trimmingCharacters(in: .whitespacesAndNewlines)
         return direct.isEmpty ? nil : direct
     }
@@ -254,12 +259,13 @@ struct RexMediaCover: View {
     var body: some View {
         Group {
             if let url = remoteURL {
-                RexRemoteImage(urlString: url)
+                RexRemoteImage(urlString: url) { useLocalFallback = true }
             } else {
                 RexArt(name: item.poster, contentMode: .fill)
             }
         }
         .task(id: item.id) {
+            useLocalFallback = false
             await posterStore.resolve(id: item.id, title: item.title, originalTitle: item.originalTitle)
         }
     }

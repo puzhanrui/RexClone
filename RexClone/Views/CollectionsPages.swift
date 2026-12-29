@@ -473,7 +473,7 @@ struct WatchlistView: View {
                                 .frame(width: cardWidth, height: cardWidth * 1.42)
                                 .clipped()
                         } else {
-                            RexArt(name: item.poster, contentMode: .fill)
+                            RexMediaCover(item: item)
                                 .frame(width: cardWidth, height: cardWidth * 1.42)
                                 .clipped()
                         }
@@ -680,7 +680,7 @@ struct FavoritesView: View {
                                 .frame(width: cardWidth, height: cardWidth * 1.42)
                                 .clipped()
                         } else {
-                            RexArt(name: item.poster, contentMode: .fill)
+                            RexMediaCover(item: item)
                                 .frame(width: cardWidth, height: cardWidth * 1.42)
                                 .clipped()
                         }
@@ -1500,15 +1500,15 @@ struct CalendarView: View {
                 HStack(spacing: 10) {
                     ZStack {
                         Color(hex: 0x2E2A45)
-                        RexArt(name: item.poster, contentMode: .fill)
+                        RexMediaCover(item: item)
                     }
-                    .frame(width: 42, height: 60)
+                    .frame(width: 56, height: 80)
                     .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.title)
-                            .font(.rex(13.5, .semibold))
+                            .font(.rex(14, .semibold))
                             .foregroundColor(RexTheme.textPrimary)
                             .lineLimit(1)
                         if let rec = rec {
@@ -1609,11 +1609,11 @@ struct CalendarView: View {
             HStack(spacing: 10) {
                 ZStack {
                     Color(hex: 0x2E2A45)
-                    RexArt(name: item.poster, contentMode: .fill)
+                    RexMediaCover(item: item)
                 }
-                .frame(width: 42, height: 60)
+                .frame(width: 56, height: 80)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title)
                         .font(.rex(13.5, .semibold))
@@ -1646,19 +1646,19 @@ struct CalendarView: View {
 
     private func traktArt(_ local: MediaItem?, symbol: String) -> some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(Color(hex: 0x8B6CF5).opacity(0.14))
-            if let poster = local?.poster, !poster.isEmpty {
-                RexArt(name: poster, contentMode: .fill)
+            if let local {
+                RexMediaCover(item: local)
             } else {
                 Image(systemName: symbol)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(Color(hex: 0x8B6CF5))
             }
         }
-        .frame(width: 42, height: 56)
+        .frame(width: 56, height: 80)
         .clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
     private func traktAiringRow(_ entry: RexTraktCalendarEntry) -> some View {
@@ -1803,14 +1803,14 @@ struct CalendarView: View {
                 HStack(spacing: 10) {
                     ZStack {
                         Color(hex: 0x2E2A45)
-                        RexArt(name: item.poster, contentMode: .fill)
+                        RexMediaCover(item: item)
                     }
-                    .frame(width: 42, height: 60)
+                    .frame(width: 56, height: 80)
                     .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.title)
-                            .font(.rex(13.5, .semibold))
+                            .font(.rex(14, .semibold))
                             .foregroundColor(RexTheme.textPrimary)
                             .lineLimit(1)
                         HStack(spacing: 6) {
