@@ -30,6 +30,7 @@ struct TraktSettingsView: View {
     @ObservedObject private var trakt = RexTraktService.shared
     @State private var clientID: String = ""
     @State private var clientSecret: String = ""
+    @State private var showAdvanced = false
     @State private var authPageURL: URL?
     @State private var showBrowser = false
     @State private var authorizing = false
@@ -42,12 +43,24 @@ struct TraktSettingsView: View {
             RexPageBackground()
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
                     RexNavHeader(title: "Trakt 追更")
 
-                    connectionCard
-                    credentialsCard
-                    connectHintCard
+                    if trakt.isConnected {
+                        connectionCard
+                    } else {
+                        loginCard
+                    }
+
+                    if authorizing, let statusMessage {
+                        HStack(spacing: 7) {
+                            ProgressView().scaleEffect(0.75)
+                            Text(statusMessage)
+                                .font(.rex(11.5, .medium))
+                                .foregroundColor(RexTheme.textSecondary)
+                        }
+                        .padding(.horizontal, 4)
+                    }
 
                     if let err = errorMessage ?? trakt.lastError {
                         HStack(spacing: 8) {
@@ -63,11 +76,13 @@ struct TraktSettingsView: View {
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.6)))
                     }
 
+                    advancedCard
+
                     Text("授权凭据仅保存在本机，排播数据来自你在 Trakt 的追剧日历。")
                         .font(.rex(11.5, .regular))
                         .foregroundColor(RexTheme.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 4)
+                        .padding(.top, 2)
 
                     Spacer(minLength: 80)
                 }
@@ -93,6 +108,54 @@ struct TraktSettingsView: View {
         }
     }
 
+    // MARK: - 未登录：点一下直接弹 Trakt 登录页
+
+    private var loginCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                startAuthorization()
+            } label: {
+                HStack(spacing: 11) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color(hex: 0xE84B5B).opacity(0.14))
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(Color(hex: 0xE84B5B))
+                    }
+                    .frame(width: 34, height: 34)
+
+                    Text(authorizing ? "等待网页授权…" : "登录到 Trakt")
+                        .font(.rex(15, .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+
+                    Spacer(minLength: 0)
+
+                    if authorizing {
+                        ProgressView().scaleEffect(0.8)
+                    } else {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(RexTheme.textTertiary)
+                    }
+                }
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.72)))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(RexTheme.hairline(0.6), lineWidth: 0.8))
+            }
+            .buttonStyle(RexPressStyle())
+            .disabled(authorizing)
+
+            Text("会打开浏览器的 Trakt 授权页，登录或注册后点授权即可。已授权的应用可在 Trakt 网站「设置 > 已连接应用」里查看和撤销。")
+                .font(.rex(11.5, .regular))
+                .foregroundColor(RexTheme.textSecondary)
+                .lineSpacing(2)
+                .padding(.horizontal, 2)
+        }
+    }
+
+    // MARK: - 已登录
+
     private var connectionCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
@@ -108,58 +171,54 @@ struct TraktSettingsView: View {
                     Text("连接状态")
                         .font(.rex(14, .semibold))
                         .foregroundColor(RexTheme.textPrimary)
-                    Text(trakt.isConnected ? "已登录 Trakt: \(trakt.username ?? "Trakt")" : "未登录")
+                    Text("已登录 Trakt: \(trakt.username ?? "Trakt")")
                         .font(.rex(11.5, .medium))
-                        .foregroundColor(trakt.isConnected ? Color(hex: 0x3BA578) : RexTheme.textSecondary)
+                        .foregroundColor(Color(hex: 0x3BA578))
                 }
                 Spacer()
-                if trakt.isConnected {
-                    Button {
-                        Task { await trakt.refreshAll() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(RexTheme.accent)
-                            .frame(width: 32, height: 32)
-                            .background(Circle().fill(RexTheme.surfaceStyle(0.8)))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            if trakt.isConnected {
-                HStack(spacing: 12) {
-                    statMini(value: "\(trakt.entries.count)", title: "排播")
-                    statMini(value: "\(trakt.watching.count)", title: "在追")
-                    if let sync = trakt.lastSyncedAt {
-                        statMini(value: RexTraktTimeFormat.hm.string(from: sync), title: "上次同步")
-                    }
-                }
-                .padding(.top, 4)
-
-                Button("更新排播日历") {
-                    Task { await trakt.refreshAll() }
-                }
-                .font(.rex(13, .semibold))
-                .foregroundColor(RexTheme.accentText)
-                .frame(maxWidth: .infinity)
-                .frame(height: 38)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.accent))
-                .buttonStyle(RexPressStyle())
-
                 Button {
-                    trakt.disconnect()
-                    showToast("已断开 Trakt")
+                    Task { await trakt.refreshAll() }
                 } label: {
-                    Text("断开连接")
-                        .font(.rex(13, .semibold))
-                        .foregroundColor(Color(hex: 0xE86B6B))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 38)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(hex: 0xE86B6B).opacity(0.10)))
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(RexTheme.accent)
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(RexTheme.surfaceStyle(0.8)))
                 }
-                .buttonStyle(RexPressStyle())
+                .buttonStyle(.plain)
             }
+
+            HStack(spacing: 12) {
+                statMini(value: "\(trakt.entries.count)", title: "排播")
+                statMini(value: "\(trakt.watching.count)", title: "在追")
+                if let sync = trakt.lastSyncedAt {
+                    statMini(value: RexTraktTimeFormat.hm.string(from: sync), title: "上次同步")
+                }
+            }
+            .padding(.top, 4)
+
+            Button("更新排播日历") {
+                Task { await trakt.refreshAll() }
+            }
+            .font(.rex(13, .semibold))
+            .foregroundColor(RexTheme.accentText)
+            .frame(maxWidth: .infinity)
+            .frame(height: 38)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.accent))
+            .buttonStyle(RexPressStyle())
+
+            Button {
+                trakt.disconnect()
+                showToast("已断开 Trakt")
+            } label: {
+                Text("断开连接")
+                    .font(.rex(13, .semibold))
+                    .foregroundColor(Color(hex: 0xE86B6B))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 38)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(hex: 0xE86B6B).opacity(0.10)))
+            }
+            .buttonStyle(RexPressStyle())
         }
         .padding(15)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
@@ -177,35 +236,56 @@ struct TraktSettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var credentialsCard: some View {
+    // MARK: - 自定义 Trakt 应用（可选）
+
+    private var advancedCard: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text("Trakt 应用凭据")
-                .font(.rex(15, .bold))
-                .foregroundColor(RexTheme.textPrimary)
-
-            Text("在 trakt.tv/oauth/applications 创建应用，复制 Client ID 填入即可；新应用不需要 Client Secret，也不需要 Redirect URI。")
-                .font(.rex(11.5, .regular))
-                .foregroundColor(RexTheme.textSecondary)
-
-            field(label: "Client ID", text: $clientID, secure: false)
-            field(label: "Client Secret（旧应用选填）", text: $clientSecret, secure: true)
-
             Button {
-                trakt.clientID = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
-                trakt.clientSecret = clientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
-                showToast("凭据已保存到本机")
+                withAnimation(.easeInOut(duration: 0.18)) { showAdvanced.toggle() }
             } label: {
-                Text("保存凭据")
-                    .font(.rex(13, .semibold))
-                    .foregroundColor(RexTheme.accentText)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 38)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.accent))
+                HStack(spacing: 8) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(RexTheme.textSecondary)
+                    Text("自定义 Trakt 应用（可选）")
+                        .font(.rex(12.5, .semibold))
+                        .foregroundColor(RexTheme.textSecondary)
+                    Spacer(minLength: 0)
+                    Image(systemName: showAdvanced ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(RexTheme.textTertiary)
+                }
+                .contentShape(Rectangle())
             }
-            .buttonStyle(RexPressStyle())
+            .buttonStyle(.plain)
+
+            if showAdvanced {
+                Text("App 已内置 Trakt 应用，无需填写任何内容。只有想换用自己的另一个 Trakt 应用时，才需要填写下面的 Client ID（填写后将覆盖内置）。新应用只需 Client ID，Client Secret 与 Redirect URI 都可以不填。")
+                    .font(.rex(11, .regular))
+                    .foregroundColor(RexTheme.textSecondary)
+                    .lineSpacing(2)
+
+                field(label: "Client ID", text: $clientID, secure: false)
+                field(label: "Client Secret（旧应用选填）", text: $clientSecret, secure: true)
+
+                Button {
+                    trakt.clientID = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
+                    trakt.clientSecret = clientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+                    showToast("凭据已保存到本机")
+                } label: {
+                    Text("保存凭据")
+                        .font(.rex(13, .semibold))
+                        .foregroundColor(RexTheme.accentText)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 36)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.accent))
+                }
+                .buttonStyle(RexPressStyle())
+            }
         }
-        .padding(15)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(RexTheme.surfaceStyle(0.5)))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(RexTheme.hairline(0.5), lineWidth: 0.8))
     }
 
     private func field(label: String, text: Binding<String>, secure: Bool) -> some View {
@@ -231,55 +311,18 @@ struct TraktSettingsView: View {
         }
     }
 
-    private var connectHintCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(trakt.isConnected ? "重新登录" : "登录到 Trakt")
-                .font(.rex(15, .bold))
-                .foregroundColor(RexTheme.textPrimary)
-            Text("会打开系统自带的 Trakt 授权页，登录成功后自动读取授权，已注册应用；在追剧集的排播会同步到「追剧日历」。")
-                .font(.rex(11.5, .regular))
-                .foregroundColor(RexTheme.textSecondary)
-
-            if let statusMessage {
-                HStack(spacing: 6) {
-                    ProgressView().scaleEffect(0.75)
-                    Text(statusMessage)
-                        .font(.rex(11.5, .medium))
-                        .foregroundColor(RexTheme.textSecondary)
-                }
-            }
-
-            Button {
-                startAuthorization()
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "person.crop.circle.badge.checkmark")
-                        .font(.system(size: 15, weight: .semibold))
-                    Text(authorizing ? "等待网页授权…" : "登录到 Trakt")
-                        .font(.rex(13.5, .semibold))
-                }
-                .foregroundColor(RexTheme.accentText)
-                .frame(maxWidth: .infinity)
-                .frame(height: 40)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(RexTheme.accent))
-                .opacity(authorizing ? 0.6 : 1)
-            }
-            .buttonStyle(RexPressStyle())
-            .disabled(authorizing)
-        }
-        .padding(15)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(RexTheme.surfaceStyle(0.7)))
-    }
+    // MARK: - 授权流程
 
     private func startAuthorization() {
         let id = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
         let secret = clientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !id.isEmpty else {
-            errorMessage = RexTraktService.TraktError.missingCredentials.localizedDescription
+        if !id.isEmpty { trakt.clientID = id }
+        if !secret.isEmpty { trakt.clientSecret = secret }
+        guard trakt.hasCredentials else {
+            withAnimation(.easeInOut(duration: 0.18)) { showAdvanced = true }
+            errorMessage = "请先在下方填写 Trakt Client ID"
             return
         }
-        trakt.clientID = id
-        trakt.clientSecret = secret
         errorMessage = nil
         authorizing = true
         statusMessage = "正在打开 Trakt 授权页…"
@@ -290,7 +333,7 @@ struct TraktSettingsView: View {
                     authPageURL = url
                     showBrowser = true
                 }
-                statusMessage = "在网页完成登录并点「授权」（验证码 \(device.userCode)），自动连接…"
+                statusMessage = "在网页完成登录并点「授权」后会自动连接…"
                 do {
                     try await trakt.pollForToken(device: device)
                     showBrowser = false

@@ -99,6 +99,10 @@ final class RexTraktService: ObservableObject {
     private let defaults = UserDefaults.standard
     private let session = URLSession.shared
     private let baseURL = "https://api.trakt.tv"
+    /// Trakt 新授权域名：device code / device token / token 刷新都走这里
+    private let authBaseURL = "https://auth.trakt.tv"
+    /// 内置的 Trakt 应用 Client ID（RexClone 自建应用，Development 类型，设备码授权）
+    static let bundledClientID = "29GUX-QwucvvgFUCIqFFhGxppOh2Yg5K4Rppi_TMIeQ"
 
     @Published private(set) var isConnected = false
     @Published private(set) var username: String?
@@ -124,6 +128,12 @@ final class RexTraktService: ObservableObject {
         set { defaults.set(newValue, forKey: Keys.clientID) }
     }
 
+    /// 实际使用的 Client ID：优先用用户在设置页填写的，其次用内置的
+    var effectiveClientID: String {
+        let saved = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return saved.isEmpty ? Self.bundledClientID : saved
+    }
+
     var clientSecret: String {
         get { defaults.string(forKey: Keys.clientSecret) ?? "" }
         set { defaults.set(newValue, forKey: Keys.clientSecret) }
@@ -131,7 +141,7 @@ final class RexTraktService: ObservableObject {
 
     /// Trakt 新应用只有 Client ID，无需 Client Secret；设备流也不需要 Redirect URI
     var hasCredentials: Bool {
-        !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !effectiveClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// 自动打开带 user_code 的 Trakt 授权页，用户在网页完成登录与授权即可
@@ -179,8 +189,8 @@ final class RexTraktService: ObservableObject {
     /// 第一步：申请设备码，自动打开授权页让用户在网页完成登录与授权
     func requestDeviceCode() async throws -> DeviceCode {
         guard hasCredentials else { throw TraktError.missingCredentials }
-        let body: [String: Any] = ["client_id": clientID]
-        let (data, response) = try await send(method: "POST", path: "/oauth/device/code", body: body, auth: false)
+        let body: [String: Any] = ["client_id": effectiveClientID]
+        let (data, response) = try await send(method: "POST", path: "/oauth/device/code", body: body, auth: false, host: authBaseURL)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else { throw TraktError.http(status, errorMessage(data)) }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -204,14 +214,15 @@ final class RexTraktService: ObservableObject {
         let deadline = Date().addingTimeInterval(TimeInterval(device.expiresIn))
         var body: [String: Any] = [
             "code": device.deviceCode,
-            "client_id": clientID
+            "client_id": effectiveClientID
         ]
         if !clientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             body["client_secret"] = clientSecret
         }
+        var interval = max(1, device.interval)
         while Date() < deadline {
-            try await Task.sleep(nanoseconds: UInt64(device.interval) * 1_000_000_000)
-            let (data, response) = try await send(method: "POST", path: "/oauth/device/token", body: body, auth: false)
+            try await Task.sleep(nanoseconds: UInt64(interval) * 1_000_000_000)
+            let (data, response) = try await send(method: "POST", path: "/oauth/device/token", body: body, auth: false, host: authBaseURL)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status == 200 {
                 guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -225,9 +236,13 @@ final class RexTraktService: ObservableObject {
                 await refreshAll()
                 return
             }
-            let err = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-            if status == 400 && err == "pending" { continue }
-            if status == 409 || err == "denied" { throw TraktError.rejected }
+            let err = ((try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String)?.lowercased() ?? ""
+            // 400 / 428：还没授权，继续等；429：请求太快，放慢一点
+            if status == 400 || status == 428 || err == "pending" || err == "slow_down" {
+                if status == 429 || err == "slow_down" { interval = min(interval + 2, 15) }
+                continue
+            }
+            if status == 409 || status == 418 || err == "denied" || err == "access_denied" { throw TraktError.rejected }
             if status == 410 || err == "expired" { throw TraktError.expired }
             throw TraktError.http(status, errorMessage(data))
         }
@@ -240,13 +255,13 @@ final class RexTraktService: ObservableObject {
         if token.expiresAt.timeIntervalSinceNow > 300 { return token.accessToken }
         var body: [String: Any] = [
             "refresh_token": token.refreshToken,
-            "client_id": clientID,
+            "client_id": effectiveClientID,
             "grant_type": "refresh_token"
         ]
         if !clientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             body["client_secret"] = clientSecret
         }
-        let (data, response) = try await send(method: "POST", path: "/oauth/token", body: body, auth: false)
+        let (data, response) = try await send(method: "POST", path: "/oauth/token", body: body, auth: false, host: authBaseURL)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -400,13 +415,13 @@ final class RexTraktService: ObservableObject {
         return out
     }
 
-    private func send(method: String, path: String, body: [String: Any]?, auth: Bool, access: String? = nil) async throws -> (Data, URLResponse) {
-        guard let url = URL(string: baseURL + path) else { throw TraktError.invalidResponse }
+    private func send(method: String, path: String, body: [String: Any]?, auth: Bool, access: String? = nil, host: String? = nil) async throws -> (Data, URLResponse) {
+        guard let url = URL(string: (host ?? baseURL) + path) else { throw TraktError.invalidResponse }
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = 20
         req.setValue("2", forHTTPHeaderField: "trakt-api-version")
-        req.setValue(clientID, forHTTPHeaderField: "trakt-api-key")
+        req.setValue(effectiveClientID, forHTTPHeaderField: "trakt-api-key")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if auth, let access { req.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization") }
         if let body {
