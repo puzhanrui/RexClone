@@ -2035,7 +2035,7 @@ struct DetailView: View {
         }
     }
 
-    /// 「剧集」+「更新至 N 集」+ 预告片胶囊 + 搜索 / 上一集 / 下一集 / 更多
+    /// 「剧集」+「更新至 N 集」+ 搜索 / 上一集 / 下一集 / 更多
     private func episodeHeaderRow(proxy: ScrollViewProxy) -> some View {
         HStack(spacing: 1) {
             Text("剧集")
@@ -2050,24 +2050,6 @@ struct DetailView: View {
                 .padding(.leading, 6)
             Spacer(minLength: 6)
             if !isMovieCard {
-                Button {
-                    showToast("预告片暂无可用资源")
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 9, weight: .bold))
-                        Text("预告片")
-                            .font(.system(size: 11.5, weight: .bold))
-                    }
-                    .foregroundColor(RexTheme.textPrimary.opacity(0.8))
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .background(Capsule().fill(RexTheme.surfaceStyle(0.78)))
-                    .overlay(Capsule().stroke(RexTheme.hairline(0.85), lineWidth: 1))
-                }
-                .buttonStyle(RexPressStyle())
-                .padding(.trailing, 2)
-
                 seasonToolButton("magnifyingglass") {
                     detailSheet = .episodeFinder
                 }

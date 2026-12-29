@@ -1126,6 +1126,10 @@ struct CalendarView: View {
                 out.append(item)
             }
         }
+        // 详情页「加入追剧日历」写入 reminderStore，这里一并合入「我的追剧」，保证按钮真正接通日历
+        for item in reminderStore.items where seen.insert(item.id).inserted {
+            out.append(item)
+        }
         return out
     }
 
@@ -1266,7 +1270,7 @@ struct CalendarView: View {
                     airingCard
                     upcomingCard
 
-                    if !reminderStore.items.isEmpty || !reminderStore.savedItems.isEmpty {
+                    if !reminderStore.savedItems.isEmpty {
                         reminderCard
                     }
 
@@ -1529,8 +1533,18 @@ struct CalendarView: View {
                                 .font(.rex(11, .medium))
                                 .foregroundColor(RexTheme.textSecondary)
                                 .lineLimit(1)
-                        } else {
+                        } else if personalStore.isFavorite(item.id) {
                             Text("已收藏 · \(item.isSeries ? "共 \(item.episodeCount) 集" : "电影")")
+                                .font(.rex(11, .medium))
+                                .foregroundColor(RexTheme.textSecondary)
+                                .lineLimit(1)
+                        } else if reminded {
+                            Text("已加入追剧日历 · \(item.isSeries ? "共 \(item.episodeCount) 集" : "电影")")
+                                .font(.rex(11, .medium))
+                                .foregroundColor(RexTheme.accent)
+                                .lineLimit(1)
+                        } else {
+                            Text(item.isSeries ? "共 \(item.episodeCount) 集" : "电影")
                                 .font(.rex(11, .medium))
                                 .foregroundColor(RexTheme.textSecondary)
                                 .lineLimit(1)
@@ -1899,43 +1913,13 @@ struct CalendarView: View {
                 Text("已设置提醒")
                     .font(.rex(17, .bold))
                     .foregroundColor(RexTheme.textPrimary)
-                Text("\(reminderStore.totalCount)")
+                Text("\(reminderStore.savedItems.count)")
                     .font(.rex(12, .semibold))
                     .foregroundColor(RexTheme.textSecondary)
                 Spacer()
             }
             ForEach(reminderStore.savedItems) { saved in
                 reminderSavedRow(saved)
-            }
-            ForEach(reminderStore.items) { item in
-                HStack(spacing: 10) {
-                    Image(systemName: "bell.badge.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(RexTheme.accent)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title)
-                            .font(.rex(13.5, .semibold))
-                            .foregroundColor(RexTheme.textPrimary)
-                            .lineLimit(1)
-                        Text("\(item.dateLine) 开播 · \(item.isSeries ? "共 \(item.episodeCount) 集" : "电影")")
-                            .font(.rex(11, .medium))
-                            .foregroundColor(RexTheme.textSecondary)
-                    }
-                    Spacer()
-                    Button {
-                        withAnimation { reminderStore.remove(item.id) }
-                        showToast("已取消提醒")
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(RexTheme.textTertiary)
-                            .frame(width: 28, height: 28)
-                            .background(Circle().fill(RexTheme.surfaceStyle(0.8)))
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
             }
         }
         .padding(14)
