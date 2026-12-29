@@ -1140,6 +1140,58 @@ struct CalendarView: View {
         return RexCatalog.all.filter { $0.dateLine == key }
     }
 
+    /// 本地排播与 Trakt 排播融合后的条目：同一部剧同一天只保留本地行
+    private struct MergedBroadcast: Identifiable {
+        let id: String
+        let local: MediaItem?
+        let trakt: RexTraktCalendarEntry?
+    }
+
+    private func mergeBroadcasts(local: [MediaItem], trakt: [RexTraktCalendarEntry]) -> [MergedBroadcast] {
+        var out: [MergedBroadcast] = []
+        var matched = Set<String>()
+        for item in local {
+            let hit = trakt.first { entry in
+                RexTraktLocalMatch.item(for: entry.showTitle, tmdbID: entry.tmdbID)?.id == item.id
+            }
+            if let hit { matched.insert(hit.id) }
+            out.append(MergedBroadcast(id: "local-\(item.id)", local: item, trakt: hit))
+        }
+        for entry in trakt where !matched.contains(entry.id) {
+            out.append(MergedBroadcast(id: "trakt-\(entry.id)", local: nil, trakt: entry))
+        }
+        return out
+    }
+
+    private var mergedDayBroadcasts: [MergedBroadcast] {
+        mergeBroadcasts(local: selectedDayItems, trakt: traktDayEntries)
+    }
+
+    private var mergedUpcomingBroadcasts: [MergedBroadcast] {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        let traktList = trakt.upcomingEntries(days: 14).filter { !Calendar.current.isDateInToday($0.airDate) }
+        var byDay: [String: [RexTraktCalendarEntry]] = [:]
+        for entry in traktList {
+            let key = f.string(from: entry.airDate)
+            byDay[key, default: []].append(entry)
+        }
+        var out: [MergedBroadcast] = []
+        var matched = Set<String>()
+        for item in upcomingItems.prefix(8) {
+            let sameDay = byDay[item.dateLine] ?? []
+            let hit = sameDay.first {
+                RexTraktLocalMatch.item(for: $0.showTitle, tmdbID: $0.tmdbID)?.id == item.id
+            }
+            if let hit { matched.insert(hit.id) }
+            out.append(MergedBroadcast(id: "local-up-\(item.id)", local: item, trakt: hit))
+        }
+        for entry in traktList where !matched.contains(entry.id) {
+            out.append(MergedBroadcast(id: "trakt-up-\(entry.id)", local: nil, trakt: entry))
+        }
+        return Array(out.prefix(10))
+    }
+
     private func hasBroadcast(on date: Date) -> Bool {
         !localItems(on: date).isEmpty || !trakt.entries(on: date).isEmpty
     }
@@ -1518,7 +1570,7 @@ struct CalendarView: View {
                 Spacer()
             }
 
-            if selectedDayItems.isEmpty && traktDayEntries.isEmpty {
+            if mergedDayBroadcasts.isEmpty {
                 HStack(spacing: 10) {
                     Image(systemName: "calendar.badge.clock")
                         .font(.system(size: 20, weight: .medium))
@@ -1537,11 +1589,12 @@ struct CalendarView: View {
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(RexTheme.surfaceStyle(0.55)))
             } else {
-                ForEach(selectedDayItems) { item in
-                    airingRow(item)
-                }
-                ForEach(traktDayEntries) { entry in
-                    traktAiringRow(entry)
+                ForEach(mergedDayBroadcasts) { row in
+                    if let item = row.local {
+                        airingRow(item)
+                    } else if let entry = row.trakt {
+                        traktAiringRow(entry)
+                    }
                 }
             }
         }
@@ -1721,17 +1774,18 @@ struct CalendarView: View {
                 Spacer()
             }
 
-            if upcomingItems.isEmpty && trakt.upcomingEntries().isEmpty {
+            if mergedUpcomingBroadcasts.isEmpty {
                 Text("暂无即将播出的影片")
                     .font(.rex(12.5, .medium))
                     .foregroundColor(RexTheme.textSecondary)
                     .padding(.vertical, 6)
             } else {
-                ForEach(upcomingItems.prefix(8)) { item in
-                    upcomingRow(item)
-                }
-                ForEach(trakt.upcomingEntries().prefix(8)) { entry in
-                    traktUpcomingRow(entry)
+                ForEach(mergedUpcomingBroadcasts) { row in
+                    if let item = row.local {
+                        upcomingRow(item)
+                    } else if let entry = row.trakt {
+                        traktUpcomingRow(entry)
+                    }
                 }
             }
         }

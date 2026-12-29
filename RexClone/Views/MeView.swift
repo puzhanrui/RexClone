@@ -238,7 +238,7 @@ struct MeView: View {
                             Text(day.weekdayText)
                                 .font(.rex(10, .medium))
                             Circle()
-                                .fill(trakt.entries(on: day.date).isEmpty ? Color.clear : Color(hex: 0x8B6CF5))
+                                .fill(hasBroadcast(on: day.date) ? Color(hex: 0x8B6CF5) : Color.clear)
                                 .frame(width: 4, height: 4)
                         }
                         .foregroundColor(idx == selectedDay ? Color(hex: 0xE85C6A) : RexTheme.textPrimary)
@@ -275,8 +275,8 @@ struct MeView: View {
                 .buttonStyle(.plain)
             }
 
-            let dayEntries = trakt.entries(on: selectedCalendarDay.date)
-            if dayEntries.isEmpty {
+            let dayRows = mergedMeRows(on: selectedCalendarDay.date)
+            if dayRows.isEmpty {
                 Button {
                     router.push(.calendar)
                 } label: {
@@ -306,10 +306,20 @@ struct MeView: View {
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
-                        Text("Trakt 排播")
+                        Text(trakt.isConnected ? "Trakt 排播" : "今日排播")
                             .font(.rex(13, .bold))
                             .foregroundColor(RexTheme.textPrimary)
                         Spacer()
+                        if trakt.isConnected {
+                            Button {
+                                Task { await trakt.refreshAll() }
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(trakt.isLoading ? RexTheme.textTertiary : RexTheme.accent)
+                            }
+                            .buttonStyle(.plain)
+                        }
                         Button {
                             router.push(.calendar)
                         } label: {
@@ -319,8 +329,12 @@ struct MeView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    ForEach(dayEntries.prefix(3)) { entry in
-                        traktMeRow(entry)
+                    ForEach(dayRows.prefix(3)) { row in
+                        if let item = row.local {
+                            meLocalAiringRow(item, traktEntry: row.trakt)
+                        } else if let entry = row.trakt {
+                            traktMeRow(entry)
+                        }
                     }
                 }
                 .padding(12)
@@ -334,6 +348,91 @@ struct MeView: View {
                 )
             }
         }
+    }
+
+    private struct MergedMeBroadcast: Identifiable {
+        let id: String
+        let local: MediaItem?
+        let trakt: RexTraktCalendarEntry?
+    }
+
+    private func hasBroadcast(on date: Date) -> Bool {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        let key = f.string(from: date)
+        return RexCatalog.all.contains { $0.dateLine == key } || !trakt.entries(on: date).isEmpty
+    }
+
+    /// 本地排播与 Trakt 排播融合去重：同一部剧同一天只保留本地行
+    private func mergedMeRows(on date: Date) -> [MergedMeBroadcast] {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        let key = f.string(from: date)
+        let locals = RexCatalog.all.filter { $0.dateLine == key }
+        let trakts = trakt.entries(on: date)
+        var out: [MergedMeBroadcast] = []
+        var matched = Set<String>()
+        for item in locals {
+            let hit = trakts.first {
+                RexTraktLocalMatch.item(for: $0.showTitle, tmdbID: $0.tmdbID)?.id == item.id
+            }
+            if let hit { matched.insert(hit.id) }
+            out.append(MergedMeBroadcast(id: "local-\(item.id)", local: item, trakt: hit))
+        }
+        for entry in trakts where !matched.contains(entry.id) {
+            out.append(MergedMeBroadcast(id: "trakt-\(entry.id)", local: nil, trakt: entry))
+        }
+        return out
+    }
+
+    private func meLocalAiringRow(_ item: MediaItem, traktEntry: RexTraktCalendarEntry?) -> some View {
+        Button {
+            router.push(.detail(item.id))
+        } label: {
+            HStack(spacing: 9) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(hex: 0x2E2A45))
+                    RexArt(name: item.poster, contentMode: .fill)
+                }
+                .frame(width: 34, height: 38)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.rex(13, .semibold))
+                        .foregroundColor(RexTheme.textPrimary)
+                        .lineLimit(1)
+                    if let entry = traktEntry {
+                        let epTitle = entry.episodeTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let placeholder = epTitle.isEmpty || epTitle.lowercased().hasPrefix("episode ")
+                        let line = entry.season == 1
+                            ? (placeholder ? "第 \(entry.number) 集" : "第 \(entry.number) 集 · \(epTitle)")
+                            : (placeholder ? String(format: "S%02dE%02d", entry.season, entry.number) : entry.episodeLine)
+                        Text(line)
+                            .font(.rex(10.5, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .lineLimit(1)
+                    } else {
+                        Text(item.isSeries ? "共 \(item.episodeCount) 集 · 今日开播" : "今日上线")
+                            .font(.rex(10.5, .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                if traktEntry != nil {
+                    Text("Trakt")
+                        .font(.rex(9.5, .bold))
+                        .foregroundColor(Color(hex: 0x8B6CF5))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color(hex: 0x8B6CF5).opacity(0.14)))
+                }
+            }
+            .padding(.vertical, 2)
+        }
+        .buttonStyle(.plain)
     }
 
     private func traktMeRow(_ entry: RexTraktCalendarEntry) -> some View {

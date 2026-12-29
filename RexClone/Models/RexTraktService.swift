@@ -299,7 +299,8 @@ final class RexTraktService: ObservableObject {
         do {
             let access = try await ensureValidToken()
             let name = await fetchUsername(access: access)
-            let cal = try await fetchCalendar(access: access)
+            // 覆盖「我的」页周日起始与「追剧日历」周一起始两种周视图，并预拉下周
+            let cal = try await fetchCalendarSpan(access: access)
             username = name
             defaults.set(name, forKey: Keys.username)
             entries = cal
@@ -363,14 +364,26 @@ final class RexTraktService: ObservableObject {
         return (user["username"] as? String) ?? (user["login"] as? String) ?? (json["username"] as? String)
     }
 
+    /// 一次同步覆盖本周日起的 7 天，以及下周一起的 7 天（兼容非 VIP 单次 7 天上限）
+    private func fetchCalendarSpan(access: String) async throws -> [RexTraktCalendarEntry] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let sunday = cal.date(byAdding: .day, value: -(cal.component(.weekday, from: today) - 1), to: today) ?? today
+        let first = try await fetchCalendar(access: access, startDate: sunday, days: 7)
+        let nextMonday = cal.date(byAdding: .day, value: 8, to: sunday) ?? sunday
+        let second = (try? await fetchCalendar(access: access, startDate: nextMonday, days: 7)) ?? []
+        var seen = Set<String>()
+        return (first + second).filter { seen.insert($0.id).inserted }.sorted { $0.airDate < $1.airDate }
+    }
+
     private func fetchCalendar(access: String, startDate: Date? = nil, days: Int = 7) async throws -> [RexTraktCalendarEntry] {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
-        let daysFromMonday = (cal.component(.weekday, from: today) + 5) % 7
-        let monday = cal.date(byAdding: .day, value: -daysFromMonday, to: today) ?? today
-        let start = startDate ?? monday
+        let daysFromSunday = cal.component(.weekday, from: today) - 1
+        let sunday = cal.date(byAdding: .day, value: -daysFromSunday, to: today) ?? today
+        let start = startDate ?? sunday
         let path = "/calendars/my/shows/\(f.string(from: start))/\(days)"
         let (data, response) = try await send(method: "GET", path: path, body: nil, auth: true, access: access)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
