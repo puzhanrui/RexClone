@@ -299,15 +299,20 @@ final class RexTraktService: ObservableObject {
             let access = try await ensureValidToken()
             let name = await fetchUsername(access: access)
             let cal = try await fetchCalendar(access: access)
-            let shows = try await fetchWatching(access: access)
             username = name
             defaults.set(name, forKey: Keys.username)
             entries = cal
-            watching = shows
             lastSyncedAt = Date()
             defaults.set(lastSyncedAt, forKey: Keys.lastSynced)
             if let data = try? JSONEncoder().encode(cal) { defaults.set(data, forKey: Keys.entries) }
-            if let data = try? JSONEncoder().encode(shows) { defaults.set(data, forKey: Keys.watching) }
+            // 在追列表单独容错，失败不影响排播日历
+            do {
+                let shows = try await fetchWatching(access: access)
+                watching = shows
+                if let data = try? JSONEncoder().encode(shows) { defaults.set(data, forKey: Keys.watching) }
+            } catch {
+                print("[Trakt] up_next sync failed: \(error)")
+            }
             lastError = nil
         } catch {
             lastError = error.localizedDescription
@@ -354,7 +359,7 @@ final class RexTraktService: ObservableObject {
               (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let user = json["user"] as? [String: Any] else { return nil }
-        return user["username"] as? String
+        return (user["username"] as? String) ?? (user["login"] as? String) ?? (json["username"] as? String)
     }
 
     private func fetchCalendar(access: String, startDate: Date? = nil, days: Int = 7) async throws -> [RexTraktCalendarEntry] {
@@ -398,8 +403,9 @@ final class RexTraktService: ObservableObject {
         return out
     }
 
+    /// Trakt 2026 已下线 /users/{id}/progress/watching，改用 /sync/progress/up_next
     private func fetchWatching(access: String) async throws -> [RexTraktWatchingShow] {
-        let (data, response) = try await send(method: "GET", path: "/users/me/progress/watching?type=shows", body: nil, auth: true, access: access)
+        let (data, response) = try await send(method: "GET", path: "/sync/progress/up_next?extended=full&page=1&limit=50", body: nil, auth: true, access: access)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else { throw TraktError.http(status, errorMessage(data)) }
         guard let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
@@ -412,13 +418,17 @@ final class RexTraktService: ObservableObject {
             guard let show = item["show"] as? [String: Any],
                   let title = show["title"] as? String else { continue }
             let ids = show["ids"] as? [String: Any]
-            let next = item["next_episode"] as? [String: Any]
+            let p = item["progress"] as? [String: Any]
+            let airedCount = (p?["aired"] as? NSNumber)?.doubleValue ?? 0
+            let completedCount = (p?["completed"] as? NSNumber)?.doubleValue ?? 0
+            let pct = airedCount > 0 ? min(100, completedCount / airedCount * 100) : 0
+            let next = (p?["next_episode"] as? [String: Any]) ?? (item["next_episode"] as? [String: Any])
             let aired = next?["first_aired"] as? String
             out.append(RexTraktWatchingShow(
                 id: "\(ids?["trakt"] as? Int ?? hash(title))",
                 title: title,
                 year: show["year"] as? Int,
-                progress: (item["progress"] as? Double) ?? 0,
+                progress: pct,
                 nextEpisodeTitle: next?["title"] as? String ?? "",
                 nextSeason: next?["season"] as? Int,
                 nextNumber: next?["number"] as? Int,
