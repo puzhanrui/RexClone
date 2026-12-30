@@ -581,6 +581,7 @@ final class MeStageMotion: NSObject, ObservableObject {
     private var active = false
     private var lastSlot = 0
     private var burstElapsed: TimeInterval = -1
+    private var burstSettled = false
 
     private let autoSpeed: Double = 16
     private let maxDragSpeed: Double = 420
@@ -607,6 +608,7 @@ final class MeStageMotion: NSObject, ObservableObject {
             dragging = false
             shiftX = 0
             burstElapsed = -1
+            burstSettled = false
             burst = 0
             burstFlash = 0
             burstProgress = 0
@@ -618,6 +620,7 @@ final class MeStageMotion: NSObject, ObservableObject {
         guard active else { return }
         burstSeed += 1
         burstElapsed = 0
+        burstSettled = false
         burst = 0
         burstFlash = 0.35
         burstProgress = 0
@@ -685,13 +688,20 @@ final class MeStageMotion: NSObject, ObservableObject {
                 let p = min(1, (t - 0.62) / 0.76)
                 burst = 1 - (p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2)
                 burstFlash = p > 0.84 ? (p - 0.84) / 0.16 * 0.85 : 0
+            } else if t <= burstDuration {
+                // 聚拢到位：轻震一次，余辉平滑淡出
+                if !burstSettled {
+                    burstSettled = true
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+                burst = 0
+                burstFlash = 0.85 * (1 - (t - 1.38) / (burstDuration - 1.38))
             } else {
                 burst = 0
                 burstFlash = 0
                 burstProgress = 1
                 burstElapsed = -1
                 velocity = 0
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
             return
         }
