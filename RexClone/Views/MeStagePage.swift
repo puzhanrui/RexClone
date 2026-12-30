@@ -555,14 +555,24 @@ struct MeStageItem: Identifiable {
     let title: String
 }
 
-/// 舞台转动驱动：手指左右拖动时圆环跟手旋转、整组海报跟手位移，松手位移弹性回位并带惯性衰减，随后回到慢速自动旋转；
+/// 舞台转动驱动：开场（或轻点舞台）先播放一次「烟花炸开 → 悬停 → 聚拢」，聚拢后回到现在这样绕 Y 轴慢速旋转；
+/// 手指左右拖动时圆环跟手旋转、整组海报跟手位移，松手位移弹性回位并带惯性衰减，随后回到慢速自动旋转；
 /// 切走 tab、被详情页覆盖、展开胶囊时完全停帧，不占用主线程与 GPU。
 @MainActor
 final class MeStageMotion: NSObject, ObservableObject {
     @Published private(set) var angle: Double = 0
     /// 拖动时整组海报跟手横向位移，松手弹性回位
     @Published private(set) var shiftX: CGFloat = 0
+    /// 0 = 聚拢成 3D 圆环，1 = 烟花完全炸开
+    @Published private(set) var burst: Double = 0
+    /// 起爆 / 聚拢瞬间的中心闪光强度（0~1）
+    @Published private(set) var burstFlash: Double = 0
+    /// 烟花进度 0~1，用于驱动火花轨迹
+    @Published private(set) var burstProgress: Double = 0
+    /// 每次重放更新的种子，保证粒子方向确定且可复现
+    @Published private(set) var burstSeed: Int = 0
     var isDragging: Bool { dragging }
+    var isBursting: Bool { burstElapsed >= 0 }
 
     private var link: CADisplayLink?
     private var lastStamp: CFTimeInterval = 0
@@ -570,9 +580,11 @@ final class MeStageMotion: NSObject, ObservableObject {
     private var dragging = false
     private var active = false
     private var lastSlot = 0
+    private var burstElapsed: TimeInterval = -1
 
     private let autoSpeed: Double = 16
     private let maxDragSpeed: Double = 420
+    private let burstDuration: TimeInterval = 1.55
 
     deinit {
         link?.invalidate()
@@ -594,10 +606,29 @@ final class MeStageMotion: NSObject, ObservableObject {
             velocity = 0
             dragging = false
             shiftX = 0
+            burstElapsed = -1
+            burst = 0
+            burstFlash = 0
+            burstProgress = 0
         }
     }
 
+    /// 触发一次烟花炸开；结束后自动聚拢回当前 3D 圆环继续旋转
+    func triggerBurst() {
+        guard active else { return }
+        burstSeed += 1
+        burstElapsed = 0
+        burst = 0
+        burstFlash = 0.35
+        burstProgress = 0
+        dragging = false
+        velocity = 0
+        shiftX = 0
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
     func beginDrag() {
+        guard !isBursting else { return }
         dragging = true
         velocity = 0
         lastSlot = Int((angle / 60).rounded())
@@ -605,6 +636,7 @@ final class MeStageMotion: NSObject, ObservableObject {
 
     /// 手指每横移 1pt 对应转动的度数；同时整组海报跟手位移，每转过一个槽位给一次轻震
     func drag(by points: CGFloat) {
+        guard dragging else { return }
         angle += Double(points) * 0.45
         shiftX = min(max(shiftX + points * 0.22, -44), 44)
         let slot = Int((angle / 60).rounded())
@@ -615,6 +647,7 @@ final class MeStageMotion: NSObject, ObservableObject {
     }
 
     func endDrag(predictedPoints: CGFloat) {
+        guard dragging else { return }
         dragging = false
         let v = Double(predictedPoints) * 0.45 * 2.5
         velocity = min(max(v, -maxDragSpeed), maxDragSpeed)
@@ -633,6 +666,36 @@ final class MeStageMotion: NSObject, ObservableObject {
         lastStamp = now
         guard !dragging else { return }
 
+        if burstElapsed >= 0 {
+            burstElapsed += dt
+            let t = burstElapsed
+            burstProgress = min(1, t / burstDuration)
+            if t <= 0.42 {
+                // 起爆：海报从圆环向外爆散，中心闪光快速亮起再淡去
+                let p = min(1, t / 0.42)
+                burst = 1 - pow(1 - p, 3)
+                burstFlash = p < 0.18 ? (0.25 + p / 0.18 * 0.75) : max(0, 1 - (p - 0.18) / 0.55)
+            } else if t <= 0.62 {
+                // 悬停：火花余烬散落，角度极慢推进
+                burst = 1
+                burstFlash = 0
+                angle += 8 * dt
+            } else if t <= 1.38 {
+                // 聚拢：平滑回吸到 3D 圆环，收拢瞬间再亮一次
+                let p = min(1, (t - 0.62) / 0.76)
+                burst = 1 - (p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2)
+                burstFlash = p > 0.84 ? (p - 0.84) / 0.16 * 0.85 : 0
+            } else {
+                burst = 0
+                burstFlash = 0
+                burstProgress = 1
+                burstElapsed = -1
+                velocity = 0
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+            return
+        }
+
         if abs(velocity) > 1 {
             angle += velocity * dt
             velocity *= pow(0.06, dt)
@@ -643,8 +706,8 @@ final class MeStageMotion: NSObject, ObservableObject {
     }
 }
 
-/// 参考视频的顶部舞台：多张海报固定在同一个 3D 圆环上，绕垂直 Y 轴旋转
-///（近大远小、侧向透视压缩、深度遮挡，并支持手指左右滑动），不是静态倾斜贴卡。
+/// 参考视频的顶部舞台：开场像烟花一样把海报炸开，再聚拢为同一个 3D 圆环，绕垂直 Y 轴旋转
+///（近大远小、侧向透视压缩、深度遮挡，并支持手指左右滑动），轻点舞台可重放烟花。
 /// 性能：仅显示时 24fps、拖动跟手、后台/被 push 页覆盖/展开胶囊时暂停；
 /// 海报提前解码成 UIImage，每帧只做几何变换，不使用实时 blur 阴影。
 struct MeStageView: View {
@@ -657,6 +720,8 @@ struct MeStageView: View {
     @State private var images: [String: UIImage] = [:]
     @State private var lastDragX: CGFloat = 0
 
+    private static var introPlayed = false
+
     private let slotCount = 6
 
     private var animating: Bool {
@@ -668,39 +733,59 @@ struct MeStageView: View {
     }
 
     var body: some View {
-        stageContent(angle: motion.angle, ring: ringItems)
-            .offset(x: motion.shiftX)
-            .frame(maxWidth: .infinity)
-            .frame(height: 340)
-            .clipped()
-            .contentShape(Rectangle())
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 6)
-                    .onChanged { value in
-                        let dx = value.translation.width
-                        let dy = value.translation.height
-                        if !motion.isDragging {
-                            // 横向起手才接管圆环，竖向手势留给外层 ScrollView 滚动
-                            guard abs(dx) > abs(dy) + 4, abs(dx) > 6 else { return }
-                            motion.beginDrag()
-                            lastDragX = dx
-                            return
-                        }
-                        motion.drag(by: dx - lastDragX)
-                        lastDragX = dx
-                    }
-                    .onEnded { value in
-                        guard motion.isDragging else { return }
-                        let predicted = value.predictedEndLocation.x - value.location.x
-                        motion.endDrag(predictedPoints: predicted)
-                        lastDragX = 0
-                    }
-            )
-            .onAppear { motion.setActive(animating) }
-            .onChange(of: animating) { newValue in motion.setActive(newValue) }
-            .task(id: imageKey) {
-                await preloadImages()
+        ZStack {
+            stageContent(angle: motion.angle, ring: ringItems)
+                .offset(x: motion.shiftX)
+            if motion.isBursting {
+                MeFireworkSparks(progress: motion.burstProgress, seed: motion.burstSeed)
             }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 340)
+        .clipped()
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 6)
+                .onChanged { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    if !motion.isDragging {
+                        // 横向起手才接管圆环，竖向手势留给外层 ScrollView 滚动
+                        guard abs(dx) > abs(dy) + 4, abs(dx) > 6 else { return }
+                        motion.beginDrag()
+                        lastDragX = dx
+                        return
+                    }
+                    motion.drag(by: dx - lastDragX)
+                    lastDragX = dx
+                }
+                .onEnded { value in
+                    guard motion.isDragging else { return }
+                    let predicted = value.predictedEndLocation.x - value.location.x
+                    motion.endDrag(predictedPoints: predicted)
+                    lastDragX = 0
+                }
+        )
+        .onTapGesture {
+            motion.triggerBurst()
+        }
+        .onAppear {
+            motion.setActive(animating)
+            playIntroIfNeeded()
+        }
+        .onChange(of: animating) { newValue in
+            motion.setActive(newValue)
+            if newValue { playIntroIfNeeded() }
+        }
+        .task(id: imageKey) {
+            await preloadImages()
+        }
+    }
+
+    private func playIntroIfNeeded() {
+        guard !Self.introPlayed, animating else { return }
+        Self.introPlayed = true
+        motion.triggerBurst()
     }
 
     private func preloadImages() async {
@@ -740,35 +825,64 @@ struct MeStageView: View {
 
     @ViewBuilder
     private func stageContent(angle: Double, ring: [MeStageItem]) -> some View {
-        ZStack {
-            // 静态暖光，避免每帧重算渐变
+        let b = motion.burst
+        let flash = motion.burstFlash
+        return ZStack {
+            // 静态暖光 + 起爆/聚拢瞬间的中心闪光
             RadialGradient(
-                colors: [Color(hex: 0xFFC882).opacity(0.13), Color.clear],
+                colors: [Color(hex: 0xFFC882).opacity(0.13 + flash * 0.5), Color.clear],
                 center: UnitPoint(x: 0.5, y: 0.42),
                 startRadius: 4,
-                endRadius: 150
+                endRadius: 150 + flash * 90
             )
+            if flash > 0.01 {
+                RadialGradient(
+                    colors: [Color(hex: 0xFFF0C8).opacity(flash * 0.7), Color.clear],
+                    center: UnitPoint(x: 0.5, y: 0.48),
+                    startRadius: 2,
+                    endRadius: 56 + flash * 44
+                )
+                .blendMode(.screen)
+            }
 
             ForEach(Array(ring.enumerated()), id: \.element.id) { index, item in
-                rotatingCard(item, index: index, angle: angle)
+                rotatingCard(item, index: index, angle: angle, burst: b)
             }
         }
     }
 
-    private func rotatingCard(_ item: MeStageItem, index: Int, angle: Double) -> some View {
+    private func rotatingCard(_ item: MeStageItem, index: Int, angle: Double, burst: Double) -> some View {
         let theta = angle + Double(index) * (360.0 / Double(slotCount))
         let rad = theta * .pi / 180
         let depth = cos(rad)                  // 1 = 离观察者最近，-1 = 最远
         let side = sin(rad)
-        let x = side * 112
-        let y = depth * 8 + 10
-        let yaw = -side * 34                  // 左右位置变化时卡片自身绕 Y 轴转向
-        let scale = 0.76 + 0.28 * (depth + 1) / 2
+        let ringX = side * 112
+        let ringY = depth * 8 + 10
+        let ringYaw = -side * 34              // 左右位置变化时卡片自身绕 Y 轴转向
+        let ringScale = 0.76 + 0.28 * (depth + 1) / 2
         let frontness = (depth + 1) / 2
         // 转到背面后平滑淡出，避免镜像文字突兀闪现
-        let opacity = depth > -0.18
+        let ringOpacity = depth > -0.18
             ? (0.62 + 0.38 * frontness)
             : max(0, min(0.4, (depth + 0.58) / 0.40 * 0.4))
+
+        // 烟花炸开目标：六张海报沿放射方向弹开，带轻微上抛与翻滚，随后被吸回圆环
+        let burstTheta = Double(index) * (360.0 / Double(slotCount)) + 15 + sin(Double(index) * 2.1) * 12
+        let bRad = burstTheta * .pi / 180
+        let reach = CGFloat(112 + (index % 3) * 16)
+        let arcLift = -26 * CGFloat(sin(burst * .pi))
+        let burstX = cos(bRad) * reach
+        let burstY = sin(bRad) * reach * 0.55 - 10 + arcLift
+        let burstYaw = -sin(bRad) * 58 + (index % 2 == 0 ? 16 : -16)
+        let burstRoll = (index % 2 == 0 ? 1 : -1) * (24 + Double(index) * 5)
+        let burstScale = 0.66 + 0.12 * Double(index % 3) / 2
+
+        let x = ringX + (burstX - ringX) * burst
+        let y = ringY + (burstY - ringY) * burst
+        let yaw = ringYaw + (burstYaw - ringYaw) * burst
+        let roll = -17 + burstRoll * burst
+        let scale = ringScale + (burstScale - ringScale) * burst
+        let opacity = ringOpacity * (1 - 0.24 * burst)
         // 分档 zIndex：避免每帧连续变化触发 ZStack 重排
         let z: Double = depth > 0.2 ? 3 : (depth > -0.4 ? 2 : 1)
         let url = item.url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -776,13 +890,119 @@ struct MeStageView: View {
         return MeStageCardView(image: images[url], artName: item.artName)
             .frame(width: 112, height: 168)
             .rotation3DEffect(.degrees(yaw), axis: (x: 0, y: 1, z: 0), perspective: 0.42)
-            .rotationEffect(.degrees(-17))
+            .rotationEffect(.degrees(roll))
             .scaleEffect(scale)
             .offset(x: x, y: y)
             .opacity(opacity)
             .zIndex(z)
     }
 
+}
+
+/// 烟花火花：起爆时由中心向外放射，聚拢时由外向内收束；纯 Path 线段，24fps 下开销极低
+private struct MeFireworkSparks: View {
+    let progress: Double
+    let seed: Int
+
+    private struct Spark: Identifiable {
+        let id: Int
+        let angle: Double
+        let radius: CGFloat
+        let delay: Double
+        let span: Double
+        let length: CGFloat
+        let color: Color
+        let inward: Bool
+    }
+
+    private var sparks: [Spark] {
+        let palette = [
+            Color(hex: 0xFFD98F),
+            Color(hex: 0xFFB4C8),
+            Color(hex: 0xC9B8FF),
+            Color(hex: 0xFFF1D4)
+        ]
+        var out: [Spark] = []
+        // 起爆火花：中心向外飞射
+        for i in 0..<26 {
+            let a = Double(i) * (360.0 / 26.0) + (Self.rand(seed, i, 1) - 0.5) * 16
+            out.append(Spark(
+                id: i,
+                angle: a,
+                radius: 96 + CGFloat(Self.rand(seed, i, 2)) * 84,
+                delay: Self.rand(seed, i, 3) * 0.035,
+                span: 0.21 + Self.rand(seed, i, 4) * 0.10,
+                length: 11 + CGFloat(Self.rand(seed, i, 5)) * 15,
+                color: palette[i % palette.count],
+                inward: false
+            ))
+        }
+        // 聚拢火花：随海报回吸向中心收束
+        for i in 0..<14 {
+            let a = Double(i) * (360.0 / 14.0) + (Self.rand(seed, i, 6) - 0.5) * 22 + 12
+            out.append(Spark(
+                id: 100 + i,
+                angle: a,
+                radius: 110 + CGFloat(Self.rand(seed, i, 7)) * 70,
+                delay: 0.41 + Self.rand(seed, i, 8) * 0.08,
+                span: 0.34 + Self.rand(seed, i, 9) * 0.09,
+                length: 8 + CGFloat(Self.rand(seed, i, 10)) * 10,
+                color: palette[(i + 1) % palette.count],
+                inward: true
+            ))
+        }
+        return out
+    }
+
+    var body: some View {
+        ZStack {
+            ForEach(sparks) { s in
+                let p = (progress - s.delay) / s.span
+                if p > 0, p < 1 {
+                    sparkLayer(s, p: p)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func sparkLayer(_ s: Spark, p: Double) -> some View {
+        let rad = s.angle * .pi / 180
+        let dx = CGFloat(cos(rad))
+        let dy = CGFloat(sin(rad)) * 0.72
+        let travel: CGFloat = s.inward
+            ? s.radius * (1 - CGFloat(p))
+            : s.radius * (1 - pow(1 - p, 2.4))
+        let tail: CGFloat = s.length * (1 - CGFloat(p) * 0.65)
+        let head = CGPoint(x: dx * travel, y: dy * travel - 4)
+        let back = CGPoint(
+            x: dx * (s.inward ? travel + tail : max(0, travel - tail)),
+            y: dy * (s.inward ? travel + tail : max(0, travel - tail)) - 4
+        )
+        let alpha = (1 - p) * (p < 0.12 ? p / 0.12 : 1)
+        ZStack {
+            Path { path in
+                path.move(to: back)
+                path.addLine(to: head)
+            }
+            .stroke(s.color.opacity(alpha * 0.9), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
+            Circle()
+                .fill(Color(hex: 0xFFF8E8).opacity(alpha))
+                .frame(width: 3, height: 3)
+                .offset(x: head.x, y: head.y)
+        }
+    }
+
+    private static func rand(_ seed: Int, _ index: Int, _ salt: Int) -> Double {
+        var x = UInt64(bitPattern: Int64(seed) * 131 + Int64(index) * 977 + Int64(salt) * 7919)
+        x ^= x >> 33
+        x = x &* 0xff51afd7ed558ccd
+        x ^= x >> 33
+        x = x &* 0xc4ceb9fe1a85ec53
+        x ^= x >> 33
+        return Double(x % 10000) / 10000.0
+    }
 }
 
 /// 舞台中的单张海报卡：只接收已解码 UIImage，每帧不触发远程加载与实时阴影
