@@ -1209,20 +1209,35 @@ struct DetailView: View {
                 showToast(added ? "已收藏" : "已取消收藏")
             }
 
-            circleAction(symbol: inCalendar ? "calendar.badge.checkmark" : "calendar.badge.plus") {
+            circleAction(
+                symbol: inCalendar ? "calendar.circle.fill" : "calendar",
+                active: inCalendar
+            ) {
                 toggleCalendar()
             }
             .accessibilityLabel(inCalendar ? "移出追剧日历" : "加入追剧日历")
         }
     }
 
-    private func circleAction(symbol: String, action: @escaping () -> Void) -> some View {
+    private func circleAction(symbol: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundColor(RexTheme.textPrimary)
+                .foregroundColor(active ? RexTheme.accentSoft : RexTheme.textPrimary)
                 .frame(width: 52, height: 52)
-                .background(Circle().fill(RexTheme.surfaceStyle(0.55)))
+                .background(
+                    Circle().fill(
+                        active
+                            ? AnyShapeStyle(RexTheme.accent.opacity(0.42))
+                            : AnyShapeStyle(RexTheme.surfaceStyle(0.55))
+                    )
+                )
+                .overlay(
+                    Circle().strokeBorder(
+                        active ? RexTheme.accentSoft.opacity(0.7) : Color.clear,
+                        lineWidth: 1
+                    )
+                )
         }
         .buttonStyle(RexPressStyle())
     }

@@ -297,7 +297,7 @@ struct CatDetailView: View {
                     toggleCalendar()
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: inCalendar ? "calendar.badge.checkmark" : "calendar.badge.plus")
+                        Image(systemName: inCalendar ? "calendar.circle.fill" : "calendar")
                             .font(.system(size: 12, weight: .bold))
                         Text(inCalendar ? "已追剧" : "追剧日历")
                             .font(.rex(12.5, .semibold))

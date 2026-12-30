@@ -127,7 +127,8 @@ struct MeView: View {
     private var stageItems: [MeStageItem] {
         var out: [MeStageItem] = []
         var seen = Set<String>()
-        for rec in watchingRecords.prefix(6) {
+        // 留一个舞台槽给「加入追剧日历」的影片，保证详情页添加后「我的」页立刻能看到
+        for rec in watchingRecords.prefix(5) {
             let key = rec.mediaID ?? RexTitleMatcher.normalize(rec.title)
             guard seen.insert(key).inserted else { continue }
             var url: String?
@@ -142,6 +143,18 @@ struct MeView: View {
                 artName: url == nil ? rec.displayArtName : nil,
                 title: rec.title
             ))
+        }
+        if out.count < 6 {
+            for saved in reminderStore.savedItems where out.count < 6 {
+                let key = RexTitleMatcher.normalize(saved.title)
+                guard seen.insert(key).inserted else { continue }
+                out.append(MeStageItem(
+                    id: "rem-\(saved.id)",
+                    url: saved.poster.isEmpty ? nil : saved.poster,
+                    artName: nil,
+                    title: saved.title
+                ))
+            }
         }
         if out.count < 6 {
             for item in personalStore.watchlistItems + personalStore.favoriteItems where out.count < 6 {
@@ -1362,6 +1375,7 @@ struct MeCalendarSection: View {
     @EnvironmentObject private var router: RexRouter
     @ObservedObject private var trakt = RexTraktService.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
+    @ObservedObject private var reminderStore = RexCalendarReminderStore.shared
 
     private struct AgendaItem: Identifiable {
         let id: String
@@ -1397,6 +1411,10 @@ struct MeCalendarSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if !reminderStore.savedItems.isEmpty {
+                savedRemindersSection
+            }
+
             todayRow
 
             let upcoming = groupedAgenda(fromOffset: 1, toOffset: 7)
@@ -1425,6 +1443,62 @@ struct MeCalendarSection: View {
                         .foregroundColor(.white.opacity(0.34))
                         .padding(.horizontal, 4)
                 }
+            }
+        }
+    }
+
+    /// 详情页「加入追剧日历」的影片同步显示在这里，不依赖排播日期或本地目录
+    private var savedRemindersSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("我加入的追剧")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.88))
+                Text("\(reminderStore.savedItems.count)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(Color(hex: 0xE6DCFF).opacity(0.85))
+                Spacer()
+            }
+            ForEach(reminderStore.savedItems) { saved in
+                HStack(spacing: 10) {
+                    ZStack {
+                        Color(hex: 0x2A2138)
+                        if !saved.poster.isEmpty {
+                            RexRemoteImage(urlString: saved.poster)
+                        } else {
+                            Image(systemName: "calendar")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundColor(Color(hex: 0xE6DCFF).opacity(0.7))
+                        }
+                    }
+                    .frame(width: 48, height: 72)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(saved.title)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                        Text(saved.subtitle.isEmpty ? "已加入追剧日历" : saved.subtitle)
+                            .font(.system(size: 10.5, weight: .regular))
+                            .foregroundColor(.white.opacity(0.45))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button {
+                        reminderStore.remove(saved.id)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.white.opacity(0.45))
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(hex: 0x241B33)))
             }
         }
     }
