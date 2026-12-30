@@ -556,20 +556,58 @@ struct MeStageItem: Identifiable {
 
 /// 参考视频的顶部舞台：多张海报与一把金剑固定在同一个 3D 圆环上，
 /// 绕垂直 Y 轴匀速连续旋转（近大远小、侧向透视压缩、深度遮挡），不是静态倾斜贴卡。
+/// 性能：24fps、后台/被 push 页覆盖时暂停；海报提前解码成 UIImage，每帧只做几何变换，
+/// 不使用实时 blur 阴影，避免每帧离屏渲染拖垮页面。
 struct MeStageView: View {
     let items: [MeStageItem]
+
+    @Environment(\.rexTabActive) private var tabActive
+    @EnvironmentObject private var router: RexRouter
+    @State private var images: [String: UIImage] = [:]
 
     private let slotCount = 6
     private let degreesPerSecond: Double = 30
 
+    private var animating: Bool {
+        tabActive && router.route == nil
+    }
+
+    private var imageKey: String {
+        items.map { "\($0.url ?? "")|\($0.artName ?? "")" }.joined(separator: "#")
+    }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !animating)) { timeline in
             let angle = timeline.date.timeIntervalSinceReferenceDate * degreesPerSecond
-            stageContent(angle: angle)
+            stageContent(angle: angle, ring: ringItems)
         }
         .frame(maxWidth: .infinity)
         .frame(height: 340)
         .clipped()
+        .task(id: imageKey) {
+            await preloadImages()
+        }
+    }
+
+    private func preloadImages() async {
+        var loaded: [String: UIImage] = [:]
+        var missing: [String] = []
+        // 先同步命中内存缓存，首帧立刻有图；没命中的再逐个异步补齐
+        for item in items {
+            guard let raw = item.url?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { continue }
+            if let cached = RexRemoteImageCache.shared.image(for: raw, maxPixel: 240) {
+                loaded[raw] = cached
+            } else {
+                missing.append(raw)
+            }
+        }
+        if !loaded.isEmpty { images = loaded }
+        for raw in missing {
+            if let img = await RexRemoteImageCache.shared.load(raw, maxPixel: 240) {
+                loaded[raw] = img
+                images = loaded
+            }
+        }
     }
 
     private var ringItems: [MeStageItem] {
@@ -587,11 +625,11 @@ struct MeStageView: View {
     }
 
     @ViewBuilder
-    private func stageContent(angle: Double) -> some View {
+    private func stageContent(angle: Double, ring: [MeStageItem]) -> some View {
         ZStack {
-            // 中心随旋转轻微呼吸的暖光
+            // 静态暖光，避免每帧重算渐变
             RadialGradient(
-                colors: [Color(hex: 0xFFC882).opacity(0.10 + 0.06 * (1 + cos(angle * .pi / 180)) / 2), Color.clear],
+                colors: [Color(hex: 0xFFC882).opacity(0.13), Color.clear],
                 center: UnitPoint(x: 0.5, y: 0.42),
                 startRadius: 4,
                 endRadius: 150
@@ -601,7 +639,7 @@ struct MeStageView: View {
             rotatingSword(angle: angle + 150)
                 .zIndex(2.6)
 
-            ForEach(Array(ringItems.enumerated()), id: \.element.id) { index, item in
+            ForEach(Array(ring.enumerated()), id: \.element.id) { index, item in
                 rotatingCard(item, index: index, angle: angle)
             }
         }
@@ -621,9 +659,11 @@ struct MeStageView: View {
         let opacity = depth > -0.18
             ? (0.62 + 0.38 * frontness)
             : max(0, min(0.4, (depth + 0.58) / 0.40 * 0.4))
-        let z = depth + 2
+        // 分档 zIndex：避免每帧连续变化触发 ZStack 重排
+        let z: Double = depth > 0.2 ? 3 : (depth > -0.4 ? 2 : 1)
+        let url = item.url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-        return MeStageCardView(item: item)
+        return MeStageCardView(image: images[url], artName: item.artName)
             .frame(width: 112, height: 168)
             .rotation3DEffect(.degrees(yaw), axis: (x: 0, y: 1, z: 0), perspective: 0.42)
             .rotationEffect(.degrees(-17))
@@ -646,16 +686,19 @@ struct MeStageView: View {
     }
 }
 
-/// 舞台中的单张海报卡（固定视图身份，避免每帧动画重建远程图片状态）
+/// 舞台中的单张海报卡：只接收已解码 UIImage，每帧不触发远程加载与实时阴影
 private struct MeStageCardView: View {
-    let item: MeStageItem
+    let image: UIImage?
+    let artName: String?
 
     var body: some View {
         ZStack {
             Color(hex: 0x241B33)
-            if let url = item.url, !url.isEmpty {
-                RexRemoteImage(urlString: url)
-            } else if let art = item.artName, !art.isEmpty {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else if let art = artName, !art.isEmpty {
                 RexArt(name: art, contentMode: .fill)
             } else {
                 Image(systemName: "film")
@@ -664,11 +707,16 @@ private struct MeStageCardView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .background(
+            // 无模糊的廉价暗影层，替代每帧离屏渲染的 shadow
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(Color.black.opacity(0.34))
+                .offset(y: 7)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.white.opacity(0.14), lineWidth: 0.8)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
         )
-        .shadow(color: .black.opacity(0.5), radius: 12, x: 0, y: 10)
     }
 }
 
@@ -678,6 +726,11 @@ private struct MeStageSwordView: View {
 
     var body: some View {
         ZStack {
+            // 无模糊光晕：一条低透明度的加宽剑身，随闪亮程度变化
+            Capsule()
+                .fill(Color(hex: 0xFFB85C).opacity(0.16 * shine))
+                .frame(width: 20, height: 142)
+                .offset(x: -1, y: 68)
             // 剑身
             Path { p in
                 p.move(to: CGPoint(x: 22, y: 6))
@@ -725,7 +778,6 @@ private struct MeStageSwordView: View {
                 .frame(width: 7, height: 7)
                 .offset(x: 22, y: 175)
         }
-        .shadow(color: Color(hex: 0xFFB85C).opacity(0.45 * shine), radius: 8, x: 0, y: 0)
     }
 }
 
@@ -737,9 +789,17 @@ struct MePillBar: View {
     @Binding var direction: CGFloat
 
     @State private var drag: CGFloat = 0
+    /// 长按-按住-滑动-松手 全程用一个手势跟踪，避免展开瞬间手势视图被替换而中断
+    @State private var pressStart: Date?
+    @State private var longPressHeld = false
+    @State private var hoverIndex: Int?
 
     private var currentIndex: Int {
         MeSegment.allCases.firstIndex(of: segment) ?? 0
+    }
+
+    private var activeIndex: Int {
+        hoverIndex ?? currentIndex
     }
 
     private var prevSegment: MeSegment? {
@@ -753,27 +813,96 @@ struct MePillBar: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
             if expanded {
                 expandedBar
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
             } else {
                 collapsedBar
-                    .transition(.opacity)
             }
         }
-        .animation(.spring(response: 0.3, dampingFraction: 0.82), value: expanded)
+        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: expanded)
+        .contentShape(Capsule())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    let now = Date()
+                    if pressStart == nil {
+                        pressStart = now
+                        longPressHeld = false
+                        hoverIndex = nil
+                    }
+                    let elapsed = now.timeIntervalSince(pressStart ?? now)
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+
+                    // 按住约 0.32s 且几乎没移动 → 弹出全部选项，手指不松继续接管后续滑动
+                    if !longPressHeld, !expanded, elapsed >= 0.32, hypot(dx, dy) < 16 {
+                        longPressHeld = true
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                            drag = 0
+                            expanded = true
+                            hoverIndex = currentIndex
+                        }
+                        return
+                    }
+
+                    if longPressHeld {
+                        // 按住不松左右滑：高亮项随手指移动，松手才确认
+                        let step: CGFloat = 44
+                        let offset = Int((dx / step).rounded())
+                        let idx = min(max(currentIndex + offset, 0), MeSegment.allCases.count - 1)
+                        if idx != hoverIndex {
+                            hoverIndex = idx
+                            UISelectionFeedbackGenerator().selectionChanged()
+                        }
+                    } else if !expanded, abs(dx) > abs(dy), abs(dx) > 4 {
+                        drag = dx
+                    }
+                }
+                .onEnded { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    let held = longPressHeld
+                    let targetIdx = hoverIndex ?? currentIndex
+                    pressStart = nil
+                    longPressHeld = false
+                    hoverIndex = nil
+
+                    if held {
+                        // 松手：选中手指停下的选项，并缩回小胶囊
+                        let target = MeSegment.allCases[targetIdx]
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                            expanded = false
+                            drag = 0
+                        }
+                        if target != segment {
+                            UISelectionFeedbackGenerator().selectionChanged()
+                            setDirection(to: target)
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                segment = target
+                            }
+                        }
+                    } else if abs(dx) > 26, abs(dx) > abs(dy) {
+                        handleDragEnd(dx)
+                    } else if abs(dx) < 10, abs(dy) < 10 {
+                        // 轻点：切到下一页（循环）
+                        withAnimation(.easeOut(duration: 0.15)) { drag = 0 }
+                        tapNext()
+                    } else {
+                        withAnimation(.easeOut(duration: 0.15)) { drag = 0 }
+                    }
+                }
+        )
     }
 
     private var pillBackground: some View {
         Capsule()
             .fill(Color(hex: 0x160F22).opacity(0.74))
             .overlay(Capsule().stroke(Color.white.opacity(0.1), lineWidth: 1))
-            .shadow(color: .black.opacity(0.3), radius: 10, x: 0, y: 6)
     }
 
-    /// 折叠态：只显示当前分段文字，没有右侧图标按钮。
-    /// 轻点胶囊本身 → 切到下一页（循环）；长按 → 弹出全部选项；左右滑 → 切相邻分段。
+    /// 折叠态：只显示当前分段文字，没有右侧图标按钮
     private var collapsedBar: some View {
         HStack(spacing: 5) {
             if let prev = prevSegment {
@@ -807,84 +936,33 @@ struct MePillBar: View {
         .padding(.vertical, 4)
         .padding(.horizontal, 14)
         .background(pillBackground)
-        .contentShape(Capsule())
-        .onTapGesture {
-            tapNext()
-        }
-        .onLongPressGesture(minimumDuration: 0.32, maximumDistance: 10) {
-            expandAll()
-        }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { value in
-                    if abs(value.translation.width) > abs(value.translation.height) {
-                        drag = value.translation.width
-                    }
-                }
-                .onEnded { value in
-                    if abs(value.translation.width) > abs(value.translation.height) {
-                        handleDragEnd(value.translation.width)
-                    } else {
-                        withAnimation(.easeOut(duration: 0.15)) { drag = 0 }
-                    }
-                }
-        )
     }
 
-    /// 展开态：视频中五个选项一行完整排开、居中胶囊，当前项浅色高亮；同样可左右滑切换
+    /// 展开态：五个选项一行排开，高亮跟随按住的手指位置
     private var expandedBar: some View {
         HStack(spacing: 0) {
-            ForEach(MeSegment.allCases) { item in
-                Button {
-                    pick(item)
-                } label: {
-                    Text(item.rawValue)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(item == segment ? .white : .white.opacity(0.48))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 10)
-                        .frame(height: 24)
-                        .background(
-                            Capsule()
-                                .fill(item == segment ? Color.white.opacity(0.14) : Color.clear)
-                        )
-                }
-                .buttonStyle(.plain)
+            ForEach(Array(MeSegment.allCases.enumerated()), id: \.element) { idx, item in
+                Text(item.rawValue)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(idx == activeIndex ? .white : .white.opacity(0.48))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+                    .background(
+                        Capsule()
+                            .fill(idx == activeIndex ? Color.white.opacity(0.14) : Color.clear)
+                    )
             }
         }
         .padding(3)
         .background(pillBackground)
-        .contentShape(Capsule())
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 8)
-                .onEnded { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                    // 展开后可一次左右滑到目标选项（每约 44pt 一项）
-                    let steps = Int((value.translation.width / 44.0).rounded())
-                    let targetIndex = min(max(currentIndex + steps, 0), MeSegment.allCases.count - 1)
-                    let target = MeSegment.allCases[targetIndex]
-                    if target != segment {
-                        pick(target)
-                    } else {
-                        withAnimation(.easeOut(duration: 0.15)) { expanded = false }
-                    }
-                }
-        )
     }
 
     private func tapNext() {
         let all = MeSegment.allCases
         let next = all[(currentIndex + 1) % all.count]
         pick(next)
-    }
-
-    private func expandAll() {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
-            drag = 0
-            expanded = true
-        }
     }
 
     private func setDirection(to target: MeSegment) {
