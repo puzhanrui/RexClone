@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import QuartzCore
 
 // MARK: - 我的（3D 舞台 + 胶囊分段）
 
@@ -37,7 +38,7 @@ struct MeView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 12) {
-                    MeStageView(items: stageItems)
+                    MeStageView(items: stageItems, pause: pillExpanded)
 
                     // 胶囊位于屏幕约 45% 高度：舞台下方留白 + 胶囊 + 约 20pt 间距接列表
                     MePillBar(segment: $segment, expanded: $pillExpanded, direction: $segmentDirection)
@@ -554,22 +555,112 @@ struct MeStageItem: Identifiable {
     let title: String
 }
 
-/// 参考视频的顶部舞台：多张海报固定在同一个 3D 圆环上，绕垂直 Y 轴匀速连续旋转
-///（近大远小、侧向透视压缩、深度遮挡），不是静态倾斜贴卡。
-/// 性能：24fps、后台/被 push 页覆盖时暂停；海报提前解码成 UIImage，每帧只做几何变换，
-/// 不使用实时 blur 阴影，避免每帧离屏渲染拖垮页面。
+/// 舞台转动驱动：手指左右拖动时圆环跟手旋转、整组海报跟手位移，松手位移弹性回位并带惯性衰减，随后回到慢速自动旋转；
+/// 切走 tab、被详情页覆盖、展开胶囊时完全停帧，不占用主线程与 GPU。
+@MainActor
+final class MeStageMotion: NSObject, ObservableObject {
+    @Published private(set) var angle: Double = 0
+    /// 拖动时整组海报跟手横向位移，松手弹性回位
+    @Published private(set) var shiftX: CGFloat = 0
+    var isDragging: Bool { dragging }
+
+    private var link: CADisplayLink?
+    private var lastStamp: CFTimeInterval = 0
+    private var velocity: Double = 0
+    private var dragging = false
+    private var active = false
+    private var lastSlot = 0
+
+    private let autoSpeed: Double = 16
+    private let maxDragSpeed: Double = 420
+
+    deinit {
+        link?.invalidate()
+    }
+
+    func setActive(_ value: Bool) {
+        guard active != value else { return }
+        active = value
+        if active {
+            let displayLink = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            displayLink.preferredFramesPerSecond = 24
+            displayLink.add(to: .main, forMode: .common)
+            link = displayLink
+            lastStamp = 0
+        } else {
+            link?.invalidate()
+            link = nil
+            lastStamp = 0
+            velocity = 0
+            dragging = false
+            shiftX = 0
+        }
+    }
+
+    func beginDrag() {
+        dragging = true
+        velocity = 0
+        lastSlot = Int((angle / 60).rounded())
+    }
+
+    /// 手指每横移 1pt 对应转动的度数；同时整组海报跟手位移，每转过一个槽位给一次轻震
+    func drag(by points: CGFloat) {
+        angle += Double(points) * 0.45
+        shiftX = min(max(shiftX + points * 0.22, -44), 44)
+        let slot = Int((angle / 60).rounded())
+        if slot != lastSlot {
+            lastSlot = slot
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
+    }
+
+    func endDrag(predictedPoints: CGFloat) {
+        dragging = false
+        let v = Double(predictedPoints) * 0.45 * 2.5
+        velocity = min(max(v, -maxDragSpeed), maxDragSpeed)
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) {
+            shiftX = 0
+        }
+    }
+
+    @MainActor @objc private func tick(_ displayLink: CADisplayLink) {
+        let now = displayLink.timestamp
+        guard lastStamp > 0 else {
+            lastStamp = now
+            return
+        }
+        let dt = min(0.05, now - lastStamp)
+        lastStamp = now
+        guard !dragging else { return }
+
+        if abs(velocity) > 1 {
+            angle += velocity * dt
+            velocity *= pow(0.06, dt)
+        } else {
+            velocity = 0
+            angle += autoSpeed * dt
+        }
+    }
+}
+
+/// 参考视频的顶部舞台：多张海报固定在同一个 3D 圆环上，绕垂直 Y 轴旋转
+///（近大远小、侧向透视压缩、深度遮挡，并支持手指左右滑动），不是静态倾斜贴卡。
+/// 性能：仅显示时 24fps、拖动跟手、后台/被 push 页覆盖/展开胶囊时暂停；
+/// 海报提前解码成 UIImage，每帧只做几何变换，不使用实时 blur 阴影。
 struct MeStageView: View {
     let items: [MeStageItem]
+    var pause: Bool = false
 
     @Environment(\.rexTabActive) private var tabActive
     @EnvironmentObject private var router: RexRouter
+    @StateObject private var motion = MeStageMotion()
     @State private var images: [String: UIImage] = [:]
+    @State private var lastDragX: CGFloat = 0
 
     private let slotCount = 6
-    private let degreesPerSecond: Double = 30
 
     private var animating: Bool {
-        tabActive && router.route == nil
+        tabActive && router.route == nil && !pause
     }
 
     private var imageKey: String {
@@ -577,16 +668,39 @@ struct MeStageView: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !animating)) { timeline in
-            let angle = timeline.date.timeIntervalSinceReferenceDate * degreesPerSecond
-            stageContent(angle: angle, ring: ringItems)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 340)
-        .clipped()
-        .task(id: imageKey) {
-            await preloadImages()
-        }
+        stageContent(angle: motion.angle, ring: ringItems)
+            .offset(x: motion.shiftX)
+            .frame(maxWidth: .infinity)
+            .frame(height: 340)
+            .clipped()
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 6)
+                    .onChanged { value in
+                        let dx = value.translation.width
+                        let dy = value.translation.height
+                        if !motion.isDragging {
+                            // 横向起手才接管圆环，竖向手势留给外层 ScrollView 滚动
+                            guard abs(dx) > abs(dy) + 4, abs(dx) > 6 else { return }
+                            motion.beginDrag()
+                            lastDragX = dx
+                            return
+                        }
+                        motion.drag(by: dx - lastDragX)
+                        lastDragX = dx
+                    }
+                    .onEnded { value in
+                        guard motion.isDragging else { return }
+                        let predicted = value.predictedEndLocation.x - value.location.x
+                        motion.endDrag(predictedPoints: predicted)
+                        lastDragX = 0
+                    }
+            )
+            .onAppear { motion.setActive(animating) }
+            .onChange(of: animating) { newValue in motion.setActive(newValue) }
+            .task(id: imageKey) {
+                await preloadImages()
+            }
     }
 
     private func preloadImages() async {
