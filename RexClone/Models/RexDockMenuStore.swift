@@ -567,7 +567,7 @@ final class RexCalendarReminderStore: ObservableObject {
     }
 
     /// Trakt 刷新后，把排播与 watchlist 同步状态回填到已加入的影片
-    func applyTraktSync(entries: [RexTraktCalendarEntry], watching: [RexTraktWatchingShow], watchlist: Set<String>) {
+    func applyTraktSync(entries: [RexTraktCalendarEntry], watching: [RexTraktWatchingShow], watchlist: Set<String>? = nil) {
         guard !savedItems.isEmpty else { return }
         var changed = false
         let f = DateFormatter()
@@ -578,9 +578,11 @@ final class RexCalendarReminderStore: ObservableObject {
         for i in savedItems.indices {
             let item = savedItems[i]
             let key = RexTraktLocalMatch.normalize(item.title)
-            let inWatchlist = watchlist.contains(key) ||
-                watchlist.contains(RexTraktLocalMatch.normalize(RexTraktLocalMatch.displayTitle(for: item.title))) ||
-                watchlist.contains { RexTraktLocalMatch.displayTitle(for: $0) == item.title }
+            let inWatchlist = watchlist.map { list in
+                list.contains(key) ||
+                list.contains(RexTraktLocalMatch.normalize(RexTraktLocalMatch.displayTitle(for: item.title))) ||
+                list.contains { RexTraktLocalMatch.displayTitle(for: $0) == item.title }
+            } ?? savedItems[i].traktSynced
             let hit = candidates.first { e in
                 (item.tmdbID > 0 && e.tmdbID == item.tmdbID) ||
                 RexTraktLocalMatch.normalize(e.showTitle) == key ||

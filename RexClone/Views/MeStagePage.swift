@@ -1474,6 +1474,10 @@ struct MeCalendarSection: View {
                 reminderStore.updateSchedule(id: item.id, weekday: weekday, time: time)
             }
         }
+        .onAppear {
+            // 即使 Trakt 暂未连接，也用本地缓存的排播把中文剧名与更新时间对齐
+            reminderStore.applyTraktSync(entries: trakt.entries, watching: trakt.watching, watchlist: nil)
+        }
     }
 
     /// 详情页「加入追剧日历」的影片同步显示在这里，不依赖排播日期或本地目录
@@ -2047,6 +2051,9 @@ struct MeCalendarOverviewSheet: View {
             MeScheduleEditorSheet(item: item) { weekday, time in
                 reminderStore.updateSchedule(id: item.id, weekday: weekday, time: time)
             }
+        }
+        .onAppear {
+            reminderStore.applyTraktSync(entries: trakt.entries, watching: trakt.watching, watchlist: nil)
         }
     }
 

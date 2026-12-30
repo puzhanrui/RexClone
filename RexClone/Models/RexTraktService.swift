@@ -578,8 +578,16 @@ enum RexTraktLocalMatch {
         }
     }
 
+    /// 本地化 Trakt 剧名：先对齐内置目录，再查中英别名表（覆盖目录里没有的国产动画）
+    static func localizedTitle(for title: String, tmdbID: Int? = nil) -> String {
+        if let item = item(for: title, tmdbID: tmdbID) { return item.title }
+        let cleaned = title.replacingOccurrences(of: "[\\(\\[]\\s*\\d{4}\\s*[\\)\\]]", with: "", options: .regularExpression)
+        let key = normalize(cleaned)
+        return alias.first(where: { normalize($0.key) == key })?.value ?? title
+    }
+
     static func displayTitle(for title: String, tmdbID: Int? = nil) -> String {
-        item(for: title, tmdbID: tmdbID)?.title ?? title
+        localizedTitle(for: title, tmdbID: tmdbID)
     }
 
     static func poster(for title: String, tmdbID: Int? = nil) -> String? {
