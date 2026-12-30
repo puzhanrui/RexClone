@@ -1376,6 +1376,7 @@ struct MeCalendarSection: View {
     @ObservedObject private var trakt = RexTraktService.shared
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @ObservedObject private var reminderStore = RexCalendarReminderStore.shared
+    @State private var showOverview = false
 
     private struct AgendaItem: Identifiable {
         let id: String
@@ -1411,6 +1412,29 @@ struct MeCalendarSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("追剧日历")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.6))
+                Spacer()
+                Button {
+                    showOverview = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "calendar")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("总览")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundColor(Color(hex: 0xE6DCFF))
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                    .overlay(Capsule().strokeBorder(Color(hex: 0xC9B8FF).opacity(0.3), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+
             if !reminderStore.savedItems.isEmpty {
                 savedRemindersSection
             }
@@ -1444,6 +1468,9 @@ struct MeCalendarSection: View {
                         .padding(.horizontal, 4)
                 }
             }
+        }
+        .sheet(isPresented: $showOverview) {
+            MeCalendarOverviewSheet()
         }
     }
 
@@ -1792,6 +1819,360 @@ struct MeCalendarSection: View {
         }
         // 过去一周按时间倒序更自然，下周播出保持正序
         return fromOffset < 0 ? Array(groups.reversed()) : groups
+    }
+}
+
+// MARK: - 追剧日历整月总览
+
+/// 整月日历总览：有排播的日期标绿点，下方汇总所有加入追剧日历的剧
+struct MeCalendarOverviewSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var router: RexRouter
+    @ObservedObject private var reminderStore = RexCalendarReminderStore.shared
+    @ObservedObject private var trakt = RexTraktService.shared
+
+    @State private var monthOffset = 0
+    @State private var selectedDay = Calendar.current.startOfDay(for: Date())
+
+    private struct MonthCell: Identifiable {
+        let id: Int
+        let date: Date
+        let inMonth: Bool
+    }
+
+    private struct JoinedShow: Identifiable {
+        let id: String
+        let title: String
+        let poster: String
+        let subtitle: String
+        let isLocal: Bool
+    }
+
+    private static let monthFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "MMMM yyyy"
+        return f
+    }()
+
+    private static let dayKeyFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private static let weekdaySymbols = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+
+    private var monthDate: Date {
+        Calendar.current.date(byAdding: .month, value: monthOffset, to: Date()) ?? Date()
+    }
+
+    private var cells: [MonthCell] {
+        let cal = Calendar.current
+        let comps = cal.dateComponents([.year, .month], from: monthDate)
+        guard let first = cal.date(from: comps),
+              let range = cal.range(of: .day, in: .month, for: first) else { return [] }
+        let leading = (cal.component(.weekday, from: first) + 5) % 7
+        let count = Int(ceil(Double(leading + range.count) / 7.0)) * 7
+        let start = cal.date(byAdding: .day, value: -leading, to: first) ?? first
+        return (0..<count).map { i in
+            let date = cal.date(byAdding: .day, value: i, to: start) ?? start
+            return MonthCell(id: i, date: date, inMonth: cal.isDate(date, equalTo: first, toGranularity: .month))
+        }
+    }
+
+    /// 本地目录已加入 + 详情页加入的非目录影片，合起来就是追剧日历的全部剧
+    private var joinedShows: [JoinedShow] {
+        var out: [JoinedShow] = []
+        var seen = Set<String>()
+        for item in reminderStore.items where seen.insert(item.id).inserted {
+            out.append(JoinedShow(
+                id: item.id,
+                title: item.title,
+                poster: item.posterURL,
+                subtitle: item.dateLine.isEmpty ? "已加入追剧日历" : item.dateLine,
+                isLocal: true
+            ))
+        }
+        for saved in reminderStore.savedItems where seen.insert(saved.id).inserted {
+            out.append(JoinedShow(
+                id: saved.id,
+                title: saved.title,
+                poster: saved.poster,
+                subtitle: saved.subtitle.isEmpty ? "已加入追剧日历" : saved.subtitle,
+                isLocal: false
+            ))
+        }
+        return out
+    }
+
+    private func hasUpdate(on date: Date) -> Bool {
+        let key = Self.dayKeyFormatter.string(from: date)
+        if RexCatalog.all.contains(where: { $0.dateLine == key }) { return true }
+        return !trakt.entries(on: date).isEmpty
+    }
+
+    private var selectedDayShows: [JoinedShow] {
+        let key = Self.dayKeyFormatter.string(from: selectedDay)
+        var out: [JoinedShow] = []
+        var seen = Set<String>()
+        for item in RexCatalog.all where item.dateLine == key && seen.insert(item.id).inserted {
+            out.append(JoinedShow(
+                id: item.id, title: item.title, poster: item.posterURL,
+                subtitle: item.genreLine, isLocal: true
+            ))
+        }
+        for entry in trakt.entries(on: selectedDay) {
+            if let item = RexTraktLocalMatch.item(for: entry.showTitle, tmdbID: entry.tmdbID),
+               seen.insert(item.id).inserted {
+                out.append(JoinedShow(
+                    id: item.id, title: item.title, poster: item.posterURL,
+                    subtitle: entry.episodeLine, isLocal: true
+                ))
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        ZStack {
+            RexPageBackground()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 16) {
+                    monthCard
+                    if !selectedDayShows.isEmpty {
+                        dayDetailSection
+                    }
+                    joinedSection
+                    Spacer(minLength: 40)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 16)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.white.opacity(0.75))
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(Color.white.opacity(0.1)))
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 18)
+            .padding(.top, 16)
+        }
+    }
+
+    private var monthCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(Self.monthFormatter.string(from: monthDate))
+                    .font(.system(size: 25, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { monthOffset -= 1 }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.white.opacity(0.7))
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                if monthOffset != 0 {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) { monthOffset = 0 }
+                    } label: {
+                        Text("本月")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(Color(hex: 0xE6DCFF))
+                            .padding(.horizontal, 8)
+                            .frame(height: 28)
+                            .background(Capsule().fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { monthOffset += 1 }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.white.opacity(0.7))
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.trailing, 36)
+
+            HStack(spacing: 0) {
+                ForEach(Self.weekdaySymbols, id: \.self) { w in
+                    Text(w)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.white.opacity(0.45))
+                        .frame(maxWidth: .infinity)
+                }
+            }
+
+            let grid = cells
+            ForEach(0..<(grid.count / 7), id: \.self) { row in
+                HStack(spacing: 0) {
+                    ForEach(0..<7, id: \.self) { col in
+                        cellView(grid[row * 7 + col])
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Color(hex: 0x1C1726)))
+    }
+
+    private func cellView(_ cell: MonthCell) -> some View {
+        let day = Calendar.current.component(.day, from: cell.date)
+        let today = Calendar.current.isDateInToday(cell.date)
+        let selected = Calendar.current.isDate(cell.date, inSameDayAs: selectedDay)
+        let dot = hasUpdate(on: cell.date)
+        return Button {
+            selectedDay = cell.date
+            if !cell.inMonth {
+                let diff = Calendar.current.dateComponents([.month], from: monthDate, to: cell.date).month ?? 0
+                withAnimation(.easeInOut(duration: 0.18)) { monthOffset += diff }
+            }
+        } label: {
+            VStack(spacing: 2) {
+                Text("\(day)")
+                    .font(.system(size: 17, weight: today || selected ? .bold : .medium))
+                    .foregroundColor(today ? Color(hex: 0xFF5A6E) : (cell.inMonth ? .white : .white.opacity(0.28)))
+                    .frame(width: 38, height: 38)
+                    .background(
+                        Circle().fill(
+                            selected ? Color(hex: 0x7A5CF0).opacity(0.42)
+                            : (today ? Color.white.opacity(0.14) : Color.clear)
+                        )
+                    )
+                    .overlay(
+                        Circle().strokeBorder(
+                            selected ? Color(hex: 0xC9B8FF).opacity(0.6) : Color.clear,
+                            lineWidth: 1.2
+                        )
+                    )
+                Circle()
+                    .fill(dot ? Color(hex: 0x49D3B4) : Color.clear)
+                    .frame(width: 5, height: 5)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var dayDetailSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("当日播出")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.88))
+                Text(Self.dayKeyFormatter.string(from: selectedDay))
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundColor(.white.opacity(0.45))
+            }
+            ForEach(selectedDayShows) { show in
+                overviewRow(show, showRemove: false)
+            }
+        }
+    }
+
+    private var joinedSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("已加入追剧日历")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.white)
+                Text("\(joinedShows.count)")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color(hex: 0xE6DCFF).opacity(0.85))
+                Spacer()
+            }
+            if joinedShows.isEmpty {
+                Text("还没有加入追剧日历的剧，在影片详情页点日历图标即可加入")
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundColor(.white.opacity(0.45))
+                    .padding(.vertical, 12)
+            } else {
+                ForEach(joinedShows) { show in
+                    overviewRow(show, showRemove: true)
+                }
+            }
+        }
+    }
+
+    private func overviewRow(_ show: JoinedShow, showRemove: Bool) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                openShow(show)
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Color(hex: 0x2A2138)
+                        if !show.poster.isEmpty {
+                            RexRemoteImage(urlString: show.poster)
+                        } else {
+                            Image(systemName: "calendar")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundColor(Color(hex: 0xE6DCFF).opacity(0.7))
+                        }
+                    }
+                    .frame(width: 48, height: 72)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(show.title)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                        Text(show.subtitle)
+                            .font(.system(size: 10.5, weight: .regular))
+                            .foregroundColor(.white.opacity(0.48))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .buttonStyle(.plain)
+
+            if showRemove {
+                Button {
+                    reminderStore.remove(show.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(.white.opacity(0.45))
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(hex: 0x241B33)))
+    }
+
+    private func openShow(_ show: JoinedShow) {
+        if show.isLocal {
+            router.push(.detail(show.id))
+        } else {
+            router.push(.detailSeed(RexDetailSeed(
+                id: show.id,
+                title: show.title,
+                posterURL: show.poster
+            )))
+        }
+        dismiss()
     }
 }
 
