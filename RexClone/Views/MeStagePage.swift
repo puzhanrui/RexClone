@@ -571,6 +571,8 @@ final class MeStageMotion: NSObject, ObservableObject {
     @Published private(set) var burstProgress: Double = 0
     /// 每次重放更新的种子，保证粒子方向确定且可复现
     @Published private(set) var burstSeed: Int = 0
+    /// 起爆时的圆环角度，炸开后用手拖动时整个炸开阵型跟着一起转
+    @Published private(set) var burstAnchorAngle: Double = 0
     var isDragging: Bool { dragging }
     var isBursting: Bool { burstElapsed >= 0 }
 
@@ -619,6 +621,7 @@ final class MeStageMotion: NSObject, ObservableObject {
     func triggerBurst() {
         guard active else { return }
         burstSeed += 1
+        burstAnchorAngle = angle
         burstElapsed = 0
         burstSettled = false
         burst = 0
@@ -631,7 +634,7 @@ final class MeStageMotion: NSObject, ObservableObject {
     }
 
     func beginDrag() {
-        guard !isBursting else { return }
+        // 烟花炸开后同样允许按住旋转：炸开阵型会跟着角度一起转，松手后继续聚拢
         dragging = true
         velocity = 0
         lastSlot = Int((angle / 60).rounded())
@@ -679,10 +682,9 @@ final class MeStageMotion: NSObject, ObservableObject {
                 burst = 1 - pow(1 - p, 3)
                 burstFlash = p < 0.18 ? (0.25 + p / 0.18 * 0.75) : max(0, 1 - (p - 0.18) / 0.55)
             } else if t <= 0.62 {
-                // 悬停：火花余烬散落，角度极慢推进
+                // 悬停：火花余烬散落
                 burst = 1
                 burstFlash = 0
-                angle += 8 * dt
             } else if t <= 1.38 {
                 // 聚拢：平滑回吸到 3D 圆环，收拢瞬间再亮一次
                 let p = min(1, (t - 0.62) / 0.76)
@@ -703,6 +705,14 @@ final class MeStageMotion: NSObject, ObservableObject {
                 burstElapsed = -1
                 velocity = 0
             }
+            // 炸开后手滑的惯性同样生效，聚拢回圆环时无缝衔接
+            if abs(velocity) > 1 {
+                angle += velocity * dt
+                velocity *= pow(0.06, dt)
+            } else {
+                velocity = 0
+                angle += (t <= 0.62 ? 8 : autoSpeed) * dt
+            }
             return
         }
 
@@ -717,7 +727,7 @@ final class MeStageMotion: NSObject, ObservableObject {
 }
 
 /// 参考视频的顶部舞台：开场像烟花一样把海报炸开，再聚拢为同一个 3D 圆环，绕垂直 Y 轴旋转
-///（近大远小、侧向透视压缩、深度遮挡，并支持手指左右滑动），轻点舞台可重放烟花。
+///（近大远小、侧向透视压缩、深度遮挡，并支持手指左右滑动）；炸开后再次按住也能整组跟手旋转，轻点舞台可重放烟花。
 /// 性能：仅显示时 24fps、拖动跟手、后台/被 push 页覆盖/展开胶囊时暂停；
 /// 海报提前解码成 UIImage，每帧只做几何变换，不使用实时 blur 阴影。
 struct MeStageView: View {
@@ -747,7 +757,11 @@ struct MeStageView: View {
             stageContent(angle: motion.angle, ring: ringItems)
                 .offset(x: motion.shiftX)
             if motion.isBursting {
-                MeFireworkSparks(progress: motion.burstProgress, seed: motion.burstSeed)
+                MeFireworkSparks(
+                    progress: motion.burstProgress,
+                    seed: motion.burstSeed,
+                    spin: motion.angle - motion.burstAnchorAngle
+                )
             }
         }
         .frame(maxWidth: .infinity)
@@ -876,8 +890,10 @@ struct MeStageView: View {
             ? (0.62 + 0.38 * frontness)
             : max(0, min(0.4, (depth + 0.58) / 0.40 * 0.4))
 
-        // 烟花炸开目标：六张海报沿放射方向弹开，带轻微上抛与翻滚，随后被吸回圆环
-        let burstTheta = Double(index) * (360.0 / Double(slotCount)) + 15 + sin(Double(index) * 2.1) * 12
+        // 烟花炸开目标：六张参与旋转的海报左右对称放射弹开，带轻微上抛与翻滚；
+        // 叠加起爆后的角度增量，炸开状态下再次按住也能整组跟手旋转
+        let burstSpin = angle - motion.burstAnchorAngle
+        let burstTheta = Double(index) * (360.0 / Double(slotCount)) + 30 + sin(Double(index) * 2.1) * 6 + burstSpin
         let bRad = burstTheta * .pi / 180
         let reach = CGFloat(112 + (index % 3) * 16)
         let arcLift = -26 * CGFloat(sin(burst * .pi))
@@ -892,7 +908,8 @@ struct MeStageView: View {
         let yaw = ringYaw + (burstYaw - ringYaw) * burst
         let roll = -17 + burstRoll * burst
         let scale = ringScale + (burstScale - ringScale) * burst
-        let opacity = ringOpacity * (1 - 0.24 * burst)
+        // 炸开时不再继承圆环背面的淡出，六张海报全部可见，左右两侧都铺满
+        let opacity = ringOpacity + (0.94 - ringOpacity) * burst
         // 分档 zIndex：避免每帧连续变化触发 ZStack 重排
         let z: Double = depth > 0.2 ? 3 : (depth > -0.4 ? 2 : 1)
         let url = item.url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -913,6 +930,7 @@ struct MeStageView: View {
 private struct MeFireworkSparks: View {
     let progress: Double
     let seed: Int
+    var spin: Double = 0
 
     private struct Spark: Identifiable {
         let id: Int
@@ -935,7 +953,7 @@ private struct MeFireworkSparks: View {
         var out: [Spark] = []
         // 起爆火花：中心向外飞射
         for i in 0..<26 {
-            let a = Double(i) * (360.0 / 26.0) + (Self.rand(seed, i, 1) - 0.5) * 16
+            let a = Double(i) * (360.0 / 26.0) + (Self.rand(seed, i, 1) - 0.5) * 16 + spin
             out.append(Spark(
                 id: i,
                 angle: a,
@@ -949,7 +967,7 @@ private struct MeFireworkSparks: View {
         }
         // 聚拢火花：随海报回吸向中心收束
         for i in 0..<14 {
-            let a = Double(i) * (360.0 / 14.0) + (Self.rand(seed, i, 6) - 0.5) * 22 + 12
+            let a = Double(i) * (360.0 / 14.0) + (Self.rand(seed, i, 6) - 0.5) * 22 + 12 + spin
             out.append(Spark(
                 id: 100 + i,
                 angle: a,
