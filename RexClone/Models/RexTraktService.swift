@@ -548,7 +548,12 @@ enum RexTraktLocalMatch {
         "frieren: beyond journey's end": "葬送的芙莉莲",
         "frieren beyond journey's end": "葬送的芙莉莲",
         "the untamed": "陈情令",
-        "the knocking on the door": "叩问仙道"
+        "the knocking on the door": "叩问仙道",
+        "renegade immortal": "仙逆",
+        "shrouding the heavens": "遮天",
+        "perfect world": "完美世界",
+        "soul land": "斗罗大陆",
+        "douluo dalu": "斗罗大陆"
     ]
 
     static func normalize(_ s: String) -> String {

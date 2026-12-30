@@ -433,6 +433,22 @@ struct RexCalendarSavedItem: Codable, Hashable, Identifiable {
         guard parts.count == 3 else { return raw }
         return "\(parts[1])/\(parts[2])"
     }
+
+    /// 兼容 v3.36 及更早的旧记录：新增字段缺失时回退默认值，避免整条中文标题与海报丢失
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        poster = try c.decodeIfPresent(String.self, forKey: .poster) ?? ""
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
+        year = try c.decodeIfPresent(Int.self, forKey: .year) ?? 0
+        tmdbID = try c.decodeIfPresent(Int.self, forKey: .tmdbID) ?? 0
+        nextAirDate = try c.decodeIfPresent(String.self, forKey: .nextAirDate) ?? ""
+        nextEpisodeLine = try c.decodeIfPresent(String.self, forKey: .nextEpisodeLine) ?? ""
+        weekday = try c.decodeIfPresent(Int.self, forKey: .weekday) ?? 0
+        updateTime = try c.decodeIfPresent(String.self, forKey: .updateTime) ?? ""
+        traktSynced = try c.decodeIfPresent(Bool.self, forKey: .traktSynced) ?? false
+    }
 }
 
 final class RexCalendarReminderStore: ObservableObject {
@@ -547,20 +563,24 @@ final class RexCalendarReminderStore: ObservableObject {
         var changed = false
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
+        // 优先取未来的下一集，没有未来排播时再退回最近一集
+        let future = entries.filter { $0.airDate >= Date() }
+        let candidates = future.isEmpty ? entries : future
         for i in savedItems.indices {
             let item = savedItems[i]
             let key = RexTraktLocalMatch.normalize(item.title)
             let inWatchlist = watchlist.contains(key) ||
-                watchlist.contains(RexTraktLocalMatch.normalize(RexTraktLocalMatch.displayTitle(for: item.title)))
-            let hit = entries.first { e in
+                watchlist.contains(RexTraktLocalMatch.normalize(RexTraktLocalMatch.displayTitle(for: item.title))) ||
+                watchlist.contains { RexTraktLocalMatch.displayTitle(for: $0) == item.title }
+            let hit = candidates.first { e in
                 (item.tmdbID > 0 && e.tmdbID == item.tmdbID) ||
-                RexTraktLocalMatch.normalize(e.showTitle) == key
-            } ?? entries.first { e in
+                RexTraktLocalMatch.normalize(e.showTitle) == key ||
                 RexTraktLocalMatch.displayTitle(for: e.showTitle, tmdbID: e.tmdbID) == item.title
             }
             let next = watching.first { w in
                 (item.tmdbID > 0 && w.tmdbID == item.tmdbID) ||
-                RexTraktLocalMatch.normalize(w.title) == key
+                RexTraktLocalMatch.normalize(w.title) == key ||
+                RexTraktLocalMatch.displayTitle(for: w.title, tmdbID: w.tmdbID) == item.title
             }
             var airDate = ""
             var epLine = ""

@@ -1720,11 +1720,10 @@ struct MeCalendarSection: View {
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(RexPressStyle())
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-                if past || entry.local != nil { open(entry) }
-            }
-        )
+        // maximumDistance 限制手指移动范围，避免无限距离长按吞掉外层 ScrollView 的纵向滚动
+        .onLongPressGesture(minimumDuration: 0.5, maximumDistance: 10) {
+            if past || entry.local != nil || entry.saved != nil { open(entry) }
+        }
     }
 
     @ViewBuilder
@@ -1759,7 +1758,10 @@ struct MeCalendarSection: View {
     private func title(of entry: AgendaItem) -> String {
         if let local = entry.local { return local.title }
         if let saved = entry.saved { return saved.title }
-        return entry.trakt?.showTitle ?? ""
+        if let t = entry.trakt {
+            return RexTraktLocalMatch.displayTitle(for: t.showTitle, tmdbID: t.tmdbID)
+        }
+        return ""
     }
 
     private func subMeta(_ entry: AgendaItem) -> String {
@@ -1804,9 +1806,18 @@ struct MeCalendarSection: View {
                 year: saved.year > 0 ? "\(saved.year)" : "",
                 posterURL: saved.poster
             )))
-        } else if let t = entry.trakt,
-                  let local = RexTraktLocalMatch.item(for: t.showTitle, tmdbID: t.tmdbID) {
-            router.push(.detail(local.id))
+        } else if let t = entry.trakt {
+            if let local = RexTraktLocalMatch.item(for: t.showTitle, tmdbID: t.tmdbID) {
+                router.push(.detail(local.id))
+            } else {
+                router.push(.detailSeed(RexDetailSeed(
+                    id: "trakt:\(RexTraktLocalMatch.normalize(t.showTitle))",
+                    title: RexTraktLocalMatch.displayTitle(for: t.showTitle, tmdbID: t.tmdbID),
+                    posterURL: reminderStore.savedItems.first {
+                        $0.title == RexTraktLocalMatch.displayTitle(for: t.showTitle, tmdbID: t.tmdbID)
+                    }?.poster ?? ""
+                )))
+            }
         }
     }
 
@@ -1830,14 +1841,21 @@ struct MeCalendarSection: View {
             let keyTitle = RexTraktLocalMatch.normalize(saved.title)
             let hit = trakts.first { e in
                 (saved.tmdbID > 0 && e.tmdbID == saved.tmdbID) ||
-                RexTraktLocalMatch.normalize(e.showTitle) == keyTitle
+                RexTraktLocalMatch.normalize(e.showTitle) == keyTitle ||
+                RexTraktLocalMatch.displayTitle(for: e.showTitle, tmdbID: e.tmdbID) == saved.title
             }
             if let hit { matched.insert(hit.id) }
             out.append(AgendaItem(id: "s-\(saved.id)", local: local, trakt: hit, saved: saved))
         }
         for t in trakts where !matched.contains(t.id) {
             let local = RexTraktLocalMatch.item(for: t.showTitle, tmdbID: t.tmdbID)
-            out.append(AgendaItem(id: "t-\(t.id)", local: local, trakt: t))
+            let localized = RexTraktLocalMatch.displayTitle(for: t.showTitle, tmdbID: t.tmdbID)
+            let saved = reminderStore.savedItems.first {
+                $0.title == localized ||
+                RexTraktLocalMatch.normalize($0.title) == RexTraktLocalMatch.normalize(t.showTitle) ||
+                ($0.tmdbID > 0 && $0.tmdbID == t.tmdbID)
+            }
+            out.append(AgendaItem(id: "t-\(t.id)", local: local, trakt: t, saved: saved))
         }
         return out
     }
@@ -1971,7 +1989,8 @@ struct MeCalendarOverviewSheet: View {
             where (saved.nextAirDate == key || saved.weekday == weekday) && seen.insert(saved.id).inserted {
             let hit = trakts.first { e in
                 (saved.tmdbID > 0 && e.tmdbID == saved.tmdbID) ||
-                RexTraktLocalMatch.normalize(e.showTitle) == RexTraktLocalMatch.normalize(saved.title)
+                RexTraktLocalMatch.normalize(e.showTitle) == RexTraktLocalMatch.normalize(saved.title) ||
+                RexTraktLocalMatch.displayTitle(for: e.showTitle, tmdbID: e.tmdbID) == saved.title
             }
             out.append(JoinedShow(
                 id: saved.id, title: saved.title, poster: saved.poster,
@@ -1980,12 +1999,20 @@ struct MeCalendarOverviewSheet: View {
         }
         for entry in trakts {
             let item = RexTraktLocalMatch.item(for: entry.showTitle, tmdbID: entry.tmdbID)
-            let id = item?.id ?? "trakt-\(entry.id)"
+            let localized = RexTraktLocalMatch.displayTitle(for: entry.showTitle, tmdbID: entry.tmdbID)
+            let saved = reminderStore.savedItems.first {
+                $0.title == localized ||
+                RexTraktLocalMatch.normalize($0.title) == RexTraktLocalMatch.normalize(entry.showTitle) ||
+                ($0.tmdbID > 0 && $0.tmdbID == entry.tmdbID)
+            }
+            let id = item?.id ?? saved?.id ?? "trakt-\(entry.id)"
             guard seen.insert(id).inserted else { continue }
             out.append(JoinedShow(
-                id: id, title: item?.title ?? entry.showTitle,
-                poster: item?.posterURL ?? "",
-                subtitle: entry.episodeLine, isLocal: item != nil
+                id: id,
+                title: item?.title ?? localized,
+                poster: item?.posterURL ?? saved?.poster ?? "",
+                subtitle: entry.episodeLine,
+                isLocal: item != nil
             ))
         }
         return out
