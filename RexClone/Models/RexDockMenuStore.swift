@@ -434,6 +434,15 @@ struct RexCalendarSavedItem: Codable, Hashable, Identifiable {
         return "\(parts[1])/\(parts[2])"
     }
 
+    init(id: String, title: String, poster: String = "", subtitle: String = "", year: Int = 0, tmdbID: Int = 0) {
+        self.id = id
+        self.title = title
+        self.poster = poster
+        self.subtitle = subtitle
+        self.year = year
+        self.tmdbID = tmdbID
+    }
+
     /// 兼容 v3.36 及更早的旧记录：新增字段缺失时回退默认值，避免整条中文标题与海报丢失
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

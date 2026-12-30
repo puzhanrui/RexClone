@@ -456,49 +456,45 @@ struct MeView: View {
     }
 
     private var footer: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Button {
-                    showEnvSheet = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "square.stack.3d.up.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.7))
-                        Text(envStore.active.name)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.82))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(.white.opacity(0.4))
-                    }
+        HStack(spacing: 8) {
+            Button {
+                showEnvSheet = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "square.stack.3d.up.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.7))
+                    Text(envStore.active.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.82))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(.white.opacity(0.4))
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+                .background(Capsule().fill(Color.white.opacity(0.06)))
+                .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            footerLink("下载") { router.push(.downloads) }
+            footerLink("统计") { router.push(.stats) }
+
+            Spacer(minLength: 0)
+
+            Button {
+                showManageSheet = true
+            } label: {
+                Text("模块管理")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.62))
                     .padding(.horizontal, 12)
                     .frame(height: 34)
                     .background(Capsule().fill(Color.white.opacity(0.06)))
-                    .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-
-                Spacer(minLength: 0)
-
-                Button {
-                    showManageSheet = true
-                } label: {
-                    Text("模块管理")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.62))
-                        .padding(.horizontal, 12)
-                        .frame(height: 34)
-                        .background(Capsule().fill(Color.white.opacity(0.06)))
-                }
-                .buttonStyle(.plain)
             }
-
-            HStack(spacing: 18) {
-                footerLink("下载") { router.push(.downloads) }
-                footerLink("统计") { router.push(.stats) }
-            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -507,6 +503,7 @@ struct MeView: View {
             Text(title)
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundColor(.white.opacity(0.38))
+                .padding(.horizontal, 3)
         }
         .buttonStyle(.plain)
     }
