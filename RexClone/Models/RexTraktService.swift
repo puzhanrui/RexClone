@@ -308,13 +308,18 @@ final class RexTraktService: ObservableObject {
             defaults.set(lastSyncedAt, forKey: Keys.lastSynced)
             if let data = try? JSONEncoder().encode(cal) { defaults.set(data, forKey: Keys.entries) }
             // 在追列表单独容错，失败不影响排播日历
+            var watchingShows: [RexTraktWatchingShow] = []
             do {
                 let shows = try await fetchWatching(access: access)
+                watchingShows = shows
                 watching = shows
                 if let data = try? JSONEncoder().encode(shows) { defaults.set(data, forKey: Keys.watching) }
             } catch {
                 print("[Trakt] up_next sync failed: \(error)")
             }
+            // 双向对齐：把 Trakt 排播和 watchlist 状态回填到「加入追剧日历」的影片
+            let watchlist = await fetchWatchlistTitles()
+            RexCalendarReminderStore.shared.applyTraktSync(entries: cal, watching: watchingShows, watchlist: watchlist)
             lastError = nil
         } catch {
             lastError = error.localizedDescription
@@ -352,6 +357,57 @@ final class RexTraktService: ObservableObject {
         let today = Calendar.current.startOfDay(for: Date())
         let end = Calendar.current.date(byAdding: .day, value: days, to: today) ?? today
         return entries.filter { $0.airDate >= today && $0.airDate < end }
+    }
+
+    // MARK: - 追剧日历双向同步（Trakt Watchlist）
+
+    /// 把本地「加入追剧日历」的影片写入 Trakt Watchlist；失败不影响本地记录
+    @discardableResult
+    func syncWatchlistAdd(title: String, year: Int = 0, tmdbID: Int = 0) async -> Bool {
+        await postWatchlist(path: "/sync/watchlist", title: title, year: year, tmdbID: tmdbID)
+    }
+
+    /// 从 Trakt Watchlist 移出
+    @discardableResult
+    func syncWatchlistRemove(title: String, year: Int = 0, tmdbID: Int = 0) async -> Bool {
+        await postWatchlist(path: "/sync/watchlist/remove", title: title, year: year, tmdbID: tmdbID)
+    }
+
+    private func postWatchlist(path: String, title: String, year: Int, tmdbID: Int) async -> Bool {
+        guard isConnected, let access = try? await ensureValidToken() else { return false }
+        var show: [String: Any] = [:]
+        if tmdbID > 0 {
+            show["ids"] = ["tmdb": tmdbID]
+        }
+        if !title.isEmpty {
+            show["title"] = title
+            if year > 0 { show["year"] = year }
+        }
+        guard !show.isEmpty else { return false }
+        do {
+            let (data, response) = try await send(method: "POST", path: path, body: ["shows": [show]], auth: true, access: access)
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            print("[Trakt] watchlist sync failed: \(error)")
+            return false
+        }
+    }
+
+    /// 拉取 Trakt Watchlist 标题，用于校验哪些剧已经同步到 Trakt
+    @discardableResult
+    func fetchWatchlistTitles() async -> Set<String> {
+        guard isConnected, let access = try? await ensureValidToken() else { return [] }
+        guard let (data, response) = try? await send(method: "GET", path: "/sync/watchlist?extended=full", body: nil, auth: true, access: access),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        var out: Set<String> = []
+        for item in list {
+            guard let show = item["show"] as? [String: Any] else { continue }
+            if let title = show["title"] as? String {
+                out.insert(RexTraktLocalMatch.normalize(title))
+            }
+        }
+        return out
     }
 
     // MARK: - 私有请求

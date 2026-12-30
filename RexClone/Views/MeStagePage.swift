@@ -1377,11 +1377,13 @@ struct MeCalendarSection: View {
     @ObservedObject private var historyStore = RexWatchHistoryStore.shared
     @ObservedObject private var reminderStore = RexCalendarReminderStore.shared
     @State private var showOverview = false
+    @State private var editingSchedule: RexCalendarSavedItem? = nil
 
     private struct AgendaItem: Identifiable {
         let id: String
         let local: MediaItem?
         let trakt: RexTraktCalendarEntry?
+        var saved: RexCalendarSavedItem? = nil
     }
 
     private static let dayKeyFormatter: DateFormatter = {
@@ -1472,6 +1474,11 @@ struct MeCalendarSection: View {
         .sheet(isPresented: $showOverview) {
             MeCalendarOverviewSheet()
         }
+        .sheet(item: $editingSchedule) { item in
+            MeScheduleEditorSheet(item: item) { weekday, time in
+                reminderStore.updateSchedule(id: item.id, weekday: weekday, time: time)
+            }
+        }
     }
 
     /// 详情页「加入追剧日历」的影片同步显示在这里，不依赖排播日期或本地目录
@@ -1507,12 +1514,22 @@ struct MeCalendarSection: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.white)
                             .lineLimit(1)
-                        Text(saved.subtitle.isEmpty ? "已加入追剧日历" : saved.subtitle)
+                        Text(saved.scheduleLine)
                             .font(.system(size: 10.5, weight: .regular))
                             .foregroundColor(.white.opacity(0.45))
                             .lineLimit(1)
                     }
                     Spacer()
+                    Button {
+                        editingSchedule = saved
+                    } label: {
+                        Image(systemName: "clock")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.55))
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
                     Button {
                         reminderStore.remove(saved.id)
                     } label: {
@@ -1614,7 +1631,7 @@ struct MeCalendarSection: View {
             Text("暂无排播数据")
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundColor(.white.opacity(0.8))
-            Text("连接 Trakt 或等待本地目录更新")
+            Text("在影片详情页加入追剧日历，或连接 Trakt 同步")
                 .font(.system(size: 11.5, weight: .regular))
                 .foregroundColor(.white.opacity(0.45))
         }
@@ -1714,6 +1731,8 @@ struct MeCalendarSection: View {
     private func agendaArt(_ entry: AgendaItem) -> some View {
         if let local = entry.local {
             RexMediaCover(item: local)
+        } else if let saved = entry.saved, !saved.poster.isEmpty {
+            RexRemoteImage(urlString: saved.poster)
         } else if let t = entry.trakt,
                   let local = RexTraktLocalMatch.item(for: t.showTitle, tmdbID: t.tmdbID) {
             RexMediaCover(item: local)
@@ -1739,6 +1758,7 @@ struct MeCalendarSection: View {
 
     private func title(of entry: AgendaItem) -> String {
         if let local = entry.local { return local.title }
+        if let saved = entry.saved { return saved.title }
         return entry.trakt?.showTitle ?? ""
     }
 
@@ -1747,6 +1767,9 @@ struct MeCalendarSection: View {
             let line = local.genreLine
             if !line.isEmpty { return line }
             return local.isSeries ? "剧集" : "电影"
+        }
+        if let saved = entry.saved {
+            return saved.year > 0 ? "剧集 · \(saved.year)" : "追剧日历"
         }
         if let year = entry.trakt?.showYear, year > 0 { return "剧集 · \(year)" }
         return "剧集"
@@ -1762,6 +1785,9 @@ struct MeCalendarSection: View {
             }
             return placeholder ? String(format: "S%02dE%02d", t.season, t.number) : t.episodeLine
         }
+        if let saved = entry.saved {
+            return saved.nextEpisodeLine.isEmpty ? "已加入追剧日历" : saved.nextEpisodeLine
+        }
         if let local = entry.local {
             return local.isSeries ? "共 \(local.episodeCount) 集" : "正片"
         }
@@ -1771,6 +1797,13 @@ struct MeCalendarSection: View {
     private func open(_ entry: AgendaItem) {
         if let local = entry.local {
             router.push(.detail(local.id))
+        } else if let saved = entry.saved {
+            router.push(.detailSeed(RexDetailSeed(
+                id: saved.id,
+                title: saved.title,
+                year: saved.year > 0 ? "\(saved.year)" : "",
+                posterURL: saved.poster
+            )))
         } else if let t = entry.trakt,
                   let local = RexTraktLocalMatch.item(for: t.showTitle, tmdbID: t.tmdbID) {
             router.push(.detail(local.id))
@@ -1781,20 +1814,30 @@ struct MeCalendarSection: View {
 
     private func items(on date: Date) -> [AgendaItem] {
         let key = Self.dayKeyFormatter.string(from: date)
-        let locals = RexCatalog.all.filter { $0.dateLine == key }
+        let weekday = Calendar.current.component(.weekday, from: date)
         let trakts = trakt.entries(on: date)
         var out: [AgendaItem] = []
         var matched = Set<String>()
-        for local in locals {
-            if let hit = trakts.first(where: { RexTraktLocalMatch.item(for: $0.showTitle, tmdbID: $0.tmdbID)?.id == local.id }) {
-                matched.insert(hit.id)
-                out.append(AgendaItem(id: "l-\(local.id)", local: local, trakt: hit))
-            } else {
-                out.append(AgendaItem(id: "l-\(local.id)", local: local, trakt: nil))
+        // 只显示「已加入追剧日历」的本地剧，以及 Trakt 账号同步过来的排播
+        for local in reminderStore.items where local.dateLine == key {
+            let hit = trakts.first(where: { RexTraktLocalMatch.item(for: $0.showTitle, tmdbID: $0.tmdbID)?.id == local.id })
+            if let hit { matched.insert(hit.id) }
+            out.append(AgendaItem(id: "l-\(local.id)", local: local, trakt: hit))
+        }
+        for saved in reminderStore.savedItems
+            where saved.nextAirDate == key || saved.weekday == weekday {
+            let local = RexCatalog.all.first { $0.id == saved.id }
+            let keyTitle = RexTraktLocalMatch.normalize(saved.title)
+            let hit = trakts.first { e in
+                (saved.tmdbID > 0 && e.tmdbID == saved.tmdbID) ||
+                RexTraktLocalMatch.normalize(e.showTitle) == keyTitle
             }
+            if let hit { matched.insert(hit.id) }
+            out.append(AgendaItem(id: "s-\(saved.id)", local: local, trakt: hit, saved: saved))
         }
         for t in trakts where !matched.contains(t.id) {
-            out.append(AgendaItem(id: "t-\(t.id)", local: RexTraktLocalMatch.item(for: t.showTitle, tmdbID: t.tmdbID), trakt: t))
+            let local = RexTraktLocalMatch.item(for: t.showTitle, tmdbID: t.tmdbID)
+            out.append(AgendaItem(id: "t-\(t.id)", local: local, trakt: t))
         }
         return out
     }
@@ -1833,6 +1876,7 @@ struct MeCalendarOverviewSheet: View {
 
     @State private var monthOffset = 0
     @State private var selectedDay = Calendar.current.startOfDay(for: Date())
+    @State private var editingSchedule: RexCalendarSavedItem? = nil
 
     private struct MonthCell: Identifiable {
         let id: Int
@@ -1899,37 +1943,50 @@ struct MeCalendarOverviewSheet: View {
                 id: saved.id,
                 title: saved.title,
                 poster: saved.poster,
-                subtitle: saved.subtitle.isEmpty ? "已加入追剧日历" : saved.subtitle,
+                subtitle: saved.scheduleLine,
                 isLocal: false
             ))
         }
         return out
     }
 
+    /// 绿点只对应「已加入追剧日历」的更新日与 Trakt 同步排播，不再把内置目录全部排播算进来
     private func hasUpdate(on date: Date) -> Bool {
-        let key = Self.dayKeyFormatter.string(from: date)
-        if RexCatalog.all.contains(where: { $0.dateLine == key }) { return true }
-        return !trakt.entries(on: date).isEmpty
+        !reminderStore.scheduledIDs(on: date).isEmpty || !trakt.entries(on: date).isEmpty
     }
 
     private var selectedDayShows: [JoinedShow] {
         let key = Self.dayKeyFormatter.string(from: selectedDay)
+        let weekday = Calendar.current.component(.weekday, from: selectedDay)
+        let trakts = trakt.entries(on: selectedDay)
         var out: [JoinedShow] = []
         var seen = Set<String>()
-        for item in RexCatalog.all where item.dateLine == key && seen.insert(item.id).inserted {
+        for item in reminderStore.items where item.dateLine == key && seen.insert(item.id).inserted {
             out.append(JoinedShow(
                 id: item.id, title: item.title, poster: item.posterURL,
                 subtitle: item.genreLine, isLocal: true
             ))
         }
-        for entry in trakt.entries(on: selectedDay) {
-            if let item = RexTraktLocalMatch.item(for: entry.showTitle, tmdbID: entry.tmdbID),
-               seen.insert(item.id).inserted {
-                out.append(JoinedShow(
-                    id: item.id, title: item.title, poster: item.posterURL,
-                    subtitle: entry.episodeLine, isLocal: true
-                ))
+        for saved in reminderStore.savedItems
+            where (saved.nextAirDate == key || saved.weekday == weekday) && seen.insert(saved.id).inserted {
+            let hit = trakts.first { e in
+                (saved.tmdbID > 0 && e.tmdbID == saved.tmdbID) ||
+                RexTraktLocalMatch.normalize(e.showTitle) == RexTraktLocalMatch.normalize(saved.title)
             }
+            out.append(JoinedShow(
+                id: saved.id, title: saved.title, poster: saved.poster,
+                subtitle: hit?.episodeLine ?? saved.scheduleLine, isLocal: false
+            ))
+        }
+        for entry in trakts {
+            let item = RexTraktLocalMatch.item(for: entry.showTitle, tmdbID: entry.tmdbID)
+            let id = item?.id ?? "trakt-\(entry.id)"
+            guard seen.insert(id).inserted else { continue }
+            out.append(JoinedShow(
+                id: id, title: item?.title ?? entry.showTitle,
+                poster: item?.posterURL ?? "",
+                subtitle: entry.episodeLine, isLocal: item != nil
+            ))
         }
         return out
     }
@@ -1963,6 +2020,11 @@ struct MeCalendarOverviewSheet: View {
             .buttonStyle(.plain)
             .padding(.trailing, 18)
             .padding(.top, 16)
+        }
+        .sheet(item: $editingSchedule) { item in
+            MeScheduleEditorSheet(item: item) { weekday, time in
+                reminderStore.updateSchedule(id: item.id, weekday: weekday, time: time)
+            }
         }
     }
 
@@ -2096,7 +2158,27 @@ struct MeCalendarOverviewSheet: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(Color(hex: 0xE6DCFF).opacity(0.85))
                 Spacer()
+                Button {
+                    if trakt.isConnected {
+                        Task { await trakt.refreshAll() }
+                    } else {
+                        dismiss()
+                        router.push(.traktSettings)
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text(trakt.isConnected ? "同步 Trakt" : "连接 Trakt")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .foregroundColor(Color(hex: 0xC9B8FF).opacity(0.85))
+                }
+                .buttonStyle(.plain)
             }
+            Text("绿点 = 已加入剧的更新日与 Trakt 同步排播")
+                .font(.system(size: 10.5, weight: .regular))
+                .foregroundColor(.white.opacity(0.36))
             if joinedShows.isEmpty {
                 Text("还没有加入追剧日历的剧，在影片详情页点日历图标即可加入")
                     .font(.system(size: 12, weight: .regular))
@@ -2145,6 +2227,21 @@ struct MeCalendarOverviewSheet: View {
             }
             .buttonStyle(.plain)
 
+            if showRemove && !show.isLocal {
+                Button {
+                    if let saved = reminderStore.savedItems.first(where: { $0.id == show.id }) {
+                        editingSchedule = saved
+                    }
+                } label: {
+                    Image(systemName: "clock")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.55))
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+            }
+
             if showRemove {
                 Button {
                     reminderStore.remove(show.id)
@@ -2173,6 +2270,117 @@ struct MeCalendarOverviewSheet: View {
             )))
         }
         dismiss()
+    }
+}
+
+// MARK: - 手动补充每周更新时间
+
+/// Trakt 对部分国产动画没有排播数据时，可手动指定每周更新日与时间，日历会自动每周打点
+struct MeScheduleEditorSheet: View {
+    let item: RexCalendarSavedItem
+    let onSave: (Int, String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var weekday: Int
+    @State private var time: Date
+
+    private static let weekdayNames = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+
+    init(item: RexCalendarSavedItem, onSave: @escaping (Int, String) -> Void) {
+        self.item = item
+        self.onSave = onSave
+        let parts = item.updateTime.split(separator: ":").compactMap { Int($0) }
+        var comps = DateComponents()
+        comps.hour = parts.count >= 2 ? parts[0] : 12
+        comps.minute = parts.count >= 2 ? parts[1] : 0
+        let fallback = Calendar.current.date(from: comps) ?? Date()
+        _weekday = State(initialValue: item.weekday)
+        _time = State(initialValue: fallback)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("设置更新时间")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.white.opacity(0.7))
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.white.opacity(0.1)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text(item.title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.white.opacity(0.6))
+
+            Text("Trakt 暂无这部剧的排播时间，可手动设置每周更新，日历会按周自动标出。")
+                .font(.system(size: 11, weight: .regular))
+                .foregroundColor(.white.opacity(0.45))
+
+            HStack(spacing: 5) {
+                ForEach(1...7, id: \.self) { w in
+                    Button {
+                        weekday = w
+                    } label: {
+                        Text(Self.weekdayNames[w % 7])
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(weekday == w ? .white : .white.opacity(0.55))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 32)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(weekday == w ? Color(hex: 0x7A5CF0) : Color.white.opacity(0.08))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            DatePicker("更新时间", selection: $time, displayedComponents: .hourAndMinute)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.white)
+                .colorScheme(.dark)
+                .labelsHidden()
+
+            HStack(spacing: 10) {
+                if item.weekday > 0 {
+                    Button {
+                        onSave(0, "")
+                        dismiss()
+                    } label: {
+                        Text("清除设置")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.white.opacity(0.55))
+                            .frame(height: 38)
+                            .padding(.horizontal, 14)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+                Button {
+                    let cal = Calendar.current
+                    let text = String(format: "%02d:%02d", cal.component(.hour, from: time), cal.component(.minute, from: time))
+                    onSave(weekday, text)
+                    dismiss()
+                } label: {
+                    Text("保存")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(height: 38)
+                        .padding(.horizontal, 22)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(hex: 0x7A5CF0)))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(18)
+        .background(RexPageBackground())
     }
 }
 

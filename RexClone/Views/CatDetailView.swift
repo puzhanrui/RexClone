@@ -459,7 +459,8 @@ struct CatDetailView: View {
             id: calendarEntryID,
             title: current.title,
             poster: poster,
-            subtitle: current.sourceName.isEmpty ? "已加入追剧日历" : "猫源 · \(current.sourceName)"
+            subtitle: current.sourceName.isEmpty ? "已加入追剧日历" : "猫源 · \(current.sourceName)",
+            year: Int(current.year.prefix(4)) ?? 0
         )
         showToast(on ? "已加入追剧日历" : "已移出追剧日历")
     }

@@ -838,7 +838,9 @@ struct DetailView: View {
             id: calendarEntryID,
             title: item.title,
             poster: cover,
-            subtitle: item.genreLine.isEmpty ? "已加入追剧日历" : item.genreLine
+            subtitle: item.genreLine.isEmpty ? "已加入追剧日历" : item.genreLine,
+            year: item.year,
+            tmdbID: item.tmdbID
         )
         showToast(on ? "已加入追剧日历" : "已移出追剧日历")
     }
