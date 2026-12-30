@@ -554,8 +554,8 @@ struct MeStageItem: Identifiable {
     let title: String
 }
 
-/// 参考视频的顶部舞台：多张海报与一把金剑固定在同一个 3D 圆环上，
-/// 绕垂直 Y 轴匀速连续旋转（近大远小、侧向透视压缩、深度遮挡），不是静态倾斜贴卡。
+/// 参考视频的顶部舞台：多张海报固定在同一个 3D 圆环上，绕垂直 Y 轴匀速连续旋转
+///（近大远小、侧向透视压缩、深度遮挡），不是静态倾斜贴卡。
 /// 性能：24fps、后台/被 push 页覆盖时暂停；海报提前解码成 UIImage，每帧只做几何变换，
 /// 不使用实时 blur 阴影，避免每帧离屏渲染拖垮页面。
 struct MeStageView: View {
@@ -635,10 +635,6 @@ struct MeStageView: View {
                 endRadius: 150
             )
 
-            // 金剑位于两张海报的槽位之间（偏移半槽），随 3D 旋转正面/侧面交替
-            rotatingSword(angle: angle + 150)
-                .zIndex(2.6)
-
             ForEach(Array(ring.enumerated()), id: \.element.id) { index, item in
                 rotatingCard(item, index: index, angle: angle)
             }
@@ -673,17 +669,6 @@ struct MeStageView: View {
             .zIndex(z)
     }
 
-    private func rotatingSword(angle: Double) -> some View {
-        let rad = angle * .pi / 180
-        let depth = cos(rad)
-        // 正面朝观察者时剑身最宽最亮，侧转时收成一条金线
-        let shine = 0.35 + 0.65 * abs(depth)
-        return MeStageSwordView(shine: shine)
-            .frame(width: 44, height: 190)
-            .rotation3DEffect(.degrees(angle.truncatingRemainder(dividingBy: 360)), axis: (x: 0, y: 1, z: 0), perspective: 0.38)
-            .rotationEffect(.degrees(17))
-            .opacity(depth > -0.35 ? shine : 0)
-    }
 }
 
 /// 舞台中的单张海报卡：只接收已解码 UIImage，每帧不触发远程加载与实时阴影
@@ -720,67 +705,6 @@ private struct MeStageCardView: View {
     }
 }
 
-/// 3D 舞台中央的斜立金剑：正面可见剑脊与剑格，侧转时收为细金线
-private struct MeStageSwordView: View {
-    let shine: Double
-
-    var body: some View {
-        ZStack {
-            // 无模糊光晕：一条低透明度的加宽剑身，随闪亮程度变化
-            Capsule()
-                .fill(Color(hex: 0xFFB85C).opacity(0.16 * shine))
-                .frame(width: 20, height: 142)
-                .offset(x: -1, y: 68)
-            // 剑身
-            Path { p in
-                p.move(to: CGPoint(x: 22, y: 6))
-                p.addLine(to: CGPoint(x: 26, y: 24))
-                p.addLine(to: CGPoint(x: 25, y: 138))
-                p.addLine(to: CGPoint(x: 22, y: 146))
-                p.addLine(to: CGPoint(x: 19, y: 138))
-                p.addLine(to: CGPoint(x: 18, y: 24))
-                p.closeSubpath()
-            }
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color(hex: 0xFFE7AE).opacity(shine),
-                        Color(hex: 0xC88A44).opacity(shine),
-                        Color(hex: 0x6B3F24).opacity(shine)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
-            // 剑脊高光
-            Rectangle()
-                .fill(Color(hex: 0xFFF3D0).opacity(0.75 * shine))
-                .frame(width: 1, height: 118)
-                .offset(x: 22.5, y: 78)
-            // 剑格
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color(hex: 0xFFD98C).opacity(shine), Color(hex: 0x9B622E).opacity(shine)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .frame(width: 30, height: 5)
-                .offset(y: 144)
-            // 剑柄
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                .fill(Color(hex: 0x5C321F).opacity(shine))
-                .frame(width: 5.5, height: 26)
-                .offset(x: 22, y: 160)
-            Circle()
-                .fill(Color(hex: 0xF7C878).opacity(shine))
-                .frame(width: 7, height: 7)
-                .offset(x: 22, y: 175)
-        }
-    }
-}
-
 // MARK: - 胶囊分段（默认折叠 / 长按展开全部 / 左右滑动切换）
 
 struct MePillBar: View {
@@ -793,6 +717,8 @@ struct MePillBar: View {
     @State private var pressStart: Date?
     @State private var longPressHeld = false
     @State private var hoverIndex: Int?
+    /// 长按开始时的分段索引：滑动位移始终相对它计算，避免预览切换后基准漂移
+    @State private var baseIndex: Int = 0
 
     private var currentIndex: Int {
         MeSegment.allCases.firstIndex(of: segment) ?? 0
@@ -830,6 +756,7 @@ struct MePillBar: View {
                         pressStart = now
                         longPressHeld = false
                         hoverIndex = nil
+                        baseIndex = currentIndex
                     }
                     let elapsed = now.timeIntervalSince(pressStart ?? now)
                     let dx = value.translation.width
@@ -848,13 +775,19 @@ struct MePillBar: View {
                     }
 
                     if longPressHeld {
-                        // 按住不松左右滑：高亮项随手指移动，松手才确认
+                        // 按住不松左右滑：高亮项随手指移动，下方内容实时跟着切换，松手才最终确认
                         let step: CGFloat = 44
                         let offset = Int((dx / step).rounded())
-                        let idx = min(max(currentIndex + offset, 0), MeSegment.allCases.count - 1)
+                        let idx = min(max(baseIndex + offset, 0), MeSegment.allCases.count - 1)
                         if idx != hoverIndex {
                             hoverIndex = idx
                             UISelectionFeedbackGenerator().selectionChanged()
+                            let target = MeSegment.allCases[idx]
+                            if target != segment {
+                                direction = idx >= baseIndex ? 1 : -1
+                                // 滑动预览直接切换，不加侧滑过渡，避免快速滑过时堆积动画
+                                segment = target
+                            }
                         }
                     } else if !expanded, abs(dx) > abs(dy), abs(dx) > 4 {
                         drag = dx
