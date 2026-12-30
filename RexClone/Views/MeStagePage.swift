@@ -584,13 +584,21 @@ final class MeStageMotion: NSObject, ObservableObject {
     private var lastSlot = 0
     private var burstElapsed: TimeInterval = -1
     private var burstSettled = false
+    private let slotFeedback = UISelectionFeedbackGenerator()
+    private var feedbackPrepared = false
 
     private let autoSpeed: Double = 16
-    private let maxDragSpeed: Double = 420
+    private let maxDragSpeed: Double = 360
     private let burstDuration: TimeInterval = 1.55
 
     deinit {
         link?.invalidate()
+    }
+
+    /// 拖动/惯性/烟花用 60fps 保持跟手，慢速自动转回落到 24fps 省电
+    private func setFrameRate(_ fps: Int) {
+        guard let link, link.preferredFramesPerSecond != fps else { return }
+        link.preferredFramesPerSecond = fps
     }
 
     func setActive(_ value: Bool) {
@@ -602,6 +610,8 @@ final class MeStageMotion: NSObject, ObservableObject {
             displayLink.add(to: .main, forMode: .common)
             link = displayLink
             lastStamp = 0
+            slotFeedback.prepare()
+            feedbackPrepared = true
         } else {
             link?.invalidate()
             link = nil
@@ -614,12 +624,14 @@ final class MeStageMotion: NSObject, ObservableObject {
             burst = 0
             burstFlash = 0
             burstProgress = 0
+            feedbackPrepared = false
         }
     }
 
     /// 触发一次烟花炸开；结束后自动聚拢回当前 3D 圆环继续旋转
     func triggerBurst() {
         guard active else { return }
+        setFrameRate(60)
         burstSeed += 1
         burstAnchorAngle = angle
         burstElapsed = 0
@@ -635,29 +647,37 @@ final class MeStageMotion: NSObject, ObservableObject {
 
     func beginDrag() {
         // 烟花炸开后同样允许按住旋转：炸开阵型会跟着角度一起转，松手后继续聚拢
+        setFrameRate(60)
         dragging = true
         velocity = 0
         lastSlot = Int((angle / 60).rounded())
+        if !feedbackPrepared {
+            slotFeedback.prepare()
+            feedbackPrepared = true
+        }
     }
 
-    /// 手指每横移 1pt 对应转动的度数；同时整组海报跟手位移，每转过一个槽位给一次轻震
+    /// 手指每横移 1pt 对应转动的度数；同时整组海报轻微跟手位移，每转过一个槽位给一次轻震
     func drag(by points: CGFloat) {
         guard dragging else { return }
         angle += Double(points) * 0.45
-        shiftX = min(max(shiftX + points * 0.22, -44), 44)
+        shiftX = min(max(shiftX + points * 0.12, -24), 24)
         let slot = Int((angle / 60).rounded())
         if slot != lastSlot {
             lastSlot = slot
-            UISelectionFeedbackGenerator().selectionChanged()
+            slotFeedback.selectionChanged()
         }
     }
 
     func endDrag(predictedPoints: CGFloat) {
         guard dragging else { return }
         dragging = false
-        let v = Double(predictedPoints) * 0.45 * 2.5
+        setFrameRate(60)
+        // 限制预测惯性，避免松手甩得太猛带来回摆感
+        let v = Double(predictedPoints) * 0.45 * 1.8
         velocity = min(max(v, -maxDragSpeed), maxDragSpeed)
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) {
+        // 无过冲回位，避免整组海报左右晃
+        withAnimation(.easeOut(duration: 0.22)) {
             shiftX = 0
         }
     }
@@ -719,9 +739,11 @@ final class MeStageMotion: NSObject, ObservableObject {
         if abs(velocity) > 1 {
             angle += velocity * dt
             velocity *= pow(0.06, dt)
+            setFrameRate(60)
         } else {
             velocity = 0
             angle += autoSpeed * dt
+            setFrameRate(24)
         }
     }
 }
@@ -755,7 +777,6 @@ struct MeStageView: View {
     var body: some View {
         ZStack {
             stageContent(angle: motion.angle, ring: ringItems)
-                .offset(x: motion.shiftX)
             if motion.isBursting {
                 MeFireworkSparks(
                     progress: motion.burstProgress,
@@ -764,6 +785,7 @@ struct MeStageView: View {
                 )
             }
         }
+        .offset(x: motion.shiftX)
         .frame(maxWidth: .infinity)
         .frame(height: 340)
         .clipped()
@@ -818,18 +840,58 @@ struct MeStageView: View {
         // 先同步命中内存缓存，首帧立刻有图；没命中的再逐个异步补齐
         for item in items {
             guard let raw = item.url?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { continue }
-            if let cached = RexRemoteImageCache.shared.image(for: raw, maxPixel: 240) {
-                loaded[raw] = cached
+            if let cached = RexRemoteImageCache.shared.image(for: raw, maxPixel: 360) {
+                loaded[raw] = composeCard(cached)
             } else {
                 missing.append(raw)
             }
         }
         if !loaded.isEmpty { images = loaded }
         for raw in missing {
-            if let img = await RexRemoteImageCache.shared.load(raw, maxPixel: 240) {
-                loaded[raw] = img
+            if let img = await RexRemoteImageCache.shared.load(raw, maxPixel: 360) {
+                loaded[raw] = composeCard(img)
                 images = loaded
             }
+        }
+    }
+
+    /// 把圆角、暗影、描边一次性画进位图，拖动时每帧只做 3D 变换，不再触发 clipShape 离屏合成
+    private func composeCard(_ source: UIImage) -> UIImage {
+        let cardSize = CGSize(width: 112, height: 168)
+        let shadowOffset: CGFloat = 7
+        let total = CGSize(width: cardSize.width, height: cardSize.height + shadowOffset)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: total, format: format)
+        let radius: CGFloat = 11
+        return renderer.image { _ in
+            let shadowRect = CGRect(x: 0, y: shadowOffset, width: cardSize.width, height: cardSize.height)
+            UIColor.black.withAlphaComponent(0.34).setFill()
+            UIBezierPath(roundedRect: shadowRect, cornerRadius: radius).fill()
+
+            let cardRect = CGRect(origin: .zero, size: cardSize)
+            UIBezierPath(roundedRect: cardRect, cornerRadius: radius).addClip()
+            if source.size.width > 0, source.size.height > 0 {
+                let scale = max(cardSize.width / source.size.width, cardSize.height / source.size.height)
+                let drawSize = CGSize(width: source.size.width * scale, height: source.size.height * scale)
+                let drawRect = CGRect(
+                    x: (cardSize.width - drawSize.width) / 2,
+                    y: (cardSize.height - drawSize.height) / 2,
+                    width: drawSize.width,
+                    height: drawSize.height
+                )
+                source.draw(in: drawRect)
+            } else {
+                UIColor(red: 0x24 / 255, green: 0x1B / 255, blue: 0x33 / 255, alpha: 1).setFill()
+                UIRectFill(cardRect)
+            }
+            UIColor.white.withAlphaComponent(0.14).setStroke()
+            let border = UIBezierPath(
+                roundedRect: cardRect.insetBy(dx: 0.4, dy: 0.4),
+                cornerRadius: radius - 0.4
+            )
+            border.lineWidth = 0.8
+            border.stroke()
         }
     }
 
@@ -885,10 +947,10 @@ struct MeStageView: View {
         let ringYaw = -side * 34              // 左右位置变化时卡片自身绕 Y 轴转向
         let ringScale = 0.76 + 0.28 * (depth + 1) / 2
         let frontness = (depth + 1) / 2
-        // 转到背面后平滑淡出，避免镜像文字突兀闪现
-        let ringOpacity = depth > -0.18
-            ? (0.62 + 0.38 * frontness)
-            : max(0, min(0.4, (depth + 0.58) / 0.40 * 0.4))
+        // 转到背面时连续平滑淡出，消除阈值处透明度跳变造成的「晃一下」
+        let backT = min(max((depth + 0.58) / 0.66, 0), 1)
+        let backFade = backT * backT * (3 - 2 * backT)
+        let ringOpacity = (0.62 + 0.38 * frontness) * backFade
 
         // 烟花炸开目标：六张参与旋转的海报左右对称放射弹开，带轻微上抛与翻滚；
         // 叠加起爆后的角度增量，炸开状态下再次按住也能整组跟手旋转
@@ -910,8 +972,8 @@ struct MeStageView: View {
         let scale = ringScale + (burstScale - ringScale) * burst
         // 炸开时不再继承圆环背面的淡出，六张海报全部可见，左右两侧都铺满
         let opacity = ringOpacity + (0.94 - ringOpacity) * burst
-        // 分档 zIndex：避免每帧连续变化触发 ZStack 重排
-        let z: Double = depth > 0.2 ? 3 : (depth > -0.4 ? 2 : 1)
+        // 连续深度排序，避免分档跳变时 ZStack 层级翻转闪烁
+        let z = 2 + Double(depth)
         let url = item.url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
         return MeStageCardView(image: images[url], artName: item.artName)
@@ -1033,37 +1095,32 @@ private struct MeFireworkSparks: View {
     }
 }
 
-/// 舞台中的单张海报卡：只接收已解码 UIImage，每帧不触发远程加载与实时阴影
+/// 舞台中的单张海报卡：image 已预合成圆角/暗影/描边，拖动时每帧零离屏合成
 private struct MeStageCardView: View {
     let image: UIImage?
     let artName: String?
 
     var body: some View {
         ZStack {
-            Color(hex: 0x241B33)
             if let image {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
+                    .frame(width: 112, height: 175)
+                    .offset(y: -3.5)
             } else if let art = artName, !art.isEmpty {
                 RexArt(name: art, contentMode: .fill)
+                    .frame(width: 112, height: 168)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             } else {
                 Image(systemName: "film")
                     .font(.system(size: 26, weight: .light))
                     .foregroundColor(.white.opacity(0.28))
+                    .frame(width: 112, height: 168)
+                    .background(Color(hex: 0x241B33))
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .background(
-            // 无模糊的廉价暗影层，替代每帧离屏渲染的 shadow
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color.black.opacity(0.34))
-                .offset(y: 7)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
-        )
     }
 }
 
