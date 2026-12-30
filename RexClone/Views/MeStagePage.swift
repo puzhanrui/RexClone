@@ -39,8 +39,9 @@ struct MeView: View {
                 VStack(spacing: 12) {
                     MeStageView(items: stageItems)
 
+                    // 胶囊位于屏幕约 45% 高度：舞台下方留白 + 胶囊 + 约 20pt 间距接列表
                     MePillBar(segment: $segment, expanded: $pillExpanded, direction: $segmentDirection)
-                        .padding(.top, -14)
+                        .padding(.top, 12)
 
                     content
                         .padding(.horizontal, 16)
@@ -567,7 +568,7 @@ struct MeStageView: View {
             stageContent(angle: angle)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 300)
+        .frame(height: 340)
         .clipped()
     }
 
@@ -612,7 +613,7 @@ struct MeStageView: View {
         let depth = cos(rad)                  // 1 = 离观察者最近，-1 = 最远
         let side = sin(rad)
         let x = side * 112
-        let y = depth * 8 - 2
+        let y = depth * 8 + 10
         let yaw = -side * 34                  // 左右位置变化时卡片自身绕 Y 轴转向
         let scale = 0.76 + 0.28 * (depth + 1) / 2
         let frontness = (depth + 1) / 2
@@ -623,7 +624,7 @@ struct MeStageView: View {
         let z = depth + 2
 
         return MeStageCardView(item: item)
-            .frame(width: 104, height: 156)
+            .frame(width: 112, height: 168)
             .rotation3DEffect(.degrees(yaw), axis: (x: 0, y: 1, z: 0), perspective: 0.42)
             .rotationEffect(.degrees(-17))
             .scaleEffect(scale)
@@ -771,6 +772,8 @@ struct MePillBar: View {
             .shadow(color: .black.opacity(0.3), radius: 10, x: 0, y: 6)
     }
 
+    /// 折叠态：只显示当前分段文字，没有右侧图标按钮。
+    /// 轻点胶囊本身 → 切到下一页（循环）；长按 → 弹出全部选项；左右滑 → 切相邻分段。
     private var collapsedBar: some View {
         HStack(spacing: 5) {
             if let prev = prevSegment {
@@ -785,7 +788,7 @@ struct MePillBar: View {
             }
 
             Text(segment.rawValue)
-                .font(.system(size: 13.5, weight: .semibold))
+                .font(.system(size: 12.5, weight: .semibold))
                 .foregroundColor(.white)
                 .lineLimit(1)
                 .fixedSize()
@@ -800,27 +803,19 @@ struct MePillBar: View {
                     .clipped()
                     .opacity(drag < -4 ? 1 : 0)
             }
-
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
-                    expanded = true
-                }
-            } label: {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundColor(.white.opacity(0.48))
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
         }
-        .padding(.vertical, 7)
-        .padding(.horizontal, 13)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 14)
         .background(pillBackground)
         .contentShape(Capsule())
+        .onTapGesture {
+            tapNext()
+        }
+        .onLongPressGesture(minimumDuration: 0.32, maximumDistance: 10) {
+            expandAll()
+        }
         .simultaneousGesture(
-            DragGesture(minimumDistance: 6)
+            DragGesture(minimumDistance: 12)
                 .onChanged { value in
                     if abs(value.translation.width) > abs(value.translation.height) {
                         drag = value.translation.width
@@ -834,12 +829,6 @@ struct MePillBar: View {
                     }
                 }
         )
-        .onLongPressGesture(minimumDuration: 0.32) {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
-                expanded = true
-            }
-        }
     }
 
     /// 展开态：视频中五个选项一行完整排开、居中胶囊，当前项浅色高亮；同样可左右滑切换
@@ -855,7 +844,7 @@ struct MePillBar: View {
                         .lineLimit(1)
                         .fixedSize()
                         .padding(.horizontal, 10)
-                        .frame(height: 28)
+                        .frame(height: 24)
                         .background(
                             Capsule()
                                 .fill(item == segment ? Color.white.opacity(0.14) : Color.clear)
@@ -864,17 +853,38 @@ struct MePillBar: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(4)
+        .padding(3)
         .background(pillBackground)
         .contentShape(Capsule())
         .simultaneousGesture(
             DragGesture(minimumDistance: 8)
                 .onEnded { value in
-                    if abs(value.translation.width) > abs(value.translation.height) {
-                        handleDragEnd(value.translation.width)
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    // 展开后可一次左右滑到目标选项（每约 44pt 一项）
+                    let steps = Int((value.translation.width / 44.0).rounded())
+                    let targetIndex = min(max(currentIndex + steps, 0), MeSegment.allCases.count - 1)
+                    let target = MeSegment.allCases[targetIndex]
+                    if target != segment {
+                        pick(target)
+                    } else {
+                        withAnimation(.easeOut(duration: 0.15)) { expanded = false }
                     }
                 }
         )
+    }
+
+    private func tapNext() {
+        let all = MeSegment.allCases
+        let next = all[(currentIndex + 1) % all.count]
+        pick(next)
+    }
+
+    private func expandAll() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
+            drag = 0
+            expanded = true
+        }
     }
 
     private func setDirection(to target: MeSegment) {
