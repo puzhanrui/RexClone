@@ -495,11 +495,9 @@ struct MeView: View {
                 .buttonStyle(.plain)
             }
 
-            HStack(spacing: 14) {
-                footerLink("订阅") { router.push(.subscriptions) }
+            HStack(spacing: 18) {
                 footerLink("下载") { router.push(.downloads) }
                 footerLink("统计") { router.push(.stats) }
-                footerLink("设置") { router.push(.modulesSettings) }
             }
         }
     }
