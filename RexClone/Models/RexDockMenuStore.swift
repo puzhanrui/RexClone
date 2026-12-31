@@ -551,8 +551,9 @@ final class RexCalendarReminderStore: ObservableObject {
             let removed = savedItems.first { $0.id == id }
             savedItems.removeAll { $0.id == id }
             persist()
+            let traktName = removed?.traktTitle ?? ""
             pushWatchlistRemove(
-                title: removed?.traktTitle.isEmpty == false ? removed!.traktTitle : (removed?.title ?? title),
+                title: traktName.isEmpty ? (removed?.title ?? title) : traktName,
                 year: removed?.year ?? year,
                 tmdbID: removed?.tmdbID ?? tmdbID
             )
@@ -659,8 +660,8 @@ final class RexCalendarReminderStore: ObservableObject {
             }
             let next = watching.first { w in
                 (cur.tmdbID > 0 && w.tmdbID == cur.tmdbID) ||
-                (!cur.traktTitle.isEmpty && RexTraktLocalMatch.isSameShow(w.title, cur.traktTitle, tmdbL: w.tmdbID, tmdbR: cur.tmdbID)) ||
-                RexTraktLocalMatch.isSameShow(w.title, cur.title, tmdbL: w.tmdbID, tmdbR: cur.tmdbID)
+                (!cur.traktTitle.isEmpty && RexTraktLocalMatch.isSameShow(w.title, cur.traktTitle, tmdbL: w.tmdbID ?? 0, tmdbR: cur.tmdbID)) ||
+                RexTraktLocalMatch.isSameShow(w.title, cur.title, tmdbL: w.tmdbID ?? 0, tmdbR: cur.tmdbID)
             }
             var airDate = ""
             var epLine = ""
