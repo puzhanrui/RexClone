@@ -126,17 +126,47 @@ final class RexTraktService: ObservableObject {
     @Published private(set) var lastSyncedAt: Date?
 
     private var token: Token? {
-        didSet {
-            if let token, let data = try? JSONEncoder().encode(token) {
-                defaults.set(data, forKey: Keys.token)
-            } else {
-                defaults.removeObject(forKey: Keys.token)
-            }
-            isConnected = token != nil
-        }
+        didSet { persistToken(token) }
     }
-    /// 并发刷新保护：Trakt 的 refresh_token 会轮换，多个页面同时刷新会让旧 refresh_token 失效导致掉登录
+
+    private func persistToken(_ value: Token?) {
+        if let value, let data = try? JSONEncoder().encode(value) {
+            defaults.set(data, forKey: Keys.token)
+        } else {
+            defaults.removeObject(forKey: Keys.token)
+        }
+        isConnected = value != nil
+    }
+
+    /// 兼容旧格式的 token 读取，避免历史版本字段名差异导致冷启动误判为未授权
+    private static func loadToken(from defaults: UserDefaults) -> Token? {
+        guard let data = defaults.data(forKey: Keys.token) else { return nil }
+        if let saved = try? JSONDecoder().decode(Token.self, from: data) { return saved }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let access = (json["accessToken"] as? String) ?? (json["access_token"] as? String),
+              let refresh = (json["refreshToken"] as? String) ?? (json["refresh_token"] as? String) else { return nil }
+        let expiresAt: Date
+        if let d = json["expiresAt"] as? Date {
+            expiresAt = d
+        } else if let n = json["expiresAt"] as? NSNumber {
+            expiresAt = Date(timeIntervalSinceReferenceDate: n.doubleValue)
+        } else if let s = json["expiresAt"] as? String, let t = Double(s) {
+            expiresAt = Date(timeIntervalSinceReferenceDate: t)
+        } else if let s = json["expires_at"] as? String, let t = Double(s) {
+            expiresAt = Date(timeIntervalSince1970: t)
+        } else {
+            expiresAt = Date().addingTimeInterval(3600)
+        }
+        let restored = Token(accessToken: access, refreshToken: refresh, expiresAt: expiresAt)
+        if let encoded = try? JSONEncoder().encode(restored) {
+            defaults.set(encoded, forKey: Keys.token)
+        }
+        return restored
+    }
+
+    /// 并发刷新保护：Trakt 的 refresh_token 单次使用，多个页面同时刷新会让旧 refresh_token 失效导致掉登录
     private var refreshTask: Task<String, Error>?
+    private var isRestoring = false
 
     var clientID: String {
         get { defaults.string(forKey: Keys.clientID) ?? "" }
@@ -172,9 +202,10 @@ final class RexTraktService: ObservableObject {
     private init() {
         // 清理旧版本可能残留的无效自定义 Client ID，避免覆盖内置应用
         defaults.removeObject(forKey: Keys.legacyClientID)
-        if let data = defaults.data(forKey: Keys.token),
-           let saved = try? JSONDecoder().decode(Token.self, from: data) {
+        if let saved = Self.loadToken(from: defaults) {
             token = saved
+            // Swift 在 init 中给存储属性赋值不会触发 didSet，必须显式恢复连接状态
+            isConnected = true
         }
         username = defaults.string(forKey: Keys.username)
         if let data = defaults.data(forKey: Keys.entries),
@@ -207,6 +238,21 @@ final class RexTraktService: ObservableObject {
         defaults.removeObject(forKey: Keys.watching)
         defaults.removeObject(forKey: Keys.watchlist)
         defaults.removeObject(forKey: Keys.lastSynced)
+    }
+
+    /// 冷启动 / 回到前台时恢复授权：access token 快过期先续期，过期数据再按需同步
+    func restoreOnLaunch() async {
+        guard isConnected, !isRestoring else { return }
+        isRestoring = true
+        defer { isRestoring = false }
+        do {
+            _ = try await ensureValidToken()
+        } catch {
+            lastError = error.localizedDescription
+            return
+        }
+        if let last = lastSyncedAt, Date().timeIntervalSince(last) < 600, !entries.isEmpty { return }
+        await refreshAll()
     }
 
     /// 第一步：申请设备码，自动打开授权页让用户在网页完成登录与授权
@@ -290,19 +336,36 @@ final class RexTraktService: ObservableObject {
         if let refreshTask { return try await refreshTask.value }
         let task = Task<String, Error> {
             guard let current = self.token else { throw TraktError.missingCredentials }
-            var body: [String: Any] = [
-                "refresh_token": current.refreshToken,
-                "client_id": self.effectiveClientID,
-                "grant_type": "refresh_token"
-            ]
-            if !self.clientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                body["client_secret"] = self.clientSecret
+            func refresh(clientID: String, clientSecret: String) async throws -> (Data, URLResponse) {
+                var body: [String: Any] = [
+                    "refresh_token": current.refreshToken,
+                    "client_id": clientID,
+                    "grant_type": "refresh_token"
+                ]
+                if !clientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    body["client_secret"] = clientSecret
+                }
+                return try await self.send(
+                    method: "POST", path: "/oauth/token", body: body, auth: false, host: self.authBaseURL
+                )
             }
-            let (data, response) = try await self.send(
-                method: "POST", path: "/oauth/token", body: body, auth: false, host: self.authBaseURL
+            var (data, response) = try await refresh(
+                clientID: self.effectiveClientID, clientSecret: self.clientSecret
             )
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let msg = self.errorMessage(data)
+            var status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            var msg = self.errorMessage(data)
+            // 自定义 Client ID 与授权时不匹配时，回退内置应用重试一次，避免误登出
+            if (status == 400 || status == 401),
+               msg.lowercased().contains("invalid_client"),
+               !self.clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                self.clientID = ""
+                self.clientSecret = ""
+                (data, response) = try await refresh(
+                    clientID: self.effectiveClientID, clientSecret: self.clientSecret
+                )
+                status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                msg = self.errorMessage(data)
+            }
             guard status == 200,
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let access = json["access_token"] as? String else {
@@ -311,6 +374,7 @@ final class RexTraktService: ObservableObject {
                 if status == 400 || status == 401,
                    lower.contains("invalid_grant") || lower.contains("invalid_client") {
                     self.disconnect()
+                    self.lastError = "Trakt 授权已失效，请重新登录连接一次"
                 }
                 throw TraktError.http(status, msg)
             }

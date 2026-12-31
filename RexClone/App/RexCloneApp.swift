@@ -17,13 +17,13 @@ struct RexCloneApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .task { @MainActor in
+                    await RexTraktService.shared.restoreOnLaunch()
+                }
                 .onChange(of: scenePhase) { phase in
                     guard phase == .active else { return }
                     Task { @MainActor in
-                        let trakt = RexTraktService.shared
-                        guard trakt.isConnected else { return }
-                        if let last = trakt.lastSyncedAt, Date().timeIntervalSince(last) < 600 { return }
-                        await trakt.refreshAll()
+                        await RexTraktService.shared.restoreOnLaunch()
                     }
                 }
         }
