@@ -629,6 +629,21 @@ final class RexCalendarReminderStore: ObservableObject {
         }
     }
 
+    /// 手动搜索后把本地影片绑定到选定的 Trakt 剧集，并写入 Trakt Watchlist
+    func bindTrakt(id: String, show: RexTraktWatchlistShow) {
+        guard let idx = savedItems.firstIndex(where: { $0.id == id }) else { return }
+        savedItems[idx].traktTitle = show.title
+        savedItems[idx].traktID = show.traktID ?? 0
+        if let tmdb = show.tmdbID, tmdb > 0 { savedItems[idx].tmdbID = tmdb }
+        savedItems[idx].traktSynced = true
+        persist()
+        Task { @MainActor in
+            let ok = await RexTraktService.shared.syncWatchlistAddByID(traktID: show.traktID ?? 0)
+            if !ok { self.markSynced(id, value: false) }
+            await RexTraktService.shared.refreshWatchlistAndCalendar()
+        }
+    }
+
     /// 手动补充某部剧的每周更新时间（Trakt 没有国产动画排播时仍能在日历里显示）
     func updateSchedule(id: String, weekday: Int, time: String) {
         guard let idx = savedItems.firstIndex(where: { $0.id == id }) else { return }

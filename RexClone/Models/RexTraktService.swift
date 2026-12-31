@@ -428,6 +428,24 @@ final class RexTraktService: ObservableObject {
         return await postWatchlist(path: "/sync/watchlist/remove", title: title, year: year, tmdbID: tmdbID)
     }
 
+    /// 手动搜索 Trakt 剧集：自动匹配不准时由用户自己挑选并绑定
+    func searchShows(query: String) async -> [RexTraktWatchlistShow] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isConnected, !trimmed.isEmpty, let access = try? await ensureValidToken(),
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return [] }
+        let path = "/search?query=\(encoded)&type=show&extended=full&limit=20"
+        guard let (data, response) = try? await send(method: "GET", path: path, body: nil, auth: true, access: access),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        return list.compactMap { watchlistShow(from: $0["show"] as? [String: Any] ?? [:], fallbackTitle: trimmed) }
+    }
+
+    /// 按 Trakt 真实剧集 ID 写入 Watchlist（手动搜索绑定用）
+    @discardableResult
+    func syncWatchlistAddByID(traktID: Int) async -> Bool {
+        await postWatchlistByID(path: "/sync/watchlist", traktID: traktID)
+    }
+
     /// 用 Trakt 搜索把任意片名（含中文、带「动漫 / 动画 / 年番」后缀）解析成 Trakt 上的真实剧集
     private func resolveShow(title: String, year: Int, tmdbID: Int) async -> RexTraktWatchlistShow? {
         guard isConnected, let access = try? await ensureValidToken() else { return nil }

@@ -1373,6 +1373,7 @@ struct MeCalendarSection: View {
     @ObservedObject private var reminderStore = RexCalendarReminderStore.shared
     @State private var showOverview = false
     @State private var editingSchedule: RexCalendarSavedItem? = nil
+    @State private var bindingItem: RexCalendarSavedItem? = nil
 
     private struct AgendaItem: Identifiable {
         let id: String
@@ -1474,6 +1475,11 @@ struct MeCalendarSection: View {
                 reminderStore.updateSchedule(id: item.id, weekday: weekday, time: time)
             }
         }
+        .sheet(item: $bindingItem) { item in
+            MeTraktSearchSheet(item: item) { show in
+                reminderStore.bindTrakt(id: item.id, show: show)
+            }
+        }
         .onAppear {
             // 即使 Trakt 暂未连接，也用本地缓存的 Watchlist 原名与排播把任意影片对齐
             reminderStore.applyTraktSync(
@@ -1525,6 +1531,18 @@ struct MeCalendarSection: View {
                             .lineLimit(1)
                     }
                     Spacer()
+                    if trakt.isConnected {
+                        Button {
+                            bindingItem = saved
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.65))
+                                .frame(width: 26, height: 26)
+                                .background(Circle().fill(Color.white.opacity(0.08)))
+                        }
+                        .buttonStyle(.plain)
+                    }
                     Button {
                         editingSchedule = saved
                     } label: {
@@ -1885,6 +1903,7 @@ struct MeCalendarOverviewSheet: View {
     @State private var monthOffset = 0
     @State private var selectedDay = Calendar.current.startOfDay(for: Date())
     @State private var editingSchedule: RexCalendarSavedItem? = nil
+    @State private var bindingItem: RexCalendarSavedItem? = nil
 
     private struct MonthCell: Identifiable {
         let id: Int
@@ -2008,6 +2027,11 @@ struct MeCalendarOverviewSheet: View {
         .sheet(item: $editingSchedule) { item in
             MeScheduleEditorSheet(item: item) { weekday, time in
                 reminderStore.updateSchedule(id: item.id, weekday: weekday, time: time)
+            }
+        }
+        .sheet(item: $bindingItem) { item in
+            MeTraktSearchSheet(item: item) { show in
+                reminderStore.bindTrakt(id: item.id, show: show)
             }
         }
         .onAppear {
@@ -2222,6 +2246,20 @@ struct MeCalendarOverviewSheet: View {
             .buttonStyle(.plain)
 
             if showRemove {
+                if trakt.isConnected {
+                    Button {
+                        if let saved = reminderStore.savedItems.first(where: { $0.id == show.id }) {
+                            bindingItem = saved
+                        }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.65))
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                }
                 Button {
                     if let saved = reminderStore.savedItems.first(where: { $0.id == show.id }) {
                         editingSchedule = saved
@@ -2375,6 +2413,124 @@ struct MeScheduleEditorSheet: View {
         }
         .padding(18)
         .background(RexPageBackground())
+    }
+}
+
+// MARK: - 手动搜索并绑定 Trakt 剧集
+
+/// 对应参考视频里的「在 Trakt 里手动搜索」：自动匹配不到时自己挑一部 Trakt 剧集绑定并同步
+struct MeTraktSearchSheet: View {
+    let item: RexCalendarSavedItem
+    let onSelect: (RexTraktWatchlistShow) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var trakt = RexTraktService.shared
+    @State private var query: String
+    @State private var results: [RexTraktWatchlistShow] = []
+    @State private var searching = false
+
+    init(item: RexCalendarSavedItem, onSelect: @escaping (RexTraktWatchlistShow) -> Void) {
+        self.item = item
+        self.onSelect = onSelect
+        _query = State(initialValue: item.traktTitle.isEmpty ? item.title : item.traktTitle)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("在 Trakt 里搜索")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.white.opacity(0.7))
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.white.opacity(0.1)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.45))
+                TextField("输入 Trakt 剧名", text: $query)
+                    .font(.system(size: 14))
+                    .foregroundColor(.white)
+                    .onSubmit { Task { await search() } }
+                Button {
+                    Task { await search() }
+                } label: {
+                    Text("搜索")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(hex: 0x7A5CF0)))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 44)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.07)))
+
+            Text("为「\(item.title)」选择对应的 Trakt 剧集，选定后立即同步到 Watchlist 并回填排播")
+                .font(.system(size: 11, weight: .regular))
+                .foregroundColor(.white.opacity(0.45))
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 8) {
+                    if searching {
+                        Text("正在搜索 Trakt…")
+                            .font(.system(size: 12))
+                            .foregroundColor(.white.opacity(0.5))
+                            .padding(.vertical, 20)
+                    } else if results.isEmpty {
+                        Text("没有找到匹配的剧集，换个关键词试试")
+                            .font(.system(size: 12))
+                            .foregroundColor(.white.opacity(0.5))
+                            .padding(.vertical, 20)
+                    } else {
+                        ForEach(results) { show in
+                            Button {
+                                onSelect(show)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(show.title)
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundColor(.white)
+                                            .lineLimit(1)
+                                        Text(show.year.map { "剧集 · \($0)" } ?? "剧集")
+                                            .font(.system(size: 10.5))
+                                            .foregroundColor(.white.opacity(0.45))
+                                    }
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.35))
+                                }
+                                .padding(12)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(hex: 0x241B33)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .background(RexPageBackground())
+        .task { await search() }
+    }
+
+    @MainActor
+    private func search() async {
+        searching = true
+        results = await trakt.searchShows(query: query)
+        searching = false
     }
 }
 
