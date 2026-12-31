@@ -1482,6 +1482,7 @@ struct MeCalendarSection: View {
                 watchlist: trakt.watchlist,
                 connected: trakt.isConnected
             )
+            reminderStore.syncUnsyncedToTrakt()
         }
     }
 
@@ -1518,7 +1519,7 @@ struct MeCalendarSection: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.white)
                             .lineLimit(1)
-                        Text(saved.scheduleLine)
+                        Text(saved.scheduleLine + (trakt.isConnected && !saved.traktSynced ? " · 待同步 Trakt" : ""))
                             .font(.system(size: 10.5, weight: .regular))
                             .foregroundColor(.white.opacity(0.45))
                             .lineLimit(1)
@@ -1936,11 +1937,12 @@ struct MeCalendarOverviewSheet: View {
     private var joinedShows: [JoinedShow] {
         reminderStore.savedItems.map { saved in
             let local = RexCatalog.all.first { $0.id == saved.id }
+            let unsynced = trakt.isConnected && !saved.traktSynced ? " · 待同步 Trakt" : ""
             return JoinedShow(
                 id: saved.id,
                 title: local?.title ?? saved.title,
                 poster: saved.poster.isEmpty ? (local?.posterURL ?? "") : saved.poster,
-                subtitle: saved.scheduleLine,
+                subtitle: saved.scheduleLine + unsynced,
                 isLocal: local != nil
             )
         }
@@ -2015,6 +2017,7 @@ struct MeCalendarOverviewSheet: View {
                 watchlist: trakt.watchlist,
                 connected: trakt.isConnected
             )
+            reminderStore.syncUnsyncedToTrakt()
         }
     }
 
@@ -2151,6 +2154,7 @@ struct MeCalendarOverviewSheet: View {
                 Button {
                     if trakt.isConnected {
                         Task { await trakt.refreshAll() }
+                        reminderStore.syncUnsyncedToTrakt()
                     } else {
                         dismiss()
                         router.push(.traktSettings)

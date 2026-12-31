@@ -402,21 +402,99 @@ final class RexTraktService: ObservableObject {
 
     // MARK: - 追剧日历双向同步（Trakt Watchlist）
 
-    /// 把本地「加入追剧日历」的影片写入 Trakt Watchlist；中文片名匹配不到时自动用原名重试
+    /// 把本地「加入追剧日历」的影片写入 Trakt Watchlist。
+    /// 先用 Trakt Search 解析出真实剧集 ID，再按 ID 写入，避免中文片名 /「动漫」等后缀导致匹配不到
     @discardableResult
     func syncWatchlistAdd(title: String, originalTitle: String = "", year: Int = 0, tmdbID: Int = 0) async -> Bool {
-        if await postWatchlist(path: "/sync/watchlist", title: title, year: year, tmdbID: tmdbID) { return true }
-        if !originalTitle.isEmpty, originalTitle != title,
-           await postWatchlist(path: "/sync/watchlist", title: originalTitle, year: year, tmdbID: tmdbID) {
+        if let show = await resolveShow(title: title, year: year, tmdbID: tmdbID),
+           await postWatchlistByID(path: "/sync/watchlist", traktID: show.traktID) {
             return true
         }
-        return false
+        if !originalTitle.isEmpty, originalTitle != title,
+           let show = await resolveShow(title: originalTitle, year: year, tmdbID: tmdbID),
+           await postWatchlistByID(path: "/sync/watchlist", traktID: show.traktID) {
+            return true
+        }
+        return await postWatchlist(path: "/sync/watchlist", title: title, year: year, tmdbID: tmdbID)
     }
 
-    /// 从 Trakt Watchlist 移出
+    /// 从 Trakt Watchlist 移出，同样先解析真实 ID
     @discardableResult
     func syncWatchlistRemove(title: String, year: Int = 0, tmdbID: Int = 0) async -> Bool {
-        await postWatchlist(path: "/sync/watchlist/remove", title: title, year: year, tmdbID: tmdbID)
+        if let show = await resolveShow(title: title, year: year, tmdbID: tmdbID),
+           await postWatchlistByID(path: "/sync/watchlist/remove", traktID: show.traktID) {
+            return true
+        }
+        return await postWatchlist(path: "/sync/watchlist/remove", title: title, year: year, tmdbID: tmdbID)
+    }
+
+    /// 用 Trakt 搜索把任意片名（含中文、带「动漫 / 动画 / 年番」后缀）解析成 Trakt 上的真实剧集
+    private func resolveShow(title: String, year: Int, tmdbID: Int) async -> RexTraktWatchlistShow? {
+        guard isConnected, let access = try? await ensureValidToken() else { return nil }
+        if tmdbID > 0,
+           let (data, response) = try? await send(
+               method: "GET", path: "/search/tmdb/\(tmdbID)?type=show", body: nil, auth: true, access: access
+           ),
+           (response as? HTTPURLResponse)?.statusCode == 200,
+           let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+           let show = list.first?["show"] as? [String: Any] {
+            return watchlistShow(from: show, fallbackTitle: title)
+        }
+        for query in searchQueries(for: title) {
+            guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { continue }
+            let path = "/search?query=\(encoded)&type=show&extended=full&limit=10"
+            guard let (data, response) = try? await send(method: "GET", path: path, body: nil, auth: true, access: access),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { continue }
+            let candidates = list.compactMap { $0["show"] as? [String: Any] }
+            guard !candidates.isEmpty else { continue }
+            let best = (year > 0 ? candidates.first { abs(($0["year"] as? Int ?? 0) - year) <= 2 } : nil) ?? candidates[0]
+            if let parsed = watchlistShow(from: best, fallbackTitle: title) { return parsed }
+        }
+        return nil
+    }
+
+    private func searchQueries(for title: String) -> [String] {
+        var out: [String] = []
+        func add(_ raw: String) {
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty && !out.contains(t) { out.append(t) }
+        }
+        add(title)
+        let cleaned = title.replacingOccurrences(of: "[\\(\\[]\\s*\\d{4}\\s*[\\)\\]]", with: "", options: .regularExpression)
+        add(cleaned)
+        for suffix in ["动漫", "动画", "年番", "剧场版", "番外", "特别篇", "第一季"] {
+            if cleaned.hasSuffix(suffix) {
+                add(String(cleaned.dropLast(suffix.count)))
+            }
+        }
+        return out
+    }
+
+    private func watchlistShow(from show: [String: Any], fallbackTitle: String) -> RexTraktWatchlistShow? {
+        guard let ids = show["ids"] as? [String: Any], let traktID = ids["trakt"] as? Int else { return nil }
+        return RexTraktWatchlistShow(
+            id: "\(traktID)",
+            title: (show["title"] as? String) ?? fallbackTitle,
+            year: show["year"] as? Int,
+            tmdbID: ids["tmdb"] as? Int,
+            traktID: traktID
+        )
+    }
+
+    private func postWatchlistByID(path: String, traktID: Int) async -> Bool {
+        guard isConnected, let access = try? await ensureValidToken() else { return false }
+        do {
+            let (data, response) = try await send(
+                method: "POST", path: path,
+                body: ["shows": [["ids": ["trakt": traktID]]]],
+                auth: true, access: access
+            )
+            return watchlistResponseOK(path: path, data: data, response: response)
+        } catch {
+            print("[Trakt] watchlist id sync failed: \(error)")
+            return false
+        }
     }
 
     private func postWatchlist(path: String, title: String, year: Int, tmdbID: Int) async -> Bool {
@@ -430,19 +508,21 @@ final class RexTraktService: ObservableObject {
         guard !show.isEmpty else { return false }
         do {
             let (data, response) = try await send(method: "POST", path: path, body: ["shows": [show]], auth: true, access: access)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
-            // 加入时要求确实 added，避免中文片名匹配失败却被当成同步成功
-            if path == "/sync/watchlist",
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let added = json["added"] as? [String: Any],
-               let shows = added["shows"] as? [[String: Any]], !shows.isEmpty {
-                return true
-            }
-            return path != "/sync/watchlist"
+            return watchlistResponseOK(path: path, data: data, response: response)
         } catch {
             print("[Trakt] watchlist sync failed: \(error)")
             return false
         }
+    }
+
+    /// Trakt 对已存在的条目返回 existing 而非 added，两者任一非空都算同步成功
+    private func watchlistResponseOK(path: String, data: Data, response: URLResponse) -> Bool {
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+        if path != "/sync/watchlist" { return true }
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        let added = (json["added"] as? [String: Any])?["shows"] as? [[String: Any]] ?? []
+        let existing = (json["existing"] as? [String: Any])?["shows"] as? [[String: Any]] ?? []
+        return !added.isEmpty || !existing.isEmpty
     }
 
     /// 拉取 Trakt Watchlist 的完整剧集信息（原名、年份、TMDB ID），用于把任意本地影片自动对齐到 Trakt

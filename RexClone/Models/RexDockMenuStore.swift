@@ -477,6 +477,7 @@ final class RexCalendarReminderStore: ObservableObject {
 
     private var keyIDs: String { RexEnvironmentScope.key(keyIDsBase) }
     private var keySaved: String { RexEnvironmentScope.key(keySavedBase) }
+    private var lastBulkSyncAt: Date?
 
     private init() {
         reload()
@@ -605,6 +606,27 @@ final class RexCalendarReminderStore: ObservableObject {
             year: saved?.year ?? local?.year ?? 0,
             tmdbID: saved?.tmdbID ?? local?.tmdbID ?? 0
         )
+    }
+
+    /// 升级前已加入、但还没同步到 Trakt 的旧记录：进入总览时自动补同步，保证两端追剧清单一致
+    func syncUnsyncedToTrakt() {
+        Task { @MainActor in
+            guard RexTraktService.shared.isConnected else { return }
+            if let last = lastBulkSyncAt, Date().timeIntervalSince(last) < 60 { return }
+            lastBulkSyncAt = Date()
+            let pending = savedItems.filter { !$0.traktSynced }
+            guard !pending.isEmpty else { return }
+            for item in pending {
+                let ok = await RexTraktService.shared.syncWatchlistAdd(
+                    title: item.title,
+                    originalTitle: item.traktTitle.isEmpty ? "" : item.traktTitle,
+                    year: item.year,
+                    tmdbID: item.tmdbID
+                )
+                if ok { self.markSynced(item.id, value: true) }
+            }
+            await RexTraktService.shared.refreshWatchlistAndCalendar()
+        }
     }
 
     /// 手动补充某部剧的每周更新时间（Trakt 没有国产动画排播时仍能在日历里显示）
