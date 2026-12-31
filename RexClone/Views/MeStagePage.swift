@@ -1475,12 +1475,17 @@ struct MeCalendarSection: View {
             }
         }
         .onAppear {
-            // 即使 Trakt 暂未连接，也用本地缓存的排播把中文剧名与更新时间对齐
-            reminderStore.applyTraktSync(entries: trakt.entries, watching: trakt.watching, watchlist: nil)
+            // 即使 Trakt 暂未连接，也用本地缓存的 Watchlist 原名与排播把任意影片对齐
+            reminderStore.applyTraktSync(
+                entries: trakt.entries,
+                watching: trakt.watching,
+                watchlist: trakt.watchlist,
+                connected: trakt.isConnected
+            )
         }
     }
 
-    /// 详情页「加入追剧日历」的影片同步显示在这里，不依赖排播日期或本地目录
+    /// 全部已加入追剧日历的影片（本地目录 / 猫源 / 搜索统一记录），不依赖排播日期
     private var savedRemindersSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -1827,34 +1832,19 @@ struct MeCalendarSection: View {
         let weekday = Calendar.current.component(.weekday, from: date)
         let trakts = trakt.entries(on: date)
         var out: [AgendaItem] = []
-        var matched = Set<String>()
-        // 只显示「已加入追剧日历」的本地剧，以及 Trakt 账号同步过来的排播
-        for local in reminderStore.items where local.dateLine == key {
-            let hit = trakts.first(where: { RexTraktLocalMatch.item(for: $0.showTitle, tmdbID: $0.tmdbID)?.id == local.id })
-            if let hit { matched.insert(hit.id) }
-            out.append(AgendaItem(id: "l-\(local.id)", local: local, trakt: hit))
-        }
-        for saved in reminderStore.savedItems
-            where saved.nextAirDate == key || saved.weekday == weekday {
+        var seen = Set<String>()
+        // 任意已加入影片：本地排播 / Trakt 排播 / 手动周更新都归到同一条记录，显示中文名与真实海报
+        for saved in reminderStore.savedItems {
             let local = RexCatalog.all.first { $0.id == saved.id }
-            let keyTitle = RexTraktLocalMatch.normalize(saved.title)
+            let localAir = local?.dateLine == key
+            let manualAir = saved.nextAirDate == key || saved.weekday == weekday
             let hit = trakts.first { e in
                 (saved.tmdbID > 0 && e.tmdbID == saved.tmdbID) ||
-                RexTraktLocalMatch.normalize(e.showTitle) == keyTitle ||
-                RexTraktLocalMatch.displayTitle(for: e.showTitle, tmdbID: e.tmdbID) == saved.title
+                (!saved.traktTitle.isEmpty && RexTraktLocalMatch.isSameShow(e.showTitle, saved.traktTitle, tmdbL: e.tmdbID ?? 0, tmdbR: saved.tmdbID)) ||
+                RexTraktLocalMatch.isSameShow(e.showTitle, saved.title, tmdbL: e.tmdbID ?? 0, tmdbR: saved.tmdbID)
             }
-            if let hit { matched.insert(hit.id) }
+            guard localAir || manualAir || hit != nil, seen.insert(saved.id).inserted else { continue }
             out.append(AgendaItem(id: "s-\(saved.id)", local: local, trakt: hit, saved: saved))
-        }
-        for t in trakts where !matched.contains(t.id) {
-            let local = RexTraktLocalMatch.item(for: t.showTitle, tmdbID: t.tmdbID)
-            let localized = RexTraktLocalMatch.displayTitle(for: t.showTitle, tmdbID: t.tmdbID)
-            let saved = reminderStore.savedItems.first {
-                $0.title == localized ||
-                RexTraktLocalMatch.normalize($0.title) == RexTraktLocalMatch.normalize(t.showTitle) ||
-                ($0.tmdbID > 0 && $0.tmdbID == t.tmdbID)
-            }
-            out.append(AgendaItem(id: "t-\(t.id)", local: local, trakt: t, saved: saved))
         }
         return out
     }
@@ -1942,79 +1932,45 @@ struct MeCalendarOverviewSheet: View {
         }
     }
 
-    /// 本地目录已加入 + 详情页加入的非目录影片，合起来就是追剧日历的全部剧
+    /// 已加入追剧日历的全部影片，任意来源统一从 savedItems 读取，不再漏掉本地目录或外部影片
     private var joinedShows: [JoinedShow] {
-        var out: [JoinedShow] = []
-        var seen = Set<String>()
-        for item in reminderStore.items where seen.insert(item.id).inserted {
-            out.append(JoinedShow(
-                id: item.id,
-                title: item.title,
-                poster: item.posterURL,
-                subtitle: item.dateLine.isEmpty ? "已加入追剧日历" : item.dateLine,
-                isLocal: true
-            ))
-        }
-        for saved in reminderStore.savedItems where seen.insert(saved.id).inserted {
-            out.append(JoinedShow(
+        reminderStore.savedItems.map { saved in
+            let local = RexCatalog.all.first { $0.id == saved.id }
+            return JoinedShow(
                 id: saved.id,
-                title: saved.title,
-                poster: saved.poster,
+                title: local?.title ?? saved.title,
+                poster: saved.poster.isEmpty ? (local?.posterURL ?? "") : saved.poster,
                 subtitle: saved.scheduleLine,
-                isLocal: false
-            ))
+                isLocal: local != nil
+            )
         }
-        return out
     }
 
-    /// 绿点只对应「已加入追剧日历」的更新日与 Trakt 同步排播，不再把内置目录全部排播算进来
+    /// 绿点只对应「已加入追剧日历」的更新日与匹配到的 Trakt 排播
     private func hasUpdate(on date: Date) -> Bool {
-        !reminderStore.scheduledIDs(on: date).isEmpty || !trakt.entries(on: date).isEmpty
+        !reminderStore.scheduledIDs(on: date, traktEntries: trakt.entries).isEmpty
     }
 
     private var selectedDayShows: [JoinedShow] {
         let key = Self.dayKeyFormatter.string(from: selectedDay)
-        let weekday = Calendar.current.component(.weekday, from: selectedDay)
         let trakts = trakt.entries(on: selectedDay)
-        var out: [JoinedShow] = []
-        var seen = Set<String>()
-        for item in reminderStore.items where item.dateLine == key && seen.insert(item.id).inserted {
-            out.append(JoinedShow(
-                id: item.id, title: item.title, poster: item.posterURL,
-                subtitle: item.genreLine, isLocal: true
-            ))
-        }
-        for saved in reminderStore.savedItems
-            where (saved.nextAirDate == key || saved.weekday == weekday) && seen.insert(saved.id).inserted {
+        let activeIDs = reminderStore.scheduledIDs(on: selectedDay, traktEntries: trakt.entries)
+        return reminderStore.savedItems.compactMap { saved in
+            let local = RexCatalog.all.first { $0.id == saved.id }
+            guard activeIDs.contains(saved.id) || local?.dateLine == key else { return nil }
             let hit = trakts.first { e in
                 (saved.tmdbID > 0 && e.tmdbID == saved.tmdbID) ||
-                RexTraktLocalMatch.normalize(e.showTitle) == RexTraktLocalMatch.normalize(saved.title) ||
-                RexTraktLocalMatch.displayTitle(for: e.showTitle, tmdbID: e.tmdbID) == saved.title
+                (!saved.traktTitle.isEmpty && RexTraktLocalMatch.isSameShow(e.showTitle, saved.traktTitle, tmdbL: e.tmdbID ?? 0, tmdbR: saved.tmdbID)) ||
+                RexTraktLocalMatch.isSameShow(e.showTitle, saved.title, tmdbL: e.tmdbID ?? 0, tmdbR: saved.tmdbID)
             }
-            out.append(JoinedShow(
-                id: saved.id, title: saved.title, poster: saved.poster,
-                subtitle: hit?.episodeLine ?? saved.scheduleLine, isLocal: false
-            ))
+            return JoinedShow(
+                id: saved.id,
+                title: local?.title ?? saved.title,
+                poster: saved.poster.isEmpty ? (local?.posterURL ?? "") : saved.poster,
+                subtitle: hit?.episodeLine ?? saved.scheduleLine,
+                isLocal: local != nil
+            )
         }
-        for entry in trakts {
-            let item = RexTraktLocalMatch.item(for: entry.showTitle, tmdbID: entry.tmdbID)
-            let localized = RexTraktLocalMatch.displayTitle(for: entry.showTitle, tmdbID: entry.tmdbID)
-            let saved = reminderStore.savedItems.first {
-                $0.title == localized ||
-                RexTraktLocalMatch.normalize($0.title) == RexTraktLocalMatch.normalize(entry.showTitle) ||
-                ($0.tmdbID > 0 && $0.tmdbID == entry.tmdbID)
-            }
-            let id = item?.id ?? saved?.id ?? "trakt-\(entry.id)"
-            guard seen.insert(id).inserted else { continue }
-            out.append(JoinedShow(
-                id: id,
-                title: item?.title ?? localized,
-                poster: item?.posterURL ?? saved?.poster ?? "",
-                subtitle: entry.episodeLine,
-                isLocal: item != nil
-            ))
-        }
-        return out
     }
 
     var body: some View {
@@ -2053,7 +2009,12 @@ struct MeCalendarOverviewSheet: View {
             }
         }
         .onAppear {
-            reminderStore.applyTraktSync(entries: trakt.entries, watching: trakt.watching, watchlist: nil)
+            reminderStore.applyTraktSync(
+                entries: trakt.entries,
+                watching: trakt.watching,
+                watchlist: trakt.watchlist,
+                connected: trakt.isConnected
+            )
         }
     }
 
@@ -2205,7 +2166,7 @@ struct MeCalendarOverviewSheet: View {
                 }
                 .buttonStyle(.plain)
             }
-            Text("绿点 = 已加入剧的更新日与 Trakt 同步排播")
+            Text("绿点 = 已加入剧的更新日与 Trakt 同步排播；点时钟可补每周更新时间")
                 .font(.system(size: 10.5, weight: .regular))
                 .foregroundColor(.white.opacity(0.36))
             if joinedShows.isEmpty {
@@ -2256,7 +2217,7 @@ struct MeCalendarOverviewSheet: View {
             }
             .buttonStyle(.plain)
 
-            if showRemove && !show.isLocal {
+            if showRemove {
                 Button {
                     if let saved = reminderStore.savedItems.first(where: { $0.id == show.id }) {
                         editingSchedule = saved

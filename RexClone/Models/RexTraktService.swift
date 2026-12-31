@@ -39,6 +39,15 @@ struct RexTraktWatchingShow: Identifiable, Codable, Hashable {
     }
 }
 
+/// Trakt Watchlist 中一部剧的真实信息：用于把本地加入的中文影片自动对齐到 Trakt 英文名与 TMDB ID
+struct RexTraktWatchlistShow: Identifiable, Codable, Hashable {
+    let id: String
+    let title: String
+    let year: Int?
+    let tmdbID: Int?
+    let traktID: Int?
+}
+
 // MARK: - Trakt 服务
 
 @MainActor
@@ -53,6 +62,7 @@ final class RexTraktService: ObservableObject {
         static let username = "rex.trakt.username"
         static let entries = "rex.trakt.calendarEntries"
         static let watching = "rex.trakt.watchingShows"
+        static let watchlist = "rex.trakt.watchlistShows"
         static let lastSynced = "rex.trakt.lastSynced"
     }
 
@@ -110,6 +120,7 @@ final class RexTraktService: ObservableObject {
     @Published private(set) var username: String?
     @Published private(set) var entries: [RexTraktCalendarEntry] = []
     @Published private(set) var watching: [RexTraktWatchingShow] = []
+    @Published private(set) var watchlist: [RexTraktWatchlistShow] = []
     @Published private(set) var isLoading = false
     @Published private(set) var lastError: String?
     @Published private(set) var lastSyncedAt: Date?
@@ -172,6 +183,10 @@ final class RexTraktService: ObservableObject {
            let saved = try? JSONDecoder().decode([RexTraktWatchingShow].self, from: data) {
             watching = saved
         }
+        if let data = defaults.data(forKey: Keys.watchlist),
+           let saved = try? JSONDecoder().decode([RexTraktWatchlistShow].self, from: data) {
+            watchlist = saved
+        }
         lastSyncedAt = defaults.object(forKey: Keys.lastSynced) as? Date
     }
 
@@ -182,11 +197,13 @@ final class RexTraktService: ObservableObject {
         username = nil
         entries = []
         watching = []
+        watchlist = []
         lastSyncedAt = nil
         lastError = nil
         defaults.removeObject(forKey: Keys.username)
         defaults.removeObject(forKey: Keys.entries)
         defaults.removeObject(forKey: Keys.watching)
+        defaults.removeObject(forKey: Keys.watchlist)
         defaults.removeObject(forKey: Keys.lastSynced)
     }
 
@@ -317,13 +334,37 @@ final class RexTraktService: ObservableObject {
             } catch {
                 print("[Trakt] up_next sync failed: \(error)")
             }
-            // 双向对齐：把 Trakt 排播和 watchlist 状态回填到「加入追剧日历」的影片
-            let watchlist = await fetchWatchlistTitles()
-            RexCalendarReminderStore.shared.applyTraktSync(entries: cal, watching: watchingShows, watchlist: watchlist)
+            // 双向对齐：把 Trakt 排播、watchlist 原名与 TMDB ID 回填到「加入追剧日历」的影片
+            let list = await fetchWatchlistShows()
+            watchlist = list
+            if let data = try? JSONEncoder().encode(list) { defaults.set(data, forKey: Keys.watchlist) }
+            RexCalendarReminderStore.shared.applyTraktSync(entries: cal, watching: watchingShows, watchlist: list, connected: true)
             lastError = nil
         } catch {
             lastError = error.localizedDescription
         }
+    }
+
+    /// 加入 / 移出影片后轻量刷新：回读 watchlist 原名与最新排播，立即回填到日历
+    func refreshWatchlistAndCalendar() async {
+        guard isConnected else { return }
+        guard let access = try? await ensureValidToken() else { return }
+        let shows = await fetchWatchlistShows()
+        let entries = try? await fetchCalendarSpan(access: access)
+        watchlist = shows
+        if let data = try? JSONEncoder().encode(shows) { defaults.set(data, forKey: Keys.watchlist) }
+        if let entries {
+            self.entries = entries
+            if let data = try? JSONEncoder().encode(entries) { defaults.set(data, forKey: Keys.entries) }
+            lastSyncedAt = Date()
+            defaults.set(lastSyncedAt, forKey: Keys.lastSynced)
+        }
+        RexCalendarReminderStore.shared.applyTraktSync(
+            entries: self.entries,
+            watching: self.watching,
+            watchlist: shows,
+            connected: true
+        )
     }
 
     /// 按周拉取「我的剧集日历」，兼容非 VIP 最多 7 天的限制
@@ -361,10 +402,15 @@ final class RexTraktService: ObservableObject {
 
     // MARK: - 追剧日历双向同步（Trakt Watchlist）
 
-    /// 把本地「加入追剧日历」的影片写入 Trakt Watchlist；失败不影响本地记录
+    /// 把本地「加入追剧日历」的影片写入 Trakt Watchlist；中文片名匹配不到时自动用原名重试
     @discardableResult
-    func syncWatchlistAdd(title: String, year: Int = 0, tmdbID: Int = 0) async -> Bool {
-        await postWatchlist(path: "/sync/watchlist", title: title, year: year, tmdbID: tmdbID)
+    func syncWatchlistAdd(title: String, originalTitle: String = "", year: Int = 0, tmdbID: Int = 0) async -> Bool {
+        if await postWatchlist(path: "/sync/watchlist", title: title, year: year, tmdbID: tmdbID) { return true }
+        if !originalTitle.isEmpty, originalTitle != title,
+           await postWatchlist(path: "/sync/watchlist", title: originalTitle, year: year, tmdbID: tmdbID) {
+            return true
+        }
+        return false
     }
 
     /// 从 Trakt Watchlist 移出
@@ -376,9 +422,7 @@ final class RexTraktService: ObservableObject {
     private func postWatchlist(path: String, title: String, year: Int, tmdbID: Int) async -> Bool {
         guard isConnected, let access = try? await ensureValidToken() else { return false }
         var show: [String: Any] = [:]
-        if tmdbID > 0 {
-            show["ids"] = ["tmdb": tmdbID]
-        }
+        if tmdbID > 0 { show["ids"] = ["tmdb": tmdbID] }
         if !title.isEmpty {
             show["title"] = title
             if year > 0 { show["year"] = year }
@@ -386,26 +430,41 @@ final class RexTraktService: ObservableObject {
         guard !show.isEmpty else { return false }
         do {
             let (data, response) = try await send(method: "POST", path: path, body: ["shows": [show]], auth: true, access: access)
-            return (response as? HTTPURLResponse)?.statusCode == 200
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+            // 加入时要求确实 added，避免中文片名匹配失败却被当成同步成功
+            if path == "/sync/watchlist",
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let added = json["added"] as? [String: Any],
+               let shows = added["shows"] as? [[String: Any]], !shows.isEmpty {
+                return true
+            }
+            return path != "/sync/watchlist"
         } catch {
             print("[Trakt] watchlist sync failed: \(error)")
             return false
         }
     }
 
-    /// 拉取 Trakt Watchlist 标题，用于校验哪些剧已经同步到 Trakt
+    /// 拉取 Trakt Watchlist 的完整剧集信息（原名、年份、TMDB ID），用于把任意本地影片自动对齐到 Trakt
     @discardableResult
-    func fetchWatchlistTitles() async -> Set<String> {
+    func fetchWatchlistShows() async -> [RexTraktWatchlistShow] {
         guard isConnected, let access = try? await ensureValidToken() else { return [] }
         guard let (data, response) = try? await send(method: "GET", path: "/sync/watchlist?extended=full", body: nil, auth: true, access: access),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
-        var out: Set<String> = []
+        var out: [RexTraktWatchlistShow] = []
         for item in list {
-            guard let show = item["show"] as? [String: Any] else { continue }
-            if let title = show["title"] as? String {
-                out.insert(RexTraktLocalMatch.normalize(title))
-            }
+            guard let show = item["show"] as? [String: Any],
+                  let title = show["title"] as? String else { continue }
+            let ids = show["ids"] as? [String: Any]
+            let traktID = ids?["trakt"] as? Int
+            out.append(RexTraktWatchlistShow(
+                id: "\(traktID ?? hash(title))",
+                title: title,
+                year: show["year"] as? Int,
+                tmdbID: ids?["tmdb"] as? Int,
+                traktID: traktID
+            ))
         }
         return out
     }
@@ -578,11 +637,20 @@ enum RexTraktLocalMatch {
         }
     }
 
-    /// 本地化 Trakt 剧名：先对齐内置目录，再查中英别名表（覆盖目录里没有的国产动画）
+    /// 去掉剧名里的年份后缀，便于中英文标题比对
+    static func clean(_ title: String) -> String {
+        title.replacingOccurrences(of: "[\\(\\[]\\s*\\d{4}\\s*[\\)\\]]", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 本地化 Trakt 剧名：内置目录 → 用户已加入影片的中文名 → 已知别名表
     static func localizedTitle(for title: String, tmdbID: Int? = nil) -> String {
         if let item = item(for: title, tmdbID: tmdbID) { return item.title }
-        let cleaned = title.replacingOccurrences(of: "[\\(\\[]\\s*\\d{4}\\s*[\\)\\]]", with: "", options: .regularExpression)
-        let key = normalize(cleaned)
+        let key = normalize(clean(title))
+        if let saved = RexCalendarReminderStore.shared.savedItems.first(where: { s in
+            (tmdbID != nil && tmdbID! > 0 && s.tmdbID == tmdbID!) ||
+            (!s.traktTitle.isEmpty && normalize(clean(s.traktTitle)) == key)
+        }), !saved.title.isEmpty { return saved.title }
         return alias.first(where: { normalize($0.key) == key })?.value ?? title
     }
 
@@ -591,6 +659,40 @@ enum RexTraktLocalMatch {
     }
 
     static func poster(for title: String, tmdbID: Int? = nil) -> String? {
-        item(for: title, tmdbID: tmdbID)?.poster
+        if let item = item(for: title, tmdbID: tmdbID) { return item.poster }
+        let key = normalize(clean(title))
+        return RexCalendarReminderStore.shared.savedItems.first { s in
+            (tmdbID != nil && tmdbID! > 0 && s.tmdbID == tmdbID!) ||
+            (!s.traktTitle.isEmpty && normalize(clean(s.traktTitle)) == key)
+        }?.poster
+    }
+
+    /// 通用「是否同一部剧」：TMDB ID > Trakt 原名 > 已加入映射 > 内置目录中英文 > 规范化标题
+    static func isSameShow(_ lhs: String, _ rhs: String, tmdbL: Int = 0, tmdbR: Int = 0) -> Bool {
+        if tmdbL > 0 && tmdbR > 0 && tmdbL == tmdbR { return true }
+        let a = normalize(clean(lhs))
+        let b = normalize(clean(rhs))
+        if !a.isEmpty && a == b { return true }
+        if tmdbL > 0 && tmdbR > 0 && tmdbL != tmdbR { return false }
+        if alias[lhs.lowercased()] == rhs || alias[rhs.lowercased()] == lhs { return true }
+        if !a.isEmpty && normalize(clean(displayTitle(for: lhs, tmdbID: tmdbL > 0 ? tmdbL : nil))) == b { return true }
+        if !b.isEmpty && normalize(clean(displayTitle(for: rhs, tmdbID: tmdbR > 0 ? tmdbR : nil))) == a { return true }
+        // 内置目录自带 originalTitle 的中英对照
+        for c in RexCatalog.all {
+            let cn = normalize(clean(c.title))
+            let en = normalize(clean(c.originalTitle))
+            if (cn == a && en == b) || (en == a && cn == b) { return true }
+        }
+        return false
+    }
+
+    /// 一条 Trakt 排播对应哪部「已加入追剧日历」的影片
+    static func savedItem(for entry: RexTraktCalendarEntry, in savedItems: [RexCalendarSavedItem]) -> RexCalendarSavedItem? {
+        savedItems.first { s in
+            (s.tmdbID > 0 && entry.tmdbID == s.tmdbID) ||
+            (!s.traktTitle.isEmpty && isSameShow(entry.showTitle, s.traktTitle, tmdbL: entry.tmdbID ?? 0, tmdbR: s.tmdbID))
+        } ?? savedItems.first { s in
+            isSameShow(entry.showTitle, s.title, tmdbL: entry.tmdbID ?? 0, tmdbR: s.tmdbID)
+        }
     }
 }

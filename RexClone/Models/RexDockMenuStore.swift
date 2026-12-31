@@ -402,6 +402,9 @@ struct RexCalendarSavedItem: Codable, Hashable, Identifiable {
     let subtitle: String
     var year: Int = 0
     var tmdbID: Int = 0
+    /// Trakt 上的真实原名（英文），由 Watchlist 回读得到，用于通用匹配任意影片
+    var traktTitle: String = ""
+    var traktID: Int = 0
     /// 最近一次从 Trakt / 本地排播匹配到的更新日期 yyyy-MM-dd
     var nextAirDate: String = ""
     /// 集数信息，例如 "S01E12 · 标题" 或 "第 207 集"
@@ -452,6 +455,8 @@ struct RexCalendarSavedItem: Codable, Hashable, Identifiable {
         subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
         year = try c.decodeIfPresent(Int.self, forKey: .year) ?? 0
         tmdbID = try c.decodeIfPresent(Int.self, forKey: .tmdbID) ?? 0
+        traktTitle = try c.decodeIfPresent(String.self, forKey: .traktTitle) ?? ""
+        traktID = try c.decodeIfPresent(Int.self, forKey: .traktID) ?? 0
         nextAirDate = try c.decodeIfPresent(String.self, forKey: .nextAirDate) ?? ""
         nextEpisodeLine = try c.decodeIfPresent(String.self, forKey: .nextEpisodeLine) ?? ""
         weekday = try c.decodeIfPresent(Int.self, forKey: .weekday) ?? 0
@@ -493,6 +498,20 @@ final class RexCalendarReminderStore: ObservableObject {
         } else {
             savedItems = []
         }
+        // 迁移旧版记录：itemIDs 中的本地影片若缺少 savedItem，补建一条，确保总览、日期与手动更新对任意影片一致
+        var missing: [RexCalendarSavedItem] = []
+        for id in itemIDs where !savedItems.contains(where: { $0.id == id }) {
+            if let local = RexCatalog.all.first(where: { $0.id == id }) {
+                missing.append(RexCalendarSavedItem(
+                    id: local.id, title: local.title, poster: local.posterURL,
+                    subtitle: local.genreLine, year: local.year, tmdbID: local.tmdbID
+                ))
+            }
+        }
+        if !missing.isEmpty {
+            savedItems.append(contentsOf: missing)
+            persist()
+        }
     }
 
     func isReminded(_ id: String) -> Bool {
@@ -501,6 +520,17 @@ final class RexCalendarReminderStore: ObservableObject {
 
     @discardableResult
     func toggle(_ id: String) -> Bool {
+        if let local = RexCatalog.all.first(where: { $0.id == id }) {
+            return toggleSaved(
+                id: local.id,
+                title: local.title,
+                poster: local.posterURL,
+                subtitle: local.genreLine,
+                year: local.year,
+                tmdbID: local.tmdbID,
+                originalTitle: local.originalTitle
+            )
+        }
         if let idx = itemIDs.firstIndex(of: id) {
             itemIDs.remove(at: idx)
             savedItems.removeAll { $0.id == id }
@@ -512,36 +542,54 @@ final class RexCalendarReminderStore: ObservableObject {
         return true
     }
 
-    /// 加入 / 移出追剧日历；不在本地目录里的影片会同时保存标题、封面与副标题，日历页可直接展示
-    /// 同时把加入 / 移出同步到 Trakt Watchlist，保证两端追剧清单一致
+    /// 加入 / 移出追剧日历：任意影片都建立统一记录（本地目录 / 猫源 / 搜索一致），
+    /// 并同步写入 / 移出 Trakt Watchlist，随后回读 Trakt 原名与排播
     @discardableResult
-    func toggleSaved(id: String, title: String, poster: String = "", subtitle: String = "", year: Int = 0, tmdbID: Int = 0) -> Bool {
+    func toggleSaved(id: String, title: String, poster: String = "", subtitle: String = "", year: Int = 0, tmdbID: Int = 0, originalTitle: String = "") -> Bool {
         if let idx = itemIDs.firstIndex(of: id) {
             itemIDs.remove(at: idx)
+            let removed = savedItems.first { $0.id == id }
             savedItems.removeAll { $0.id == id }
             persist()
-            pushWatchlistRemove(title: title, year: year, tmdbID: tmdbID)
+            pushWatchlistRemove(
+                title: removed?.traktTitle.isEmpty == false ? removed!.traktTitle : (removed?.title ?? title),
+                year: removed?.year ?? year,
+                tmdbID: removed?.tmdbID ?? tmdbID
+            )
             return false
         }
         itemIDs.insert(id, at: 0)
-        if !RexCatalog.all.contains(where: { $0.id == id }) {
-            savedItems.removeAll { $0.id == id }
-            savedItems.insert(
-                RexCalendarSavedItem(id: id, title: title, poster: poster, subtitle: subtitle, year: year, tmdbID: tmdbID),
-                at: 0
-            )
-        }
+        let local = RexCatalog.all.first { $0.id == id }
+        let record = RexCalendarSavedItem(
+            id: id,
+            title: local?.title ?? title,
+            poster: local?.posterURL.isEmpty == false ? local!.posterURL : poster,
+            subtitle: local?.genreLine.isEmpty == false ? local!.genreLine : subtitle,
+            year: year > 0 ? year : (local?.year ?? 0),
+            tmdbID: tmdbID > 0 ? tmdbID : (local?.tmdbID ?? 0)
+        )
+        savedItems.removeAll { $0.id == id }
+        savedItems.insert(record, at: 0)
         persist()
-        pushWatchlistAdd(title: title, year: year, tmdbID: tmdbID, id: id)
+        pushWatchlistAdd(
+            title: title,
+            originalTitle: originalTitle.isEmpty ? (local?.originalTitle ?? "") : originalTitle,
+            year: record.year,
+            tmdbID: record.tmdbID,
+            id: id
+        )
         return true
     }
 
     func add(_ id: String) {
         guard !itemIDs.contains(id) else { return }
-        itemIDs.insert(id, at: 0)
-        persist()
         if let item = RexCatalog.all.first(where: { $0.id == id }) {
-            pushWatchlistAdd(title: item.title, year: item.year, tmdbID: item.tmdbID, id: id)
+            toggleSaved(id: item.id, title: item.title, poster: item.posterURL,
+                        subtitle: item.genreLine, year: item.year, tmdbID: item.tmdbID,
+                        originalTitle: item.originalTitle)
+        } else {
+            itemIDs.insert(id, at: 0)
+            persist()
         }
     }
 
@@ -566,8 +614,11 @@ final class RexCalendarReminderStore: ObservableObject {
         persist()
     }
 
-    /// Trakt 刷新后，把排播与 watchlist 同步状态回填到已加入的影片
-    func applyTraktSync(entries: [RexTraktCalendarEntry], watching: [RexTraktWatchingShow], watchlist: Set<String>? = nil) {
+    /// Trakt 刷新后：回读 Watchlist 的真实原名与 TMDB ID，并把排播回填到任意已加入的影片
+    func applyTraktSync(entries: [RexTraktCalendarEntry],
+                        watching: [RexTraktWatchingShow],
+                        watchlist: [RexTraktWatchlistShow] = [],
+                        connected: Bool = false) {
         guard !savedItems.isEmpty else { return }
         var changed = false
         let f = DateFormatter()
@@ -577,21 +628,39 @@ final class RexCalendarReminderStore: ObservableObject {
         let candidates = future.isEmpty ? entries : future
         for i in savedItems.indices {
             let item = savedItems[i]
-            let key = RexTraktLocalMatch.normalize(item.title)
-            let inWatchlist = watchlist.map { list in
-                list.contains(key) ||
-                list.contains(RexTraktLocalMatch.normalize(RexTraktLocalMatch.displayTitle(for: item.title))) ||
-                list.contains { RexTraktLocalMatch.displayTitle(for: $0) == item.title }
-            } ?? savedItems[i].traktSynced
+            // 1) 通过 Trakt Watchlist 自动建立「中文片名 ↔ Trakt 原名 + TMDB ID」映射
+            let wl = watchlist.first { w in
+                (item.tmdbID > 0 && w.tmdbID == item.tmdbID) ||
+                (item.traktID > 0 && w.traktID == item.traktID) ||
+                (!item.traktTitle.isEmpty && RexTraktLocalMatch.isSameShow(item.traktTitle, w.title, tmdbL: item.tmdbID, tmdbR: w.tmdbID ?? 0)) ||
+                RexTraktLocalMatch.isSameShow(item.title, w.title, tmdbL: item.tmdbID, tmdbR: w.tmdbID ?? 0)
+            }
+            if let wl {
+                if savedItems[i].traktTitle != wl.title {
+                    savedItems[i].traktTitle = wl.title
+                    changed = true
+                }
+                if let tid = wl.tmdbID, tid > 0, savedItems[i].tmdbID != tid {
+                    savedItems[i].tmdbID = tid
+                    changed = true
+                }
+                if let tid = wl.traktID, tid > 0, savedItems[i].traktID != tid {
+                    savedItems[i].traktID = tid
+                    changed = true
+                }
+            }
+            let inWatchlist = connected ? (wl != nil) : savedItems[i].traktSynced
+            // 2) 用回填后的 ID / 原名匹配排播，不依赖硬编码别名
+            let cur = savedItems[i]
             let hit = candidates.first { e in
-                (item.tmdbID > 0 && e.tmdbID == item.tmdbID) ||
-                RexTraktLocalMatch.normalize(e.showTitle) == key ||
-                RexTraktLocalMatch.displayTitle(for: e.showTitle, tmdbID: e.tmdbID) == item.title
+                (cur.tmdbID > 0 && e.tmdbID == cur.tmdbID) ||
+                (!cur.traktTitle.isEmpty && RexTraktLocalMatch.isSameShow(e.showTitle, cur.traktTitle, tmdbL: e.tmdbID ?? 0, tmdbR: cur.tmdbID)) ||
+                RexTraktLocalMatch.isSameShow(e.showTitle, cur.title, tmdbL: e.tmdbID ?? 0, tmdbR: cur.tmdbID)
             }
             let next = watching.first { w in
-                (item.tmdbID > 0 && w.tmdbID == item.tmdbID) ||
-                RexTraktLocalMatch.normalize(w.title) == key ||
-                RexTraktLocalMatch.displayTitle(for: w.title, tmdbID: w.tmdbID) == item.title
+                (cur.tmdbID > 0 && w.tmdbID == cur.tmdbID) ||
+                (!cur.traktTitle.isEmpty && RexTraktLocalMatch.isSameShow(w.title, cur.traktTitle, tmdbL: w.tmdbID, tmdbR: cur.tmdbID)) ||
+                RexTraktLocalMatch.isSameShow(w.title, cur.title, tmdbL: w.tmdbID, tmdbR: cur.tmdbID)
             }
             var airDate = ""
             var epLine = ""
@@ -615,7 +684,7 @@ final class RexCalendarReminderStore: ObservableObject {
     }
 
     /// 某天有更新的「已加入追剧日历」影片 ID（本地排播 / Trakt 排播 / 手动周更新）
-    func scheduledIDs(on date: Date) -> Set<String> {
+    func scheduledIDs(on date: Date, traktEntries: [RexTraktCalendarEntry] = []) -> Set<String> {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
         let key = f.string(from: date)
@@ -625,6 +694,11 @@ final class RexCalendarReminderStore: ObservableObject {
         for saved in savedItems {
             if saved.nextAirDate == key || saved.weekday == weekday {
                 out.insert(saved.id)
+            }
+        }
+        for entry in traktEntries where Calendar.current.isDate(entry.airDate, inSameDayAs: date) {
+            if let matched = RexTraktLocalMatch.savedItem(for: entry, in: savedItems) {
+                out.insert(matched.id)
             }
         }
         return out
@@ -637,12 +711,18 @@ final class RexCalendarReminderStore: ObservableObject {
         persist()
     }
 
-    private func pushWatchlistAdd(title: String, year: Int, tmdbID: Int, id: String) {
+    private func pushWatchlistAdd(title: String, originalTitle: String, year: Int, tmdbID: Int, id: String) {
         guard !title.isEmpty else { return }
         Task { @MainActor in
             guard RexTraktService.shared.isConnected else { return }
-            let ok = await RexTraktService.shared.syncWatchlistAdd(title: title, year: year, tmdbID: tmdbID)
-            if ok { self.markSynced(id, value: true) }
+            let ok = await RexTraktService.shared.syncWatchlistAdd(
+                title: title, originalTitle: originalTitle, year: year, tmdbID: tmdbID
+            )
+            if ok {
+                self.markSynced(id, value: true)
+                // 立刻回读 Trakt 原名与排播，让新加入的任意影片马上出现在总览和日期上
+                await RexTraktService.shared.refreshWatchlistAndCalendar()
+            }
         }
     }
 
@@ -650,7 +730,8 @@ final class RexCalendarReminderStore: ObservableObject {
         guard !title.isEmpty else { return }
         Task { @MainActor in
             guard RexTraktService.shared.isConnected else { return }
-            await RexTraktService.shared.syncWatchlistRemove(title: title, year: year, tmdbID: tmdbID)
+            let ok = await RexTraktService.shared.syncWatchlistRemove(title: title, year: year, tmdbID: tmdbID)
+            if ok { await RexTraktService.shared.refreshWatchlistAndCalendar() }
         }
     }
 
