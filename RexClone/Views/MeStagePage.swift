@@ -597,7 +597,11 @@ final class MeStageMotion: NSObject, ObservableObject {
 
     private let autoSpeed: Double = 16
     private let maxDragSpeed: Double = 360
-    private let burstDuration: TimeInterval = 1.55
+    /// 起爆 0.48s → 炸开悬停 1.50s → 聚拢 0.80s → 余辉 0.22s
+    private let tBurstEnd: TimeInterval = 0.48
+    private let tHoldEnd: TimeInterval = 1.98
+    private let tGatherEnd: TimeInterval = 2.78
+    private let burstDuration: TimeInterval = 3.00
 
     deinit {
         link?.invalidate()
@@ -703,19 +707,28 @@ final class MeStageMotion: NSObject, ObservableObject {
         if burstElapsed >= 0 {
             burstElapsed += dt
             let t = burstElapsed
-            burstProgress = min(1, t / burstDuration)
-            if t <= 0.42 {
+            // 火花时钟与阶段对齐：起爆段跑完放射火花，悬停段安静停留，聚拢段跑收束火花
+            if t <= tBurstEnd {
+                burstProgress = 0.36 * (t / tBurstEnd)
+            } else if t <= tHoldEnd {
+                burstProgress = 0.36
+            } else if t <= tGatherEnd {
+                burstProgress = 0.36 + 0.64 * ((t - tHoldEnd) / (tGatherEnd - tHoldEnd))
+            } else {
+                burstProgress = 1
+            }
+            if t <= tBurstEnd {
                 // 起爆：海报从圆环向外爆散，中心闪光快速亮起再淡去
-                let p = min(1, t / 0.42)
+                let p = min(1, t / tBurstEnd)
                 burst = 1 - pow(1 - p, 3)
                 burstFlash = p < 0.18 ? (0.25 + p / 0.18 * 0.75) : max(0, 1 - (p - 0.18) / 0.55)
-            } else if t <= 0.62 {
-                // 悬停：火花余烬散落
+            } else if t <= tHoldEnd {
+                // 炸开悬停：六张海报保持在炸开阵型，留足时间看清与手滑旋转
                 burst = 1
                 burstFlash = 0
-            } else if t <= 1.38 {
+            } else if t <= tGatherEnd {
                 // 聚拢：平滑回吸到 3D 圆环，收拢瞬间再亮一次
-                let p = min(1, (t - 0.62) / 0.76)
+                let p = min(1, (t - tHoldEnd) / (tGatherEnd - tHoldEnd))
                 burst = 1 - (p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2)
                 burstFlash = p > 0.84 ? (p - 0.84) / 0.16 * 0.85 : 0
             } else if t <= burstDuration {
@@ -725,7 +738,7 @@ final class MeStageMotion: NSObject, ObservableObject {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }
                 burst = 0
-                burstFlash = 0.85 * (1 - (t - 1.38) / (burstDuration - 1.38))
+                burstFlash = 0.85 * (1 - (t - tGatherEnd) / (burstDuration - tGatherEnd))
             } else {
                 burst = 0
                 burstFlash = 0
@@ -739,7 +752,7 @@ final class MeStageMotion: NSObject, ObservableObject {
                 velocity *= pow(0.06, dt)
             } else {
                 velocity = 0
-                angle += (t <= 0.62 ? 8 : autoSpeed) * dt
+                angle += (t <= tHoldEnd ? 8 : autoSpeed) * dt
             }
             return
         }
