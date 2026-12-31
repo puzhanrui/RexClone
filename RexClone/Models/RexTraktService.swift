@@ -325,7 +325,8 @@ final class RexTraktService: ObservableObject {
             return updated.accessToken
         }
         refreshTask = task
-        defer { if refreshTask === task { refreshTask = nil } }
+        // 并发等待路径在上方提前 return，不会执行到这里的 defer，因此只会由发起者清理
+        defer { refreshTask = nil }
         return try await task.value
     }
 
