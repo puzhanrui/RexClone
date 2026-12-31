@@ -127,7 +127,7 @@ final class RexTraktService: ObservableObject {
 
     private var token: Token? {
         didSet {
-            if let data = try? JSONEncoder().encode(token) {
+            if let token, let data = try? JSONEncoder().encode(token) {
                 defaults.set(data, forKey: Keys.token)
             } else {
                 defaults.removeObject(forKey: Keys.token)
@@ -135,6 +135,8 @@ final class RexTraktService: ObservableObject {
             isConnected = token != nil
         }
     }
+    /// 并发刷新保护：Trakt 的 refresh_token 会轮换，多个页面同时刷新会让旧 refresh_token 失效导致掉登录
+    private var refreshTask: Task<String, Error>?
 
     var clientID: String {
         get { defaults.string(forKey: Keys.clientID) ?? "" }
@@ -284,27 +286,47 @@ final class RexTraktService: ObservableObject {
         guard hasCredentials else { throw TraktError.missingCredentials }
         guard let token else { throw TraktError.missingCredentials }
         if token.expiresAt.timeIntervalSinceNow > 300 { return token.accessToken }
-        var body: [String: Any] = [
-            "refresh_token": token.refreshToken,
-            "client_id": effectiveClientID,
-            "grant_type": "refresh_token"
-        ]
-        if !clientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            body["client_secret"] = clientSecret
+        // 已有刷新在跑时复用同一个任务，避免多页面并发刷新把轮换后的 refresh_token 冲掉
+        if let refreshTask { return try await refreshTask.value }
+        let task = Task<String, Error> {
+            guard let current = self.token else { throw TraktError.missingCredentials }
+            var body: [String: Any] = [
+                "refresh_token": current.refreshToken,
+                "client_id": self.effectiveClientID,
+                "grant_type": "refresh_token"
+            ]
+            if !self.clientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                body["client_secret"] = self.clientSecret
+            }
+            let (data, response) = try await self.send(
+                method: "POST", path: "/oauth/token", body: body, auth: false, host: self.authBaseURL
+            )
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let msg = self.errorMessage(data)
+            guard status == 200,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let access = json["access_token"] as? String else {
+                // 只有明确授权无效才登出；网络超时、429、5xx 等临时失败保留凭据，回到前台后可自动重试
+                let lower = msg.lowercased()
+                if status == 400 || status == 401,
+                   lower.contains("invalid_grant") || lower.contains("invalid_client") {
+                    self.disconnect()
+                }
+                throw TraktError.http(status, msg)
+            }
+            let refresh = json["refresh_token"] as? String ?? current.refreshToken
+            let expires = (json["expires_in"] as? Int) ?? 7776000
+            let updated = Token(
+                accessToken: access,
+                refreshToken: refresh,
+                expiresAt: Date().addingTimeInterval(TimeInterval(expires))
+            )
+            self.token = updated
+            return updated.accessToken
         }
-        let (data, response) = try await send(method: "POST", path: "/oauth/token", body: body, auth: false, host: authBaseURL)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let access = json["access_token"] as? String else {
-            disconnect()
-            throw TraktError.http(status, errorMessage(data))
-        }
-        let refresh = json["refresh_token"] as? String ?? token.refreshToken
-        let expires = (json["expires_in"] as? Int) ?? 7776000
-        let updated = Token(accessToken: access, refreshToken: refresh, expiresAt: Date().addingTimeInterval(TimeInterval(expires)))
-        self.token = updated
-        return updated.accessToken
+        refreshTask = task
+        defer { refreshTask = nil }
+        return try await task.value
     }
 
     // MARK: - 数据拉取
@@ -407,12 +429,12 @@ final class RexTraktService: ObservableObject {
     @discardableResult
     func syncWatchlistAdd(title: String, originalTitle: String = "", year: Int = 0, tmdbID: Int = 0) async -> Bool {
         if let show = await resolveShow(title: title, year: year, tmdbID: tmdbID),
-           await postWatchlistByID(path: "/sync/watchlist", traktID: show.traktID) {
+           await postWatchlistByID(path: "/sync/watchlist", traktID: show.traktID ?? 0) {
             return true
         }
         if !originalTitle.isEmpty, originalTitle != title,
            let show = await resolveShow(title: originalTitle, year: year, tmdbID: tmdbID),
-           await postWatchlistByID(path: "/sync/watchlist", traktID: show.traktID) {
+           await postWatchlistByID(path: "/sync/watchlist", traktID: show.traktID ?? 0) {
             return true
         }
         return await postWatchlist(path: "/sync/watchlist", title: title, year: year, tmdbID: tmdbID)
@@ -422,7 +444,7 @@ final class RexTraktService: ObservableObject {
     @discardableResult
     func syncWatchlistRemove(title: String, year: Int = 0, tmdbID: Int = 0) async -> Bool {
         if let show = await resolveShow(title: title, year: year, tmdbID: tmdbID),
-           await postWatchlistByID(path: "/sync/watchlist/remove", traktID: show.traktID) {
+           await postWatchlistByID(path: "/sync/watchlist/remove", traktID: show.traktID ?? 0) {
             return true
         }
         return await postWatchlist(path: "/sync/watchlist/remove", title: title, year: year, tmdbID: tmdbID)
