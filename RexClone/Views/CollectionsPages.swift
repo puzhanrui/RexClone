@@ -1093,8 +1093,15 @@ struct CalendarView: View {
 
     private var days: [CalendarDay] { CalendarDay.week(offset: weekOffset) }
 
+    /// 与「已加入追剧日历」影片对应的 Trakt 排播，不把 Trakt 里其它未加入的剧混进日历
+    private var relevantTraktEntries: [RexTraktCalendarEntry] {
+        let saved = reminderStore.savedItems
+        return trakt.entries.filter { RexTraktLocalMatch.savedItem(for: $0, in: saved) != nil }
+    }
+
     private var traktDayEntries: [RexTraktCalendarEntry] {
-        trakt.entries(on: selected.date)
+        let day = Calendar.current.startOfDay(for: selected.date)
+        return relevantTraktEntries.filter { Calendar.current.isDate($0.airDate, inSameDayAs: day) }
     }
 
     private var traktWeekKey: String {
@@ -1174,7 +1181,9 @@ struct CalendarView: View {
     private var mergedUpcomingBroadcasts: [MergedBroadcast] {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
-        let traktList = trakt.upcomingEntries(days: 14).filter { !Calendar.current.isDateInToday($0.airDate) }
+        let today = Calendar.current.startOfDay(for: Date())
+        let end = Calendar.current.date(byAdding: .day, value: 14, to: today) ?? today
+        let traktList = relevantTraktEntries.filter { $0.airDate >= today && $0.airDate < end }
         var byDay: [String: [RexTraktCalendarEntry]] = [:]
         for entry in traktList {
             let key = f.string(from: entry.airDate)
@@ -1197,7 +1206,9 @@ struct CalendarView: View {
     }
 
     private func hasBroadcast(on date: Date) -> Bool {
-        !localItems(on: date).isEmpty || !trakt.entries(on: date).isEmpty
+        let day = Calendar.current.startOfDay(for: date)
+        return !localItems(on: date).isEmpty ||
+            relevantTraktEntries.contains { Calendar.current.isDate($0.airDate, inSameDayAs: day) }
     }
 
     /// 本地追剧与 Trakt 在追去重后合并：同一部剧只保留本地行，避免中英文重复
@@ -1207,20 +1218,14 @@ struct CalendarView: View {
         let trakt: RexTraktWatchingShow?
     }
 
+    /// 「我的追剧」只列本地已加入 / 在看 / 收藏的影片，不把 Trakt 在追里未加入的英文剧混进来
     private var mergedFollowed: [MergedFollowed] {
-        var out: [MergedFollowed] = []
-        var matched = Set<Int>()
-        for item in followedItems {
+        followedItems.map { item in
             let idx = trakt.watching.firstIndex { show in
-                RexTraktLocalMatch.item(for: show.title, tmdbID: show.tmdbID)?.id == item.id
+                RexTraktLocalMatch.isSameShow(show.title, item.title, tmdbL: show.tmdbID ?? 0, tmdbR: item.tmdbID)
             }
-            if let idx { matched.insert(idx) }
-            out.append(MergedFollowed(id: "local-\(item.id)", local: item, trakt: idx.map { trakt.watching[$0] }))
+            return MergedFollowed(id: "local-\(item.id)", local: item, trakt: idx.map { trakt.watching[$0] })
         }
-        for (idx, show) in trakt.watching.enumerated() where !matched.contains(idx) {
-            out.append(MergedFollowed(id: "trakt-\(show.id)", local: nil, trakt: show))
-        }
-        return out
     }
 
     private func traktEpisodeLine(_ entry: RexTraktCalendarEntry) -> String {
@@ -1263,7 +1268,7 @@ struct CalendarView: View {
                     weekNavigation
                     weekStrip
 
-                    if !followedItems.isEmpty || !trakt.watching.isEmpty {
+                    if !followedItems.isEmpty {
                         followedSection
                     }
 
@@ -1360,7 +1365,7 @@ struct CalendarView: View {
             Image(systemName: "checkmark.seal.fill")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(Color(hex: 0x8B6CF5))
-            Text("Trakt 已连接 · \(trakt.entries.count) 条排播")
+            Text("Trakt 已连接 · \(relevantTraktEntries.count) 条排播")
                 .font(.rex(12, .semibold))
                 .foregroundColor(RexTheme.textPrimary)
             Spacer()
@@ -1658,12 +1663,13 @@ struct CalendarView: View {
             .background(Capsule().fill(Color(hex: 0x8B6CF5).opacity(0.14)))
     }
 
-    private func traktArt(_ local: MediaItem?, symbol: String) -> some View {
-        ZStack {
+    private func traktArt(_ local: MediaItem?, title: String, tmdbID: Int?, symbol: String) -> some View {
+        let poster = local?.poster ?? RexTraktLocalMatch.poster(for: title, tmdbID: tmdbID)
+        return ZStack {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(Color(hex: 0x8B6CF5).opacity(0.14))
-            if let local {
-                RexMediaCover(item: local)
+            if let poster, !poster.isEmpty {
+                RexRemoteImage(urlString: poster)
             } else {
                 Image(systemName: symbol)
                     .font(.system(size: 16, weight: .semibold))
@@ -1681,9 +1687,9 @@ struct CalendarView: View {
             if let local { router.push(.detail(local.id)) }
         } label: {
             HStack(spacing: 10) {
-                traktArt(local, symbol: "tv")
+                traktArt(local, title: entry.showTitle, tmdbID: entry.tmdbID, symbol: "tv")
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(local?.title ?? entry.showTitle)
+                    Text(RexTraktLocalMatch.localizedTitle(for: entry.showTitle, tmdbID: entry.tmdbID))
                         .font(.rex(13.5, .semibold))
                         .foregroundColor(RexTheme.textPrimary)
                         .lineLimit(1)
@@ -1712,9 +1718,9 @@ struct CalendarView: View {
             if let local { router.push(.detail(local.id)) }
         } label: {
             HStack(spacing: 10) {
-                traktArt(local, symbol: "calendar.badge.clock")
+                traktArt(local, title: entry.showTitle, tmdbID: entry.tmdbID, symbol: "calendar.badge.clock")
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(local?.title ?? entry.showTitle)
+                    Text(RexTraktLocalMatch.localizedTitle(for: entry.showTitle, tmdbID: entry.tmdbID))
                         .font(.rex(13.5, .semibold))
                         .foregroundColor(RexTheme.textPrimary)
                         .lineLimit(1)
@@ -1742,7 +1748,7 @@ struct CalendarView: View {
 
     private func traktWatchingRow(_ show: RexTraktWatchingShow) -> some View {
         let local = RexTraktLocalMatch.item(for: show.title, tmdbID: show.tmdbID)
-        let title = local?.title ?? show.title
+        let title = RexTraktLocalMatch.localizedTitle(for: show.title, tmdbID: show.tmdbID)
         let epTitle = show.nextEpisodeTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let placeholder = epTitle.isEmpty || epTitle.lowercased().hasPrefix("episode ")
         let nextLine: String = {
@@ -1756,7 +1762,7 @@ struct CalendarView: View {
             if let local { router.push(.detail(local.id)) }
         } label: {
             HStack(spacing: 10) {
-                traktArt(local, symbol: "play.tv")
+                traktArt(local, title: show.title, tmdbID: show.tmdbID, symbol: "play.tv")
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                         .font(.rex(13.5, .semibold))
