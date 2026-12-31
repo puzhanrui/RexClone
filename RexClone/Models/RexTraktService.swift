@@ -325,7 +325,7 @@ final class RexTraktService: ObservableObject {
             return updated.accessToken
         }
         refreshTask = task
-        defer { refreshTask = nil }
+        defer { if refreshTask === task { refreshTask = nil } }
         return try await task.value
     }
 
