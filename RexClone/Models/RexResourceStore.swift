@@ -75,7 +75,7 @@ enum RexResourceKind: String, CaseIterable, Codable, Identifiable {
         case .navidrome, .subsonic: return "music.note.list"
         case .appleMusic: return "music.note"
         case .audiobookshelf: return "book.fill"
-        case .catSource: return "cat"
+        case .catSource: return "pawprint.fill"
         case .local: return "folder.fill"
         }
     }

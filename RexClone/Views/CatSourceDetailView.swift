@@ -113,7 +113,7 @@ struct CatSourceDetailView: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(Color(hex: 0xE8875A).opacity(0.14))
-                    Image(systemName: "cat")
+                    Image(systemName: "pawprint.fill")
                         .font(.system(size: 22, weight: .semibold))
                         .foregroundColor(Color(hex: 0xE8875A))
                 }

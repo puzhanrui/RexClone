@@ -18,7 +18,7 @@ struct AddResourceView: View {
                     addHeader
 
                     VStack(alignment: .leading, spacing: 20) {
-                        ForEach(RexResourceCategory.allCases) { category in
+                        ForEach(RexResourceCategory.allCases.filter { $0 != .device }) { category in
                             VStack(alignment: .leading, spacing: 12) {
                                 Text(category.rawValue)
                                     .font(.rex(13, .semibold))
@@ -64,8 +64,6 @@ struct AddResourceView: View {
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
                     )
-
-                    sourceList
 
                     Spacer(minLength: 80)
                 }
@@ -174,7 +172,7 @@ struct AddResourceView: View {
                     address = preset.url
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: "cat")
+                        Image(systemName: "pawprint.fill")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundColor(Color(hex: 0xE8875A))
                         Text(preset.name)
@@ -221,76 +219,6 @@ struct AddResourceView: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .stroke(RexTheme.stroke, lineWidth: 1)
                 )
-        }
-    }
-
-    @ViewBuilder
-    private var sourceList: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("已添加的资源库")
-                .font(.rex(13, .semibold))
-                .foregroundColor(RexTheme.textSecondary)
-                .padding(.leading, 4)
-
-            if store.resources.isEmpty {
-                RexEmptyState(symbol: "tray", title: "还没有资源库", message: "添加一个资源库后，这里会列出它的名称与地址")
-                    .background(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(RexTheme.surfaceStyle(0.55))
-                    )
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(store.resources) { resource in
-                        HStack(spacing: 12) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(RexTheme.field)
-                                Image(systemName: resource.kind.symbol)
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundColor(Color(hex: resource.kind.tintHex))
-                            }
-                            .frame(width: 38, height: 38)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(resource.name)
-                                    .font(.rex(14.5, .semibold))
-                                    .foregroundColor(RexTheme.textPrimary)
-                                Text("\(resource.kind.rawValue) · \(resource.address)")
-                                    .font(.rex(11, .regular))
-                                    .foregroundColor(RexTheme.textSecondary)
-                                    .lineLimit(1)
-                            }
-
-                            Spacer()
-
-                            Button {
-                                store.remove(resource)
-                                showToast("已删除 \(resource.name)")
-                            } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundColor(Color(hex: 0xE8687A))
-                                    .frame(width: 34, height: 34)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.vertical, 10)
-
-                        if resource.id != store.resources.last?.id {
-                            RexDivider()
-                        }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .background(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(RexTheme.surfaceStyle(0.88))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .stroke(RexTheme.hairline(0.45), lineWidth: 0.8)
-                )
-            }
         }
     }
 

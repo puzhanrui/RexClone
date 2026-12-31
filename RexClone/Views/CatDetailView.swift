@@ -704,7 +704,7 @@ struct CatSourceRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "cat")
+            Image(systemName: "pawprint.fill")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundColor(RexTheme.accent)
                 .frame(width: 34, height: 34)
