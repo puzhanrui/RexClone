@@ -56,7 +56,7 @@ struct CatDetailView: View {
 
                     if !current.episodes.isEmpty {
                         episodeGrid
-                    } else if loadingDetail || (current.isCatVodJS && !didLoad) {
+                    } else if loadingDetail || (current.needsDetail && !didLoad) {
                         VStack(spacing: 8) {
                             ProgressView()
                             Text("正在加载播放地址…")
@@ -402,7 +402,7 @@ struct CatDetailView: View {
     private func loadDetailIfNeeded() async {
         let target = await MainActor.run { activeHit ?? hit }
         await MainActor.run { absorbCover() }
-        let needsDetail = target.isCatVodJS && target.episodes.isEmpty && !didLoad
+        let needsDetail = target.needsDetail && target.episodes.isEmpty && !didLoad
         guard needsDetail else { return }
         await MainActor.run {
             didLoad = true

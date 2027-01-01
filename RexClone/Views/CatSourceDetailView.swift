@@ -446,10 +446,15 @@ struct CatSourceDetailView: View {
         }
         reloadConfig()
         let result = await CatSourceService.shared.bundle(for: resource)
+        var nodeSites: [CatSourceSite] = []
+        if let result, result.sites.isEmpty {
+            // CatVod Node 源（如 youtube.js）没有静态 meta 站点表，站点要走内嵌 Node 的 /config 读取
+            nodeSites = await CatSourceService.shared.nodeSpiderSites(for: resource)
+        }
         await MainActor.run {
             isLoading = false
             if let result = result {
-                bundle = result
+                bundle = nodeSites.isEmpty ? result : result.withSites(nodeSites)
                 loadFailed = false
             } else {
                 loadFailed = true

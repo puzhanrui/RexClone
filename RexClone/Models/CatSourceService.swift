@@ -30,6 +30,12 @@ struct CatSourceHit: Identifiable, Hashable {
 
     /// 该条结果来自 TVBox / CatVod JS 爬虫（播放地址需再调 play 解析）。
     var isCatVodJS: Bool { endpoint.hasPrefix("catvod:") }
+
+    /// 该条结果来自 CatVod Node 猫源（内嵌 Node 服务，/spider/<key>/<type> 接口）。
+    var isNodeSpider: Bool { endpoint.hasPrefix("nodespider:") }
+
+    /// 搜索结果通常不带剧集，需要进详情页后再调源 detail 补全。
+    var needsDetail: Bool { isCatVodJS || isNodeSpider }
 }
 
 /// 猫源搜索结果的单个来源分组：搜索过程中按到达顺序增量追加（不重排），全部搜完后组内排序一次。
@@ -174,6 +180,8 @@ final class CatSourceService {
     private var bundleCache: [String: CatSourceBundle] = [:]
     /// 轻量解析得到的站源列表（详情页网盘 / 直播用，不触发完整配置中心解析）
     private var liteSitesCache: [String: [CatSourceSite]] = [:]
+    /// Node 猫源（CatVod Node 源）启动后从 /config 读到的站点列表，按脚本地址缓存
+    private var nodeSitesCache: [String: [CatSourceSite]] = [:]
     private var searchCache: [String: (hits: [CatSourceHit], at: Date)] = [:]
     private let lock = NSLock()
     private let searchCacheTTL: TimeInterval = 180
@@ -201,6 +209,7 @@ final class CatSourceService {
     func clearSearchCache() {
         lock.lock()
         searchCache.removeAll()
+        nodeSitesCache.removeAll()
         lock.unlock()
     }
 
@@ -414,6 +423,233 @@ final class CatSourceService {
         return (parsed, text)
     }
 
+    // MARK: - Node 猫源（CatVod Node 源：/spider/<key>/<type>/search|detail|play）
+
+    /// 是否是自带 Node 服务的猫源（导出 start()、监听本地端口并暴露 /spider 接口）。
+    /// 这类源的脚本依赖 require('http'/'https') 与 module.exports，只能由内嵌 Node 运行，
+    /// 不能走 JavaScriptCore 的 CatVod 执行路径。
+    static func looksLikeNodeSpider(_ text: String) -> Bool {
+        guard text.contains("module.exports"), text.contains("/spider/") else { return false }
+        if text.contains("function start") { return true }
+        if text.contains("catServerFactory") { return true }
+        return text.contains(".listen(")
+    }
+
+    private static func nodeEndpoint(address: String, key: String, type: Int) -> String {
+        "nodespider:\(address)|\(key)|\(type)"
+    }
+
+    private static func parseNodeEndpoint(_ endpoint: String) -> (address: String, key: String, type: Int)? {
+        guard endpoint.hasPrefix("nodespider:") else { return nil }
+        let body = String(endpoint.dropFirst("nodespider:".count))
+        let parts = body.components(separatedBy: "|")
+        guard parts.count >= 3, let type = Int(parts[parts.count - 1]) else { return nil }
+        let key = parts[parts.count - 2]
+        let address = parts.dropLast(2).joined(separator: "|")
+        guard !address.isEmpty, !key.isEmpty else { return nil }
+        return (address, key, type)
+    }
+
+    /// 启动（或复用）Node 猫源服务；不是 Node 猫源时快速返回 nil，不会启动节点
+    private func nodeContext(address: String) async -> (port: Int, script: String)? {
+        guard let text = await jsSource(forRaw: address), Self.looksLikeNodeSpider(text) else { return nil }
+        let sourceKey = CatSourceConfigStore.key(forAddress: address)
+        do {
+            let port = try await CatSourceNodeRuntime.shared.servicePort(sourceKey: sourceKey, script: text)
+            return (port, text)
+        } catch {
+            RexLog.warn(.cat, "Node 猫源启动失败 \(URL(string: address)?.host ?? "猫源")：\(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// 读取 Node 猫源 /config 暴露的站点列表（video.sites），并缓存
+    func nodeSpiderSites(for resource: RexResource) async -> [CatSourceSite] {
+        guard let jsString = Self.jsURLString(from: resource.address) else { return [] }
+        lock.lock()
+        if let cached = nodeSitesCache[jsString] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        guard let ctx = await nodeContext(address: resource.address) else { return [] }
+        guard let url = URL(string: "http://127.0.0.1:\(ctx.port)/config"),
+              let data = try? await Self.fetch(url, auth: nil, timeout: 4, deadline: nil, gated: false),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            RexLog.debug(.cat, "Node 猫源未提供 /config：\(resource.name)")
+            return []
+        }
+        let sites = await Task.detached(priority: .utility) { Self.parseNodeSites(json) }.value
+        guard !sites.isEmpty else { return [] }
+        lock.lock()
+        nodeSitesCache[jsString] = sites
+        lock.unlock()
+        RexLog.info(.cat, "Node 猫源站点 \(resource.name)：\(sites.map { "\($0.name)（\($0.id)）" }.joined(separator: "、"))")
+        return sites
+    }
+
+    static func parseNodeSites(_ json: [String: Any]) -> [CatSourceSite] {
+        var raw: [[String: Any]] = []
+        if let video = json["video"] as? [String: Any], let list = video["sites"] as? [[String: Any]] {
+            raw.append(contentsOf: list)
+        }
+        if let list = json["sites"] as? [[String: Any]] {
+            raw.append(contentsOf: list)
+        }
+        var out: [CatSourceSite] = []
+        var seen = Set<String>()
+        for item in raw {
+            let key = nodeString(item["key"]) ?? nodeString(item["id"]) ?? ""
+            let name = nodeString(item["name"]) ?? key
+            guard !key.isEmpty else { continue }
+            if let s = item["searchable"] as? NSNumber, s.intValue == 0 { continue }
+            var type = (item["type"] as? NSNumber)?.intValue ?? 3
+            if let api = item["api"] as? String {
+                // api 形如 /spider/<key>/<type>，可据此校正 key / 站点类型
+                let segs = api.components(separatedBy: "/").filter { !$0.isEmpty }
+                if let idx = segs.firstIndex(of: "spider"), segs.count > idx + 2, let t = Int(segs[idx + 2]) {
+                    type = t
+                }
+            }
+            if type <= 0 { type = 3 }
+            guard seen.insert("\(key)|\(type)").inserted else { continue }
+            out.append(CatSourceSite(
+                id: key,
+                name: name,
+                type: type,
+                category: CatSourceBundle.classify(name: name, key: key)
+            ))
+        }
+        return out
+    }
+
+    private static func nodeString(_ value: Any?) -> String? {
+        if let s = value as? String {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        }
+        if let n = value as? NSNumber { return n.stringValue }
+        return nil
+    }
+
+    /// Node 猫源搜索：识别到 Node 猫源后返回 true（即使本次超时/无结果也不再回落到 CatVod JS）
+    private func searchNodeSpider(
+        resource: RexResource,
+        query: String,
+        accumulator: CatSourceSearchAccumulator,
+        emit: @escaping ([CatSourceHitGroup]) -> Void,
+        deadline: Date
+    ) async -> Bool {
+        guard let text = await jsSource(forRaw: resource.address, deadline: deadline),
+              Self.looksLikeNodeSpider(text) else { return false }
+        let task = Task { () -> Bool in
+            await self.runNodeSpiderSearch(
+                resource: resource, query: query,
+                accumulator: accumulator, emit: emit, deadline: deadline
+            )
+            return true
+        }
+        _ = await awaitResultBeforeDeadline(deadline, task)
+        return true
+    }
+
+    /// 截止时间前等待结果；到点先返回 nil 不拖住整轮搜索（任务继续在后台跑完并落缓存）
+    private func awaitResultBeforeDeadline<T: Sendable>(_ deadline: Date, _ task: Task<T, Never>) async -> T? {
+        let left = deadline.timeIntervalSinceNow
+        guard left > 0.1 else { return nil }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+            let gate = CatOnceGate()
+            Task.detached(priority: .utility) {
+                let value = await task.value
+                gate.fire { continuation.resume(returning: value) }
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + left) {
+                gate.fire { continuation.resume(returning: nil) }
+            }
+        }
+    }
+
+    private func runNodeSpiderSearch(
+        resource: RexResource,
+        query: String,
+        accumulator: CatSourceSearchAccumulator,
+        emit: @escaping ([CatSourceHitGroup]) -> Void,
+        deadline: Date
+    ) async {
+        let sites = await nodeSpiderSites(for: resource)
+        guard !sites.isEmpty, let ctx = await nodeContext(address: resource.address) else { return }
+        let left = deadline.timeIntervalSinceNow
+        guard left > 0.3 else { return }
+        // 单次请求超时不超过整轮搜索剩余时间
+        let timeout = min(12, left - 0.15)
+        let port = ctx.port
+        let address = resource.address
+        let sourceName = resource.name
+        let started = Date()
+        var total = 0
+        await withTaskGroup(of: [CatSourceHit].self) { group in
+            for site in sites.prefix(4) {
+                let rawKey = CatSourceResourceService.rawKey(site.id)
+                guard !rawKey.isEmpty else { continue }
+                let type = max(site.type, 0)
+                group.addTask {
+                    let base = "http://127.0.0.1:\(port)/spider/\(rawKey)/\(type)"
+                    let endpoint = Self.nodeEndpoint(address: address, key: rawKey, type: type)
+                    let res = await CatSourceResourceService.postJSONRaw(
+                        "\(base)/search",
+                        body: ["wd": query, "key": query, "page": 1],
+                        timeout: timeout
+                    )
+                    guard (200..<300).contains(res.status), let json = res.json,
+                          let list = CatSourceResourceService.listItems(from: json), !list.isEmpty else {
+                        if let msg = res.message, !msg.isEmpty {
+                            RexLog.warn(.cat, "Node 猫源搜索失败 \(sourceName) \(rawKey)：\(msg)")
+                        }
+                        return []
+                    }
+                    return list.prefix(120).compactMap { self.makeHit($0, sourceName: sourceName, endpoint: endpoint) }
+                }
+            }
+            for await hits in group where !hits.isEmpty {
+                total += hits.count
+                accumulator.add(hits, sourceName: sourceName, emit: emit)
+            }
+        }
+        let ms = Int(Date().timeIntervalSince(started) * 1000)
+        RexLog.info(.cat, "猫源搜索 \"\(query)\" [\(sourceName)]: \(total) 条 · Node 源（\(sites.count) 站）· \(ms)ms")
+    }
+
+    private func resolveNodePlay(hit: CatSourceHit, flag: String, id: String) async -> String? {
+        guard let target = Self.parseNodeEndpoint(hit.endpoint),
+              let ctx = await nodeContext(address: target.address) else { return nil }
+        let base = "http://127.0.0.1:\(ctx.port)/spider/\(target.key)/\(target.type)"
+        let res = await CatSourceResourceService.postJSONRaw(
+            "\(base)/play",
+            body: ["flag": flag, "id": id],
+            timeout: 25
+        )
+        guard (200..<300).contains(res.status), let json = res.json else {
+            let msg = (res.message ?? "HTTP \(res.status)").trimmingCharacters(in: .whitespacesAndNewlines)
+            RexLog.warn(.cat, "Node 猫源播放解析失败 \(hit.sourceName)：\(msg)")
+            return nil
+        }
+        if let url = Self.extractNodePlayURL(json) {
+            return url
+        }
+        let msg = (json["msg"] as? String) ?? (json["message"] as? String) ?? "响应缺少播放地址"
+        RexLog.warn(.cat, "Node 猫源播放解析失败 \(hit.sourceName)：\(msg)")
+        return nil
+    }
+
+    private static func extractNodePlayURL(_ json: [String: Any]) -> String? {
+        for key in ["url", "playUrl", "data"] {
+            if let s = json[key] as? String, s.lowercased().hasPrefix("http") { return s }
+            if let dict = json[key] as? [String: Any],
+               let s = dict["url"] as? String, s.lowercased().hasPrefix("http") { return s }
+        }
+        return nil
+    }
+
     // MARK: - TVBox / CatVod JS 猫源
 
     /// 网页版猫源 bundle（唐三 / 豆儿）里也有 UI 用的 `function search`，不能只凭单个函数名判定为 TVBox 爬虫。
@@ -513,6 +749,21 @@ final class CatSourceService {
     /// 详情页补充：搜索结果里没有剧集时，调用爬虫 detail(vodID) 或 MacCMS ac=detail 补全。
     func loadDetail(hit: CatSourceHit) async -> CatSourceHit? {
         guard !hit.vodID.isEmpty else { return nil }
+        if hit.endpoint.hasPrefix("nodespider:") {
+            guard let target = Self.parseNodeEndpoint(hit.endpoint),
+                  let ctx = await nodeContext(address: target.address) else { return nil }
+            let base = "http://127.0.0.1:\(ctx.port)/spider/\(target.key)/\(target.type)"
+            let res = await CatSourceResourceService.postJSONRaw("\(base)/detail", body: ["id": hit.vodID], timeout: 25)
+            guard (200..<300).contains(res.status), let json = res.json,
+                  let list = CatSourceResourceService.listItems(from: json),
+                  let dict = list.first(where: { (($0["vod_id"] as? String) ?? ($0["id"] as? String) ?? "") == hit.vodID }) ?? list.first else {
+                if let msg = res.message, !msg.isEmpty {
+                    RexLog.warn(.cat, "Node 猫源详情失败 \(hit.sourceName)：\(msg)")
+                }
+                return nil
+            }
+            return makeHit(dict, sourceName: hit.sourceName, endpoint: hit.endpoint, fallback: hit)
+        }
         if hit.endpoint.hasPrefix("catvod:") {
             let raw = String(hit.endpoint.dropFirst("catvod:".count))
             guard let src = await jsSource(forRaw: raw) else { return nil }
@@ -545,17 +796,20 @@ final class CatSourceService {
     /// 播放：JS 猫源返回的剧集 url 形如 `catvod|<flag>|<id>`，需调爬虫 play(flag, id) 解析成可播地址。
     func resolvePlay(hit: CatSourceHit, episode: CatSourceEpisode) async -> String? {
         let url = episode.url
-        guard url.hasPrefix("catvod|") else {
-            return url.lowercased().hasPrefix("http") ? url : nil
+        if url.hasPrefix("catvod|") {
+            let parts = url.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count >= 3 else { return nil }
+            let flag = parts[1]
+            let vid = parts[2]
+            if hit.endpoint.hasPrefix("nodespider:") {
+                return await resolveNodePlay(hit: hit, flag: flag, id: vid)
+            }
+            let raw = String(hit.endpoint.dropFirst("catvod:".count))
+            guard let src = await jsSource(forRaw: raw) else { return nil }
+            guard let json = try? await RexModuleEngine.shared.catvod(source: src, action: "play", args: [flag, vid], timeout: 15) else { return nil }
+            return Self.parsePlayResult(json)
         }
-        let parts = url.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
-        guard parts.count >= 3 else { return nil }
-        let flag = parts[1]
-        let vid = parts[2]
-        let raw = String(hit.endpoint.dropFirst("catvod:".count))
-        guard let src = await jsSource(forRaw: raw) else { return nil }
-        guard let json = try? await RexModuleEngine.shared.catvod(source: src, action: "play", args: [flag, vid], timeout: 15) else { return nil }
-        return Self.parsePlayResult(json)
+        return url.lowercased().hasPrefix("http") ? url : nil
     }
 
     static func parsePlayResult(_ json: String) -> String? {
@@ -646,6 +900,12 @@ final class CatSourceService {
             }
             let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
             RexLog.info(.cat, "猫源搜索 \"\(q)\" [\(resource.name)]: \(sourceCount) 条 · \(eps.count) 个采集接口 · \(ms)ms")
+            return
+        }
+        // 自带 Node 服务的猫源（CatVod Node 源，如 youtube.js）：脚本依赖 http / require，
+        // 只能交给内嵌 Node 启动后走 /spider/<key>/<type>/search 搜索，不能落到 JavaScriptCore。
+        if Task.isCancelled || Date() >= deadline { return }
+        if await searchNodeSpider(resource: resource, query: q, accumulator: accumulator, emit: emit, deadline: deadline) {
             return
         }
         // 没有内嵌 MacCMS 接口时，兜底尝试 TVBox / CatVod JS 爬虫。
@@ -801,7 +1061,8 @@ final class CatSourceService {
         let content = rawContent.isEmpty ? (fallback?.content ?? "") : Self.cleanHTML(rawContent)
         let playURL = str("vod_play_url", "play_url")
         let playFrom = str("vod_play_from", "play_from")
-        let groups = Self.parsePlayGroups(playURL: playURL, playFrom: playFrom, vodID: vodID, allowNonHTTP: endpoint.hasPrefix("catvod:"))
+        let allowNonHTTP = endpoint.hasPrefix("catvod:") || endpoint.hasPrefix("nodespider:")
+        let groups = Self.parsePlayGroups(playURL: playURL, playFrom: playFrom, vodID: vodID, allowNonHTTP: allowNonHTTP)
         let best = groups.max(by: { Self.rank($0.episodes) < Self.rank($1.episodes) })
         let episodes = best?.episodes ?? (fallback?.episodes ?? [])
         let resolvedFrom = best?.name ?? (playFrom.isEmpty ? (fallback?.playFrom ?? "") : playFrom)

@@ -312,7 +312,8 @@ final class CatSourceNodeRuntime {
       console.log(line);
     }
 
-    global.catServerFactory = function (handler) { return http.createServer(handler); };
+    const factoryServers = [];
+    global.catServerFactory = function (handler) { const s = http.createServer(handler); factoryServers.push(s); return s; };
     global.catDartServerPort = function () { return 0; };
     global.messageToDart = async function (msg) { log('messageToDart', msg && msg.action || msg); return null; };
 
@@ -651,6 +652,30 @@ final class CatSourceNodeRuntime {
       for (let i = 0; i < keys.length; i++) await stopSource(keys[i]);
     }
 
+    function serverPort(server) {
+      return new Promise(function (resolve) {
+        if (!server || typeof server.address !== 'function') return resolve(0);
+        function current() {
+          try {
+            const a = server.address();
+            if (a && typeof a === 'object' && a.port) return a.port;
+          } catch (e) {}
+          return 0;
+        }
+        const p0 = current();
+        if (p0 > 0) return resolve(p0);
+        if (typeof server.once !== 'function') return resolve(0);
+        let done = false;
+        const finish = function () {
+          if (done) return;
+          done = true;
+          resolve(current());
+        };
+        server.once('listening', finish);
+        setTimeout(finish, 4000);
+      });
+    }
+
     async function startSource(key, dir) {
       // 单个源启动总限时 20 秒：慢源直接失败跳过，把启动队列让给后面的源，避免网盘搜索被一个坏源拖住
       const deadline = Date.now() + 20000;
@@ -672,7 +697,7 @@ final class CatSourceNodeRuntime {
       }
       try { process.chdir(dir); } catch (e) {}
       process.env.NODE_PATH = dir;
-      const port = await getFreePort();
+      let port = await getFreePort();
       process.env.DEV_HTTP_PORT = String(port);
       process.env.PORT = String(port);
       process.env.HOST = '127.0.0.1';
@@ -691,10 +716,23 @@ final class CatSourceNodeRuntime {
       // 宿主不传配置会触发 e.config 未定义并无限重试启动，导致 /start 永远挂起。
       // 传入通用默认配置（与 CatPaw App 宿主约定兼容），不影响忽略参数的源。
       const startConfig = { catpaw: { list: [] } };
-      await Promise.race([
+      const factoryBefore = factoryServers.length;
+      const startResult = await Promise.race([
         Promise.resolve(mod.start(startConfig)),
         new Promise(function (_, reject) { setTimeout(function () { reject(new Error('source start() timed out')); }, remaining()); })
       ]);
+      // 兼容自选随机端口的源（如 CatVod Node 源 server.listen(0)）：从 start() 返回的 server
+      // 或本次启动期间经 catServerFactory 创建的 server 上读取实际监听端口。
+      let listeningPort = port;
+      const candidates = [];
+      if (startResult && typeof startResult === 'object' && typeof startResult.address === 'function') candidates.push(startResult);
+      for (let i = factoryBefore; i < factoryServers.length; i++) candidates.push(factoryServers[i]);
+      for (let i = 0; i < candidates.length; i++) {
+        const p = await serverPort(candidates[i]);
+        if (p > 0) { listeningPort = p; break; }
+      }
+      if (listeningPort !== port) log('source listening on its own port', listeningPort, '(allocated', port + ')');
+      port = listeningPort;
       await waitPort(port, remaining());
       // 默认入口：先按 bundle 特征判定（豆儿 / 彩豆这类选项页走 /homepage），
       // 再对未知第三方源做实际 HTTP 探测兜底，避免绑定某个特定 bundle 的标识字符串。
@@ -817,6 +855,10 @@ enum CatSourceWarmup {
                 guard let lite = await CatSourceService.shared.liteBundle(for: resource), !lite.script.isEmpty else { continue }
                 let key = CatSourceConfigStore.key(forAddress: resource.address)
                 _ = try? await CatSourceNodeRuntime.shared.servicePort(sourceKey: key, script: lite.script)
+                if lite.sites.isEmpty {
+                    // CatVod Node 源没有静态 meta 站点表：提前读 /config 并缓存站点，首次搜索不用再等
+                    _ = await CatSourceService.shared.nodeSpiderSites(for: resource)
+                }
             }
         }
     }
@@ -825,6 +867,9 @@ enum CatSourceWarmup {
     static func prepare(_ resource: RexResource) {
         Task.detached(priority: .utility) {
             _ = await CatSourceService.shared.prepareSearchEndpoints(for: resource)
+            if let lite = await CatSourceService.shared.liteBundle(for: resource), lite.sites.isEmpty {
+                _ = await CatSourceService.shared.nodeSpiderSites(for: resource)
+            }
         }
     }
 }

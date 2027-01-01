@@ -147,7 +147,8 @@ enum CatSourceResolver {
         CatSourcePreset(name: "唐三", url: "https://9280.kstore.space/ceshi/index.js.md5"),
         CatSourcePreset(name: "豆儿", url: "https://woleigedouer:woleigedouer@catpaw.douer.me/index.js.md5"),
         CatSourcePreset(name: "彩豆", url: "https://raw.githubusercontent.com/fiihxrt/cat/refs/heads/main/index.js.md5"),
-        CatSourcePreset(name: "路遥", url: "https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/luyett/index.js.md5")
+        CatSourcePreset(name: "路遥", url: "https://raw.githubusercontent.com/Darklessing/catvod/refs/heads/main/luyett/index.js.md5"),
+        CatSourcePreset(name: "YouTube国漫", url: "https://raw.githubusercontent.com/puzhanrui/youtube-cat-source/main/youtube.js")
     ]
 
     private static func splitCredentials(_ raw: String) -> (url: URL, authHeader: String?)? {

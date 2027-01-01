@@ -215,6 +215,25 @@ extension CatSourceBundle {
                 fallbackURL: "https://www.alipan.com/")
     ]
 
+    /// 站点列表为空（CatVod Node 源把站点写在 /config 里）时，用运行时读取到的站点替换
+    func withSites(_ newSites: [CatSourceSite]) -> CatSourceBundle {
+        CatSourceBundle(
+            sites: newSites,
+            panEntries: panEntries,
+            configTabs: configTabs,
+            settingEntries: settingEntries,
+            hasConfigCenter: hasConfigCenter,
+            version: version,
+            configCenterSiteID: configCenterSiteID,
+            configMode: configMode,
+            configCards: configCards,
+            configCardTabs: configCardTabs,
+            hasDanmuService: hasDanmuService,
+            defaultWebPages: defaultWebPages,
+            sourceScript: sourceScript
+        )
+    }
+
     static func parse(js: String) -> CatSourceBundle {
         let text = decodeEscapes(js)
 
@@ -370,7 +389,7 @@ extension CatSourceBundle {
     static func classify(name: String, key: String) -> CatSourceSiteCategory {
         if name.contains("直播") { return .live }
         if name.contains("体育") { return .sports }
-        if name.contains("动漫") || name.contains("漫剧") { return .anime }
+        if name.contains("动漫") || name.contains("漫剧") || name.contains("国漫") { return .anime }
         if name.contains("短剧") || name.contains("短漫") { return .shortDrama }
         if name.contains("听书") || name.contains("电台") || name.contains("舞曲") { return .audio }
         if name.contains("TG搜") || name.contains("TG 搜") { return .search }
