@@ -790,6 +790,17 @@ enum CatSourceWarmup {
     static func schedule() {
         guard !started else { return }
         started = true
+        // 搜索接口预热独立并行：优先把大猫源脚本下载与采集接口提取跑起来，避免首次搜索等待。
+        // 像路遥这种 14MB 的 index.js，若等到搜索时才下载会挤占整轮搜索时限。
+        Task.detached(priority: .userInitiated) {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            let resources: [RexResource] = await MainActor.run { RexResourceStore.shared.searchableCatSources }
+            for (index, resource) in resources.enumerated() {
+                if index > 0 { try? await Task.sleep(nanoseconds: 250_000_000) }
+                _ = await CatSourceService.shared.prepareSearchEndpoints(for: resource)
+            }
+        }
+        // 节点预热：提前启动内嵌 Node 并预启动站源，进入详情页时不用再等冷启动与脚本 require
         Task.detached(priority: .utility) {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             do {
@@ -807,6 +818,13 @@ enum CatSourceWarmup {
                 let key = CatSourceConfigStore.key(forAddress: resource.address)
                 _ = try? await CatSourceNodeRuntime.shared.servicePort(sourceKey: key, script: lite.script)
             }
+        }
+    }
+
+    /// 新添加猫源后立即预热采集接口，用户第一次搜索即可命中
+    static func prepare(_ resource: RexResource) {
+        Task.detached(priority: .utility) {
+            _ = await CatSourceService.shared.prepareSearchEndpoints(for: resource)
         }
     }
 }

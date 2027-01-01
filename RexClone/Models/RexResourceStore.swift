@@ -350,6 +350,9 @@ final class RexResourceStore: ObservableObject {
         )
         resources.append(resource)
         persist()
+        if kind == .catSource {
+            CatSourceWarmup.prepare(resource)
+        }
         return resource
     }
 

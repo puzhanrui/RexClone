@@ -145,6 +145,23 @@ private final class CatSearchTimeoutFlag: @unchecked Sendable {
     }
 }
 
+/// 一次性回调闸门：确保带超时的等待只恢复一次 continuation
+private final class CatOnceGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+
+    func fire(_ action: () -> Void) {
+        lock.lock()
+        if done {
+            lock.unlock()
+            return
+        }
+        done = true
+        lock.unlock()
+        action()
+    }
+}
+
 /// 猫源（CatPaw bundle）里内嵌的是 MacCMS 采集接口。
 /// 这里从猫源 JS 里提取 provide/vod 接口，直接按 MacCMS JSON 协议搜索和取播放地址。
 final class CatSourceService {
@@ -161,8 +178,16 @@ final class CatSourceService {
     private let lock = NSLock()
     private let searchCacheTTL: TimeInterval = 180
     private var changeObserver: NSObjectProtocol?
+    /// 采集接口列表落盘：像路遥这种 14MB 的大脚本，重启后不该再重新下载 + 正则提取才能搜索
+    private let endpointsStorageKey = "rex.cat.endpoints.v1"
+    private var persistedEndpoints: [String: [String]] = [:]
 
     private init() {
+        if let data = UserDefaults.standard.data(forKey: endpointsStorageKey),
+           let saved = try? JSONDecoder().decode([String: [String]].self, from: data) {
+            persistedEndpoints = saved
+            endpointCache = saved
+        }
         changeObserver = NotificationCenter.default.addObserver(
             forName: RexResourceStore.didChangeNotification,
             object: nil,
@@ -285,8 +310,46 @@ final class CatSourceService {
         let found = Self.extractMacCMSURLs(from: text)
         lock.lock()
         endpointCache[jsString] = found
+        if !found.isEmpty {
+            persistedEndpoints[jsString] = found
+            persistEndpointsLocked()
+        }
         lock.unlock()
         return found
+    }
+
+    /// 后台预热：提前下载猫源脚本、提取并落盘采集接口。
+    /// 路遥源 index.js 有 14MB，首次搜索若临时下载会挤占整轮搜索时限，预热后搜索直接读缓存。
+    @discardableResult
+    func prepareSearchEndpoints(for resource: RexResource) async -> [String] {
+        if let direct = Self.macCMSBase(from: resource.address) {
+            return [direct]
+        }
+        guard let jsString = Self.jsURLString(from: resource.address) else { return [] }
+        guard let text = await jsSource(forRaw: resource.address) else {
+            lock.lock()
+            let cached = endpointCache[jsString] ?? []
+            lock.unlock()
+            return cached
+        }
+        let found = Self.extractMacCMSURLs(from: text)
+        lock.lock()
+        if found.isEmpty {
+            let cached = endpointCache[jsString] ?? []
+            lock.unlock()
+            return cached
+        }
+        endpointCache[jsString] = found
+        persistedEndpoints[jsString] = found
+        persistEndpointsLocked()
+        lock.unlock()
+        return found
+    }
+
+    private func persistEndpointsLocked() {
+        if let data = try? JSONEncoder().encode(persistedEndpoints) {
+            UserDefaults.standard.set(data, forKey: endpointsStorageKey)
+        }
     }
 
     // MARK: - 猫源内容解析（站源 / 网盘登录 / 设置 / 直播站点）
@@ -380,7 +443,7 @@ final class CatSourceService {
         // 合并后可避免重复下载整包 index.js，也不会两份下载互相抢带宽拖慢网盘首条结果。
         if let running = jsDownloads[jsString] {
             lock.unlock()
-            return await running.value
+            return await Self.awaitSourceValue(running, before: deadline)
         }
         let task = Task.detached(priority: .userInitiated) { [weak self] () -> String? in
             defer {
@@ -402,7 +465,25 @@ final class CatSourceService {
         }
         jsDownloads[jsString] = task
         lock.unlock()
-        return await task.value
+        return await Self.awaitSourceValue(task, before: deadline)
+    }
+
+    /// 在搜索截止时间前等待脚本下载：超时先返回 nil，后台下载继续并在完成后缓存，
+    /// 不会让一个十几 MB 的大源把整轮搜索拖过时限。
+    private static func awaitSourceValue(_ task: Task<String?, Never>, before deadline: Date?) async -> String? {
+        guard let deadline else { return await task.value }
+        let left = deadline.timeIntervalSinceNow
+        guard left > 0.2 else { return nil }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+            let gate = CatOnceGate()
+            Task.detached(priority: .utility) {
+                let value = await task.value
+                gate.fire { continuation.resume(returning: value) }
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + left) {
+                gate.fire { continuation.resume(returning: nil) }
+            }
+        }
     }
 
     private func jsSource(for resource: RexResource) async -> String? {
@@ -516,9 +597,10 @@ final class CatSourceService {
         let accumulator = CatSourceSearchAccumulator(query: q)
         let emit: ([CatSourceHitGroup]) -> Void = { snapshot in onUpdate?(snapshot) }
         // 每个猫源并发搜索、每个采集接口返回即推；进程内按来源分组增量追加，不每次重排；
-        // 整次搜索设 12 秒总时限（单请求超时不超过剩余时间），到点用现有结果定稿并组内排序一次，
+        // 整次搜索设 15 秒总时限（单请求超时不超过剩余时间），到点用现有结果定稿并组内排序一次，
         // 避免搜索页长时间停在「猫源仍在搜索」且列表反复刷新。
-        let totalTimeout: TimeInterval = 12
+        // 大猫源（如路遥 14MB）的脚本下载与接口提取已交给启动预热，搜索时通常直接命中缓存。
+        let totalTimeout: TimeInterval = 15
         let deadline = started.addingTimeInterval(totalTimeout)
         await withTaskGroup(of: Void.self) { group in
             for resource in cats {
