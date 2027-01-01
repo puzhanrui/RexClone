@@ -1046,6 +1046,8 @@ struct PlayResourceListSheet: View {
     @Environment(\.presentationMode) private var presentationMode
     @State private var sourceFilter: PlayPanSourceFilter
     @State private var mediaKind: MediaKind = .video
+    /// 默认全部网盘分组收起，先看到各网盘标题与条数，点折叠按钮再展开，不用从 600 多条里翻
+    @State private var expandedPans: Set<String> = []
     @ObservedObject private var panOrderStore = CatSourcePanOrderStore.shared
 
     init(
@@ -1133,6 +1135,7 @@ struct PlayResourceListSheet: View {
                     ScrollView(showsIndicators: false) {
                         LazyVStack(spacing: 10) {
                             ForEach(grouped) { entry in
+                                let isExpanded = expandedPans.contains(entry.pan.rawValue)
                                 HStack(spacing: 6) {
                                     Image(systemName: "externaldrive.fill")
                                         .font(.system(size: 11, weight: .semibold))
@@ -1143,18 +1146,37 @@ struct PlayResourceListSheet: View {
                                     Text("\(entry.items.count)")
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundColor(RexTheme.textTertiary)
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            if isExpanded {
+                                                expandedPans.remove(entry.pan.rawValue)
+                                            } else {
+                                                expandedPans.insert(entry.pan.rawValue)
+                                            }
+                                        }
+                                    } label: {
+                                        Image(systemName: isExpanded ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundColor(RexTheme.textPrimary.opacity(0.82))
+                                            .frame(width: 30, height: 30)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(isExpanded ? "收起\(entry.pan.rawValue)" : "展开\(entry.pan.rawValue)")
                                     Spacer(minLength: 0)
                                 }
-                                .padding(.top, 4)
+                                .padding(.top, 2)
                                 .padding(.leading, 4)
-                                ForEach(entry.items) { res in
-                                    Button {
-                                        pick(res)
-                                    } label: {
-                                        resourceRow(res)
+                                if isExpanded {
+                                    ForEach(entry.items) { res in
+                                        Button {
+                                            pick(res)
+                                        } label: {
+                                            resourceRow(res)
+                                        }
+                                        .buttonStyle(RexPressStyle())
+                                        .disabled(resolvingID != nil)
                                     }
-                                    .buttonStyle(RexPressStyle())
-                                    .disabled(resolvingID != nil)
                                 }
                             }
                             Spacer(minLength: 12)
