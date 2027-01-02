@@ -990,7 +990,11 @@ struct ModuleWidgetItemView: View {
     }
 
     private var widget: RexSubscriptionWidget? { store.widget(forURL: widgetURL) }
-    private var episodes: [RexWidgetItem] { item.children }
+    /// 只认剧集 / 子条目；相关推荐不是选集，不能当成可播剧集
+    private var episodes: [RexWidgetItem] {
+        if !item.episodeItems.isEmpty { return item.episodeItems }
+        return item.childItems
+    }
 
     private var matchedMediaID: String? { RexCatalog.matchID(title: item.displayTitle) }
 
@@ -1220,10 +1224,14 @@ struct ModuleWidgetItemView: View {
         do {
             meta = try await store.metadata(for: widget)
             let src = try await store.source(for: widget)
-            if episodes.isEmpty && !item.link.isEmpty {
-                if let detail = try await RexModuleEngine.shared.runDetail(source: src, link: item.link) {
+            let detailLink = item.link.isEmpty ? item.id : item.link
+            if episodes.isEmpty && item.videoUrl.isEmpty, !detailLink.isEmpty {
+                if let detail = try await RexModuleEngine.shared.runDetail(source: src, link: detailLink) {
                     item = detail
                 }
+            }
+            if episodes.isEmpty && item.videoUrl.isEmpty {
+                errorText = "该来源暂无播放地址，请切换其他来源"
             }
         } catch {
             errorText = "详情加载失败：\(error.localizedDescription)"
@@ -1270,10 +1278,14 @@ struct ModuleWidgetItemView: View {
             loadingEpisodeID = nil
             loadingResources = false
         }
+        let rawLink = ep.link.isEmpty ? ep.id : ep.link
+        guard !rawLink.isEmpty else {
+            showToast("该集缺少播放地址")
+            return
+        }
         do {
             let src = try await store.source(for: widget)
             var params: [String: Any] = store.paramDictionary(for: streamModule.params, widget: widget, meta: meta)
-            let rawLink = ep.link.isEmpty ? ep.id : ep.link
             params["link"] = rawLink
             params["id"] = ep.id.isEmpty ? rawLink : ep.id
             params["item"] = ["link": rawLink, "id": ep.id]

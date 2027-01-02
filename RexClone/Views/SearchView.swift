@@ -633,14 +633,11 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 18)
             }
+            if !resourceWorks.isEmpty {
+                resourceSection
+            }
             if !filteredTMDBHits.isEmpty {
                 tmdbSection
-            }
-            if !store.widgetHits.isEmpty {
-                moduleSection
-            }
-            if !store.catHits.isEmpty {
-                catSection
             }
             remotePeopleSection
             if !remoteMovies.isEmpty {
@@ -659,10 +656,205 @@ struct SearchView: View {
         }
     }
 
-    private var visibleModuleHits: [RexWidgetSearchHit] {
-        let all = store.widgetHits
-        if isExpanded("module") || all.count <= collapsedLimit { return all }
-        return Array(all.prefix(collapsedLimit))
+    /// 搜索阶段流式返回的猫源结果（按展示上限收敛，避免整表聚合时遍历完整结果）
+    private var resourceCatHits: [CatSourceHit] {
+        let grouped = store.catGroups.flatMap(\.hits)
+        if !grouped.isEmpty { return grouped }
+        return Array(store.catHits.prefix(300))
+    }
+
+    /// 把猫源与模块的原始命中按「影片」聚合：
+    /// 模块 / 猫源只是来源，不再每个来源各占一张卡；同一部片只出一张卡，卡上汇总来源与是否可播。
+    private var resourceWorks: [SearchResourceWork] {
+        let cats = resourceCatHits
+        let modules = store.widgetHits
+        guard !cats.isEmpty || !modules.isEmpty else { return [] }
+
+        func workKey(_ title: String) -> String {
+            RexTitleMatcher.normalize(title)
+        }
+        let queryLower = trimmedQuery.lowercased()
+        let queryNorm = workKey(trimmedQuery)
+
+        var order: [String] = []
+        var catBuckets: [String: [CatSourceHit]] = [:]
+        var moduleBuckets: [String: [RexWidgetSearchHit]] = [:]
+
+        for hit in cats {
+            let key = workKey(hit.title)
+            guard !key.isEmpty else { continue }
+            if catBuckets[key] == nil && moduleBuckets[key] == nil { order.append(key) }
+            catBuckets[key, default: []].append(hit)
+        }
+        for hit in modules {
+            let key = workKey(hit.item.displayTitle)
+            guard !key.isEmpty else { continue }
+            if catBuckets[key] == nil && moduleBuckets[key] == nil { order.append(key) }
+            moduleBuckets[key, default: []].append(hit)
+        }
+
+        let works: [SearchResourceWork] = order.map { key in
+            let sortedCat = (catBuckets[key] ?? []).sorted { a, b in
+                let ae = a.title.lowercased() == queryLower
+                let be = b.title.lowercased() == queryLower
+                if ae != be { return ae }
+                let ap = !a.pic.isEmpty
+                let bp = !b.pic.isEmpty
+                if ap != bp { return ap }
+                if a.episodeCount != b.episodeCount { return a.episodeCount > b.episodeCount }
+                return a.sourceName < b.sourceName
+            }
+            let sortedMod = (moduleBuckets[key] ?? []).sorted { a, b in
+                let ap = !a.item.videoUrl.isEmpty || !a.item.episodeItems.isEmpty || !a.item.childItems.isEmpty
+                let bp = !b.item.videoUrl.isEmpty || !b.item.episodeItems.isEmpty || !b.item.childItems.isEmpty
+                if ap != bp { return ap }
+                let al = !a.item.link.isEmpty
+                let bl = !b.item.link.isEmpty
+                if al != bl { return al }
+                return a.widgetTitle < b.widgetTitle
+            }
+
+            let title = sortedCat.first?.title ?? sortedMod.first?.item.displayTitle ?? key
+            let catPic = sortedCat.first(where: { !$0.pic.isEmpty })?.pic ?? ""
+            let modulePic = sortedMod.first(where: { !$0.item.imageURL.isEmpty })?.item.imageURL ?? ""
+            let poster = catPic.isEmpty ? modulePic : catPic
+            let overview = sortedCat.first(where: { !$0.content.isEmpty })?.content
+                ?? sortedMod.first(where: { !$0.item.summary.isEmpty })?.item.summary
+                ?? ""
+
+            let yearFromCat = sortedCat.compactMap { hit -> String? in
+                let digits = hit.year.filter { $0.isNumber }
+                return digits.isEmpty ? nil : String(digits.prefix(4))
+            }.first
+            let yearFromModule = sortedMod.compactMap { hit -> String? in
+                let value = hit.item.releaseDate
+                return value.isEmpty ? nil : String(value.prefix(4))
+            }.first
+            let year = yearFromCat ?? yearFromModule ?? ""
+
+            let episodes = sortedCat.max(by: { $0.episodeCount < $1.episodeCount })?.episodes ?? []
+            let modulePlayable = sortedMod.contains {
+                !$0.item.videoUrl.isEmpty || !$0.item.episodeItems.isEmpty || !$0.item.childItems.isEmpty
+            }
+            let directPlayable = !episodes.isEmpty || modulePlayable
+
+            var labels: [String] = []
+            for hit in sortedCat {
+                let label = "猫源·\(hit.sourceName)"
+                if !labels.contains(label) { labels.append(label) }
+            }
+            for hit in sortedMod {
+                let label = "模块·\(hit.widgetTitle)"
+                if !labels.contains(label) { labels.append(label) }
+            }
+            let shownLabels = labels.prefix(2).joined(separator: " / ")
+            let sourceLine = labels.count > 2 ? "\(shownLabels) +\(labels.count - 2)" : shownLabels
+
+            let lineText: String
+            if episodes.count > 1 {
+                lineText = "\(episodes.count) 条线路"
+            } else if directPlayable {
+                lineText = "可直接播放"
+            } else {
+                lineText = "进详情解析"
+            }
+            let metaLine = [year, lineText].filter { !$0.isEmpty }.joined(separator: " · ")
+
+            return SearchResourceWork(
+                id: key,
+                title: title,
+                posterURL: poster,
+                metaLine: metaLine,
+                sourceLine: sourceLine,
+                overview: overview,
+                year: year,
+                episodes: episodes,
+                directPlayable: directPlayable,
+                catHits: sortedCat,
+                moduleHits: sortedMod
+            )
+        }
+
+        return works.sorted { a, b in
+            let aKey = workKey(a.title)
+            let bKey = workKey(b.title)
+            let ae = !queryNorm.isEmpty && aKey == queryNorm
+            let be = !queryNorm.isEmpty && bKey == queryNorm
+            if ae != be { return ae }
+            if a.directPlayable != b.directPlayable { return a.directPlayable }
+            let aCount = a.catHits.count + a.moduleHits.count
+            let bCount = b.catHits.count + b.moduleHits.count
+            if aCount != bCount { return aCount > bCount }
+            if a.episodes.count != b.episodes.count { return a.episodes.count > b.episodes.count }
+            return a.title < b.title
+        }
+    }
+
+    private var resourceSection: some View {
+        let works = resourceWorks
+        let expanded = isExpanded("resources")
+        let collapsedCount = 6
+        let shown = expanded ? works : Array(works.prefix(collapsedCount))
+        let searching = store.isSearchingCat || store.isSearchingModules
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text("资源")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(RexTheme.textPrimary)
+                Text("\(works.count) 部")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(RexTheme.textSecondary)
+                Spacer()
+                if searching {
+                    HStack(spacing: 5) {
+                        ProgressView()
+                            .scaleEffect(0.65)
+                        Text("搜索中")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(RexTheme.textSecondary)
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 12),
+                    GridItem(.flexible(), spacing: 12)
+                ],
+                spacing: 16
+            ) {
+                ForEach(shown) { work in
+                    Button {
+                        openWork(work)
+                    } label: {
+                        SearchResourceCard(
+                            title: work.title,
+                            posterURL: work.posterURL,
+                            metaLine: work.metaLine,
+                            sourceLine: work.sourceLine,
+                            directPlayable: work.directPlayable
+                        )
+                    }
+                    .buttonStyle(RexPressStyle())
+                }
+            }
+            .padding(.horizontal, 16)
+
+            if works.count > collapsedCount {
+                expandButton("resources", total: works.count, unit: "部")
+            }
+        }
+    }
+
+    /// 点聚合卡：有猫源就走统一聚合详情（会继续汇总其他猫源 / 模块）；只有模块则直接进模块详情
+    private func openWork(_ work: SearchResourceWork) {
+        if let cat = work.bestCat {
+            openDetail(title: work.title, seed: RexDetailSeed(cat: cat))
+        } else if let module = work.bestModule {
+            if isRemoteSearch { historyStore.record(trimmedQuery) }
+            router.push(.widgetItem(module.widgetURL, module.item))
+        }
     }
 
     private var filteredTMDBHits: [RexTMDBItem] {
@@ -709,54 +901,6 @@ struct SearchView: View {
 
             if filteredTMDBHits.count > collapsedLimit {
                 expandButton("tmdb", total: filteredTMDBHits.count)
-            }
-        }
-    }
-
-    private var moduleSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
-                Text("模块")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                Text("\(store.widgetHits.count)")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(RexTheme.textSecondary)
-                Spacer()
-            }
-            .padding(.horizontal, 18)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(visibleModuleHits) { hit in
-                        Button {
-                            router.push(.widgetItem(hit.widgetURL, hit.item))
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                RexRemoteImage(urlString: hit.item.imageURL)
-                                    .frame(width: 106, height: 150)
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                Text(hit.item.displayTitle)
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundColor(RexTheme.textPrimary)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(width: 106, alignment: .leading)
-                                Text(hit.widgetTitle)
-                                    .font(.system(size: 10.5, weight: .regular))
-                                    .foregroundColor(RexTheme.textSecondary)
-                                    .lineLimit(1)
-                                    .frame(width: 106, alignment: .leading)
-                            }
-                        }
-                        .buttonStyle(RexPressStyle())
-                    }
-                }
-                .padding(.horizontal, 18)
-            }
-
-            if store.widgetHits.count > collapsedLimit {
-                expandButton("module", total: store.widgetHits.count)
             }
         }
     }
@@ -836,64 +980,6 @@ struct SearchView: View {
 
             if hits.count > collapsedLimit {
                 expandButton(key, total: hits.count)
-            }
-        }
-    }
-
-    /// 猫源结果按来源分区展示：每个来源独立一组，流式结果只往对应分组追加，不再整表重排
-    private var catDisplayGroups: [CatSourceHitGroup] {
-        if !store.catGroups.isEmpty { return store.catGroups }
-        guard !store.catHits.isEmpty else { return [] }
-        return [CatSourceHitGroup(sourceName: "猫源", hits: Array(store.catHits.prefix(120)))]
-    }
-
-    private var catSection: some View {
-        let groups = catDisplayGroups
-        let expanded = isExpanded("cat")
-        let collapsedPerSource = 3
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 6) {
-                Text("猫源")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundColor(RexTheme.textPrimary)
-                Text("\(store.catHits.count)")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(RexTheme.textSecondary)
-                Spacer()
-            }
-            .padding(.horizontal, 18)
-
-            ForEach(groups) { group in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Text(group.sourceName)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(RexTheme.textSecondary)
-                        Text("\(group.hits.count)")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(RexTheme.textTertiary)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 18)
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 14) {
-                            ForEach(expanded ? group.hits : Array(group.hits.prefix(collapsedPerSource))) { hit in
-                                Button {
-                                    openDetail(title: hit.title, seed: RexDetailSeed(cat: hit))
-                                } label: {
-                                    CatSourceCard(hit: hit)
-                                }
-                                .buttonStyle(RexPressStyle())
-                            }
-                        }
-                        .padding(.horizontal, 18)
-                    }
-                }
-            }
-
-            if groups.contains(where: { $0.hits.count > collapsedPerSource }) {
-                expandButton("cat", total: store.catHits.count)
             }
         }
     }
@@ -1539,6 +1625,70 @@ private struct SourcePickerArrow: Shape {
         path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
         path.closeSubpath()
         return path
+    }
+}
+
+// MARK: - 搜索资源聚合
+
+/// 猫源 + 模块按影片聚合后的搜索结果：同一部片只有一张卡
+private struct SearchResourceWork: Identifiable {
+    let id: String
+    let title: String
+    let posterURL: String
+    let metaLine: String
+    let sourceLine: String
+    let overview: String
+    let year: String
+    let episodes: [CatSourceEpisode]
+    let directPlayable: Bool
+    let catHits: [CatSourceHit]
+    let moduleHits: [RexWidgetSearchHit]
+
+    var bestCat: CatSourceHit? { catHits.first }
+    var bestModule: RexWidgetSearchHit? { moduleHits.first }
+}
+
+private struct SearchResourceCard: View {
+    let title: String
+    let posterURL: String
+    let metaLine: String
+    let sourceLine: String
+    let directPlayable: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            RexRemoteImage(urlString: posterURL)
+                .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(alignment: .topLeading) {
+                    Text(directPlayable ? "可播" : "待解析")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundColor(directPlayable ? .white : RexTheme.textPrimary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 22)
+                        .background(Capsule().fill(directPlayable ? RexTheme.accent : RexTheme.surface(0.88)))
+                        .padding(8)
+                }
+
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(RexTheme.textPrimary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(metaLine)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(RexTheme.textSecondary)
+                .lineLimit(1)
+
+            Text(sourceLine)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundColor(RexTheme.accent)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

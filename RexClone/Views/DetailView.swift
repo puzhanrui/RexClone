@@ -1141,19 +1141,26 @@ struct DetailView: View {
     }
 
     private func playDefault() {
-        if let first = panItems.first {
+        // 立即播放优先挑已经有剧集的猫源，其次能直接打开详情的模块，避免点到空线路 / 过期网盘
+        if let playableCat = catHits.first(where: { !$0.episodes.isEmpty }) {
+            router.push(.catDetail(playableCat))
+        } else if let moduleHit = widgetHits.first(where: {
+            !$0.item.videoUrl.isEmpty || !$0.item.episodeItems.isEmpty || !$0.item.childItems.isEmpty || !$0.item.link.isEmpty
+        }) {
+            router.push(.widgetItem(moduleHit.widgetURL, moduleHit.item))
+        } else if let first = panItems.first {
             switch first.kind {
             case .catSource:
                 if let res = first.catResource { openResource(res) }
             case .module:
                 if let hit = first.moduleHit { router.push(.widgetItem(hit.widgetURL, hit.item)) }
             }
+        } else if let first = catHits.first {
+            router.push(.catDetail(first))
         } else if let first = liveChannels.first {
             playLive(first)
         } else if let first = liveSites.first {
             detailSheet = .liveSite(first)
-        } else if let first = catHits.first {
-            router.push(.catDetail(first))
         } else {
             showToast((catLoading || widgetLoading || playResLoading || liveLoading) ? "正在加载资源…" : "暂无可用资源")
         }

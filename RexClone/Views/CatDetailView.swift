@@ -56,7 +56,7 @@ struct CatDetailView: View {
 
                     if !current.episodes.isEmpty {
                         episodeGrid
-                    } else if loadingDetail || (current.needsDetail && !didLoad) {
+                    } else if loadingDetail || !didLoad {
                         VStack(spacing: 8) {
                             ProgressView()
                             Text("正在加载播放地址…")
@@ -339,6 +339,8 @@ struct CatDetailView: View {
             sourceHits = [hit]
             absorbCover()
         }
+        // 详情补全与全量猫源搜索并行：点进来先用当前这一条立刻补剧集，不再等整轮搜索结束
+        async let detailTask: Void = loadDetailIfNeeded()
         async let catTask = CatSourceService.shared.hits(forTitle: hit.title) { partial in
             Task { @MainActor in
                 guard !Task.isCancelled else { return }
@@ -362,9 +364,9 @@ struct CatDetailView: View {
                 sourceHits = merged
             }
         }
+        await detailTask
         await panTask
         if Task.isCancelled { return }
-        await loadDetailIfNeeded()
     }
 
     private func loadPanResources(title: String) async {
@@ -402,12 +404,15 @@ struct CatDetailView: View {
     private func loadDetailIfNeeded() async {
         let target = await MainActor.run { activeHit ?? hit }
         await MainActor.run { absorbCover() }
-        let needsDetail = target.needsDetail && target.episodes.isEmpty && !didLoad
-        guard needsDetail else { return }
-        await MainActor.run {
+        // 搜索结果不带剧集时，不管来自 JS 猫源还是纯 MacCMS 采集接口，都补拉一次详情；
+        // 之前只对 JS / Node 源补详情，MacCMS 空剧集直接落到「暂无播放地址」。
+        let shouldStart = await MainActor.run { () -> Bool in
+            guard target.episodes.isEmpty, !didLoad else { return false }
             didLoad = true
             loadingDetail = true
+            return true
         }
+        guard shouldStart else { return }
         if let loaded = await CatSourceService.shared.loadDetail(hit: target) {
             let stillActive = await MainActor.run { (activeHit ?? hit).id == target.id }
             if stillActive {
