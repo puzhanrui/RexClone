@@ -96,6 +96,9 @@ struct RexHistoryEpisode: Codable, Hashable {
 /// 猫源结果的轻量快照：用于历史续播时重新解析 `catvod|` 播放地址
 struct RexHistoryHit: Codable, Hashable {
     var sourceName: String
+    /// 站点名 / 标签为可选：兼容升级前已持久化的历史快照（解码缺失时为 nil）
+    var siteName: String?
+    var siteTag: String?
     var endpoint: String
     var vodID: String
     var title: String
@@ -111,6 +114,8 @@ struct RexHistoryHit: Codable, Hashable {
 
     init(_ hit: CatSourceHit) {
         sourceName = hit.sourceName
+        siteName = hit.siteName
+        siteTag = hit.siteTag
         endpoint = hit.endpoint
         vodID = hit.vodID
         title = hit.title
@@ -129,6 +134,8 @@ struct RexHistoryHit: Codable, Hashable {
         CatSourceHit(
             id: "\(sourceName)|\(endpoint)|\(vodID)|\(title)",
             sourceName: sourceName,
+            siteName: siteName ?? "",
+            siteTag: siteTag ?? "采",
             endpoint: endpoint,
             vodID: vodID,
             title: title,

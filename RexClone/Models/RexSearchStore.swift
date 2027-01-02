@@ -430,22 +430,26 @@ final class RexSearchStore: ObservableObject {
                 }
                 if catActive {
                     group.addTask {
-                        let cats = await CatSourceService.shared.search(q, onSourceState: { name, searching in
-                            Task { @MainActor [weak self] in
-                                guard let self = self, self.activeQuery == q, !Task.isCancelled else { return }
-                                self.catSearchStates[name] = searching
-                                if !searching { self.doneCatCount = self.catSearchStates.values.filter { !$0 }.count }
+                        let cats = await CatSourceService.shared.search(
+                            q,
+                            onUpdate: { partialGroups in
+                                // 聚合器已按 1 秒节流推送分组快照，这里直接落到主线程，不再额外节流
+                                Task { @MainActor [weak self] in
+                                    guard let self = self, self.activeQuery == q, self.isSearchingCat, !Task.isCancelled else { return }
+                                    // 只增不减：避免比最终结果更早的旧快照覆盖掉更新后的列表
+                                    let count = partialGroups.reduce(0) { $0 + $1.hits.count }
+                                    guard count >= self.catHits.count else { return }
+                                    self.applyCatGroups(partialGroups)
+                                }
+                            },
+                            onSourceState: { name, searching in
+                                Task { @MainActor [weak self] in
+                                    guard let self = self, self.activeQuery == q, !Task.isCancelled else { return }
+                                    self.catSearchStates[name] = searching
+                                    if !searching { self.doneCatCount = self.catSearchStates.values.filter { !$0 }.count }
+                                }
                             }
-                        }) { partialGroups in
-                            // 聚合器已按 1 秒节流推送分组快照，这里直接落到主线程，不再额外节流
-                            Task { @MainActor [weak self] in
-                                guard let self = self, self.activeQuery == q, self.isSearchingCat, !Task.isCancelled else { return }
-                                // 只增不减：避免比最终结果更早的旧快照覆盖掉更新后的列表
-                                let count = partialGroups.reduce(0) { $0 + $1.hits.count }
-                                guard count >= self.catHits.count else { return }
-                                self.applyCatGroups(partialGroups)
-                            }
-                        }
+                        )
                         return .cat(cats)
                     }
                 }
