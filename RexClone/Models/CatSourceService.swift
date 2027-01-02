@@ -9,6 +9,11 @@ struct CatSourceEpisode: Identifiable, Hashable {
 struct CatSourceHit: Identifiable, Hashable {
     let id: String
     let sourceName: String
+    /// 命中所属站点名：取自猫源脚本站点表 meta.name 原文（如「盘」多多）；
+    /// 对不上站点表时为采集接口域名；整源搜索（JS / Node 爬虫）时为空。
+    let siteName: String
+    /// 站点标签：盘 / 直 / 采 / 源（源 = 整源搜索无站点表）
+    let siteTag: String
     let endpoint: String
     let vodID: String
     let title: String
@@ -38,47 +43,56 @@ struct CatSourceHit: Identifiable, Hashable {
     var needsDetail: Bool { isCatVodJS || isNodeSpider }
 }
 
-/// 猫源搜索结果的单个来源分组：搜索过程中按到达顺序增量追加（不重排），全部搜完后组内排序一次。
+/// 猫源搜索结果的单个来源分组：按「猫源 + 站点」聚合，站点名是猫源自带的 meta.name 原文。
+/// 搜索过程中按到达顺序增量追加（不重排），全部搜完后组内排序一次。
 struct CatSourceHitGroup: Identifiable, Equatable {
-    let sourceName: String
+    let catName: String
+    let siteName: String
+    let tag: String
     let hits: [CatSourceHit]
-    var id: String { sourceName }
+
+    var id: String { "\(catName)|\(siteName)" }
+    /// 左栏行显示名：有站点名用站点名，整源搜索用猫源名
+    var displayName: String { siteName.isEmpty ? catName : siteName }
 }
 
-/// 猫源搜索（搜索页「猫源」卡片）结果聚合器：多个猫源 / 多个采集接口并发返回时统一去重、按来源分组、节流推送。
+/// 猫源搜索（搜索页「猫源」卡片）结果聚合器：多个猫源 / 多个采集接口并发返回时统一去重、按「猫源+站点」分组、节流推送。
 private final class CatSourceSearchAccumulator: @unchecked Sendable {
     private let lock = NSLock()
     private let query: String
     private let minEmitInterval: TimeInterval
-    /// 界面推送时每个来源最多展示的条数（完整结果仍保留在 fullHits 里，供最终排序与详情页匹配）
-    private let displayCapPerSource: Int
-    private var sourceOrder: [String] = []
-    private var displayBySource: [String: [CatSourceHit]] = [:]
+    /// 界面推送时每个分组最多展示的条数（完整结果仍保留在 fullHits 里，供最终排序与详情页匹配）
+    private let displayCapPerGroup: Int
+    private var groupOrder: [String] = []
+    private var groupMeta: [String: (cat: String, site: String, tag: String)] = [:]
+    private var displayByGroup: [String: [CatSourceHit]] = [:]
     private var fullHits: [CatSourceHit] = []
     private var seen = Set<String>()
     private var lastEmit = Date.distantPast
     private var hasPending = false
 
-    init(query: String, displayCapPerSource: Int = 120, minEmitInterval: TimeInterval = 1.0) {
+    init(query: String, displayCapPerGroup: Int = 120, minEmitInterval: TimeInterval = 1.0) {
         self.query = query
-        self.displayCapPerSource = displayCapPerSource
+        self.displayCapPerGroup = displayCapPerGroup
         self.minEmitInterval = minEmitInterval
     }
 
-    /// 按来源追加一批结果；不排序，到节流间隔才推送分组快照（回调在锁外发出，避免持锁回调）
-    func add(_ list: [CatSourceHit], sourceName: String, emit: ([CatSourceHitGroup]) -> Void) {
+    /// 按分组追加一批结果；不排序，到节流间隔才推送分组快照（回调在锁外发出，避免持锁回调）
+    func add(_ list: [CatSourceHit], emit: ([CatSourceHitGroup]) -> Void) {
         guard !list.isEmpty else { return }
         lock.lock()
         var added = 0
         for hit in list where seen.insert(hit.id).inserted {
+            let key = "\(hit.sourceName)|\(hit.siteName)"
+            if displayByGroup[key] == nil {
+                displayByGroup[key] = []
+                groupMeta[key] = (hit.sourceName, hit.siteName, hit.siteTag)
+                groupOrder.append(key)
+            }
             fullHits.append(hit)
             added += 1
-            if displayBySource[sourceName] == nil {
-                displayBySource[sourceName] = []
-                sourceOrder.append(sourceName)
-            }
-            if (displayBySource[sourceName]?.count ?? 0) < displayCapPerSource {
-                displayBySource[sourceName]?.append(hit)
+            if (displayByGroup[key]?.count ?? 0) < displayCapPerGroup {
+                displayByGroup[key]?.append(hit)
             }
         }
         guard added > 0 else {
@@ -90,23 +104,24 @@ private final class CatSourceSearchAccumulator: @unchecked Sendable {
         if Date().timeIntervalSince(lastEmit) >= minEmitInterval {
             lastEmit = Date()
             hasPending = false
-            snapshot = Self.groups(order: sourceOrder, bySource: displayBySource)
+            snapshot = Self.groups(order: groupOrder, meta: groupMeta, byGroup: displayByGroup)
         }
         lock.unlock()
         if let snapshot { emit(snapshot) }
     }
 
-    /// 搜索结束：对每个来源组内按「精确匹配 > 集数多 > 标题」排序一次，推送最终分组，返回排序后的完整结果
+    /// 搜索结束：对每个分组内按「精确匹配 > 集数多 > 标题」排序一次，推送最终分组，返回排序后的完整结果
     func finish(emit: ([CatSourceHitGroup]) -> Void) -> [CatSourceHit] {
         lock.lock()
         let sortedAll = Self.sorted(fullHits, query: query)
-        var sortedBySource: [String: [CatSourceHit]] = [:]
+        var sortedByGroup: [String: [CatSourceHit]] = [:]
         for hit in sortedAll {
-            if (sortedBySource[hit.sourceName]?.count ?? 0) < displayCapPerSource {
-                sortedBySource[hit.sourceName, default: []].append(hit)
+            let key = "\(hit.sourceName)|\(hit.siteName)"
+            if (sortedByGroup[key]?.count ?? 0) < displayCapPerGroup {
+                sortedByGroup[key, default: []].append(hit)
             }
         }
-        let groups = Self.groups(order: sourceOrder, bySource: sortedBySource)
+        let groups = Self.groups(order: groupOrder, meta: groupMeta, byGroup: sortedByGroup)
         hasPending = false
         lastEmit = Date()
         lock.unlock()
@@ -114,10 +129,10 @@ private final class CatSourceSearchAccumulator: @unchecked Sendable {
         return sortedAll
     }
 
-    private static func groups(order: [String], bySource: [String: [CatSourceHit]]) -> [CatSourceHitGroup] {
-        order.compactMap { name in
-            guard let list = bySource[name], !list.isEmpty else { return nil }
-            return CatSourceHitGroup(sourceName: name, hits: list)
+    private static func groups(order: [String], meta: [String: (cat: String, site: String, tag: String)], byGroup: [String: [CatSourceHit]]) -> [CatSourceHitGroup] {
+        order.compactMap { key in
+            guard let list = byGroup[key], !list.isEmpty, let m = meta[key] else { return nil }
+            return CatSourceHitGroup(catName: m.cat, siteName: m.site, tag: m.tag, hits: list)
         }
     }
 
@@ -517,7 +532,8 @@ final class CatSourceService {
                 id: key,
                 name: name,
                 type: type,
-                category: CatSourceBundle.classify(name: name, key: key)
+                category: CatSourceBundle.classify(name: name, key: key),
+                api: (item["api"] as? String) ?? ""
             ))
         }
         return out
@@ -607,12 +623,12 @@ final class CatSourceService {
                         }
                         return []
                     }
-                    return list.prefix(120).compactMap { self.makeHit($0, sourceName: sourceName, endpoint: endpoint) }
+                    return list.prefix(120).compactMap { self.makeHit($0, sourceName: sourceName, siteTag: "源", endpoint: endpoint) }
                 }
             }
             for await hits in group where !hits.isEmpty {
                 total += hits.count
-                accumulator.add(hits, sourceName: sourceName, emit: emit)
+                accumulator.add(hits, emit: emit)
             }
         }
         let ms = Int(Date().timeIntervalSince(started) * 1000)
@@ -832,7 +848,7 @@ final class CatSourceService {
 
     // MARK: - 搜索 / 详情
 
-    func search(_ query: String, onUpdate: (([CatSourceHitGroup]) -> Void)? = nil) async -> [CatSourceHit] {
+    func search(_ query: String, onUpdate: (([CatSourceHitGroup]) -> Void)? = nil, onSourceState: ((String, Bool) -> Void)? = nil) async -> [CatSourceHit] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
         lock.lock()
@@ -860,7 +876,7 @@ final class CatSourceService {
             for resource in cats {
                 if Task.isCancelled || Date() >= deadline { break }
                 group.addTask {
-                    await self.searchOneSource(resource: resource, query: q, accumulator: accumulator, emit: emit, deadline: deadline)
+                    await self.searchOneSource(resource: resource, query: q, accumulator: accumulator, emit: emit, onState: onSourceState, deadline: deadline)
                 }
             }
         }
@@ -877,29 +893,81 @@ final class CatSourceService {
         return sorted
     }
 
+    /// 端点与站点名的对应关系：站点名取自猫源脚本站点表 meta.name 原文（「盘」多多这类），
+    /// 用 meta.api 与接口的 host 对号；对不上站点表的接口用接口域名，标签为「采」。
+    struct EndpointSiteInfo {
+        let endpoint: String
+        let siteName: String
+        let tag: String
+    }
+
+    /// 站点标签只依据猫源自带的站点名原文判断，不自行造前缀。
+    static func siteTag(forName name: String) -> String {
+        if name.contains("「盘」") { return "盘" }
+        if name.contains("「直」") { return "直" }
+        return "采"
+    }
+
+    private static func normalizedEndpoint(_ raw: String) -> String {
+        var s = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["https://", "http://"] where s.hasPrefix(prefix) { s.removeFirst(prefix.count) }
+        while s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
+
+    /// 把采集接口对回站点名：先精确匹配 meta.api，再按 host 匹配；都没有就显示接口域名。
+    func endpointSiteInfos(for resource: RexResource, deadline: Date? = nil) async -> [EndpointSiteInfo] {
+        let eps = await endpoints(for: resource, deadline: deadline)
+        guard !eps.isEmpty else { return [] }
+        var byAPI: [String: CatSourceSite] = [:]
+        var byHost: [String: CatSourceSite] = [:]
+        if let lite = await liteBundle(for: resource) {
+            for site in lite.sites where !site.api.isEmpty {
+                byAPI[Self.normalizedEndpoint(site.api)] = site
+                if let host = URL(string: site.api)?.host?.lowercased(), !host.isEmpty {
+                    byHost[host] = site
+                }
+            }
+        }
+        return eps.map { ep in
+            let norm = Self.normalizedEndpoint(ep)
+            let host = URL(string: ep)?.host?.lowercased() ?? ""
+            if let site = byAPI[norm] ?? (host.isEmpty ? nil : byHost[host]) {
+                return EndpointSiteInfo(endpoint: ep, siteName: site.name, tag: Self.siteTag(forName: site.name))
+            }
+            return EndpointSiteInfo(endpoint: ep, siteName: host.isEmpty ? "采集接口" : host, tag: "采")
+        }
+    }
+
     /// 单个猫源的搜索：MacCMS 采集接口优先（每个接口返回即回调），否则兜底 TVBox / CatVod JS 爬虫。
     private func searchOneSource(
         resource: RexResource,
         query q: String,
         accumulator: CatSourceSearchAccumulator,
         emit: @escaping ([CatSourceHitGroup]) -> Void,
+        onState: ((String, Bool) -> Void)? = nil,
         deadline: Date
     ) async {
         if Task.isCancelled || Date() >= deadline { return }
+        onState?(resource.name, true)
+        defer { onState?(resource.name, false) }
         let sourceStarted = Date()
         // 优先走通用的 MacCMS 采集接口并发探测：
         // 唐三 / 豆儿 / 彩豆 / 路遥及任意同类 CatPaw bundle 都从这里命中
-        let eps = await endpoints(for: resource, deadline: deadline)
+        let siteInfos = await endpointSiteInfos(for: resource, deadline: deadline)
         if Task.isCancelled || Date() >= deadline { return }
-        if !eps.isEmpty {
+        if !siteInfos.isEmpty {
             var sourceCount = 0
-            _ = await fetchListsConcurrently(endpoints: eps, query: q, deadline: deadline) { endpoint, list in
+            _ = await fetchListsConcurrently(endpoints: siteInfos.map(\.endpoint), query: q, deadline: deadline) { endpoint, list in
                 sourceCount += list.count
-                let hits = list.map { self.makeHit($0, sourceName: resource.name, endpoint: endpoint) }
-                accumulator.add(hits, sourceName: resource.name, emit: emit)
+                let info = siteInfos.first { $0.endpoint == endpoint }
+                let hits = list.map {
+                    self.makeHit($0, sourceName: resource.name, siteName: info?.siteName ?? "", siteTag: info?.tag ?? "采", endpoint: endpoint)
+                }
+                accumulator.add(hits, emit: emit)
             }
             let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
-            RexLog.info(.cat, "猫源搜索 \"\(q)\" [\(resource.name)]: \(sourceCount) 条 · \(eps.count) 个采集接口 · \(ms)ms")
+            RexLog.info(.cat, "猫源搜索 \"\(q)\" [\(resource.name)]: \(sourceCount) 条 · \(siteInfos.count) 个采集接口 · \(ms)ms")
             return
         }
         // 自带 Node 服务的猫源（CatVod Node 源，如 youtube.js）：脚本依赖 http / require，
@@ -918,8 +986,8 @@ final class CatSourceService {
             if let list = await catvodList(src: text, action: "search", args: [q], timeout: min(8, left)),
                !list.isEmpty {
                 let endpoint = "catvod:" + resource.address
-                let hits = list.map { self.makeHit($0, sourceName: resource.name, endpoint: endpoint) }
-                accumulator.add(hits, sourceName: resource.name, emit: emit)
+                let hits = list.map { self.makeHit($0, sourceName: resource.name, siteTag: "源", endpoint: endpoint) }
+                accumulator.add(hits, emit: emit)
                 let ms = Int(Date().timeIntervalSince(sourceStarted) * 1000)
                 RexLog.info(.cat, "猫源搜索 \"\(q)\" [\(resource.name)]: \(list.count) 条 · CatVod JS · \(ms)ms")
                 return
@@ -1029,7 +1097,7 @@ final class CatSourceService {
         return list
     }
 
-    private func makeHit(_ dict: [String: Any], sourceName: String, endpoint: String, fallback: CatSourceHit? = nil) -> CatSourceHit {
+    private func makeHit(_ dict: [String: Any], sourceName: String, siteName: String = "", siteTag: String = "采", endpoint: String, fallback: CatSourceHit? = nil) -> CatSourceHit {
         func str(_ keys: String...) -> String {
             for key in keys {
                 if let v = dict[key] as? String {
@@ -1069,6 +1137,8 @@ final class CatSourceService {
         return CatSourceHit(
             id: "\(sourceName)|\(endpoint)|\(vodID)|\(title)",
             sourceName: sourceName,
+            siteName: siteName.isEmpty ? (fallback?.siteName ?? "") : siteName,
+            siteTag: siteTag == "采" ? (fallback?.siteTag ?? "采") : siteTag,
             endpoint: endpoint,
             vodID: vodID,
             title: title,

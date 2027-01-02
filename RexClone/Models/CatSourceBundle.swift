@@ -58,13 +58,16 @@ struct CatSourceSite: Identifiable, Hashable {
     let category: CatSourceSiteCategory
     /// 猫源配置中心里该站点的设置类型：domain / cookie / domain-cookie / account / tg ...
     let configType: String?
+    /// 站点自带的采集接口地址（meta.api 原文，可能为空）；用于把搜索命中的接口对回站点名。
+    let api: String
 
-    init(id: String, name: String, type: Int, category: CatSourceSiteCategory, configType: String? = nil) {
+    init(id: String, name: String, type: Int, category: CatSourceSiteCategory, configType: String? = nil, api: String = "") {
         self.id = id
         self.name = name
         self.type = type
         self.category = category
         self.configType = configType
+        self.api = api
     }
 }
 
@@ -257,7 +260,8 @@ extension CatSourceBundle {
                 id: meta.key,
                 name: meta.name,
                 type: meta.type,
-                category: classify(name: meta.name, key: meta.key)
+                category: classify(name: meta.name, key: meta.key),
+                api: meta.api
             ))
         }
 
@@ -279,7 +283,7 @@ extension CatSourceBundle {
                 guard site.configType == nil else { return site }
                 let raw = site.id.hasPrefix("nodejs_") ? String(site.id.dropFirst("nodejs_".count)) : site.id
                 guard let type = nodeTypeByKey[raw] else { return site }
-                return CatSourceSite(id: site.id, name: site.name, type: site.type, category: site.category, configType: type)
+                return CatSourceSite(id: site.id, name: site.name, type: site.type, category: site.category, configType: type, api: site.api)
             }
         }
 
@@ -603,7 +607,8 @@ extension CatSourceBundle {
                 id: meta.key,
                 name: meta.name,
                 type: meta.type,
-                category: classify(name: meta.name, key: meta.key)
+                category: classify(name: meta.name, key: meta.key),
+                api: meta.api
             ))
         }
         return sites
@@ -665,9 +670,10 @@ extension CatSourceBundle {
     }
 
     /// 解析 `{ key: 'xxx', name: 'yyy', type: 1 }` 形式的 meta 对象；值不是字面量的返回 nil
-    private static func parseMetaObject(_ p: UnsafePointer<UInt8>, _ idx: inout Int, _ n: Int) -> (key: String, name: String, type: Int)? {
+    private static func parseMetaObject(_ p: UnsafePointer<UInt8>, _ idx: inout Int, _ n: Int) -> (key: String, name: String, type: Int, api: String)? {
         var key: String? = nil
         var name: String? = nil
+        var api: String? = nil
         var type = 0
         while idx < n {
             skipWS(p, &idx, n)
@@ -689,11 +695,11 @@ extension CatSourceBundle {
             guard idx < n, p[idx] == 58 else { return nil } // ':'
             idx += 1
             skipWS(p, &idx, n)
-            if field == "key" || field == "name" {
+            if field == "key" || field == "name" || field == "api" {
                 guard idx < n, p[idx] == 34 || p[idx] == 39 else { return nil }
                 let (s, next) = readQuoted(p, idx, n)
                 idx = next
-                if field == "key" { key = s } else { name = s }
+                if field == "key" { key = s } else if field == "name" { name = s } else { api = s }
             } else if field == "type" {
                 if idx < n, p[idx] >= 48, p[idx] <= 57 {
                     var value = 0
@@ -719,11 +725,11 @@ extension CatSourceBundle {
             }
         }
         guard let k = key, !k.isEmpty, let nm = name else { return nil }
-        return (k, nm, type)
+        return (k, nm, type, api ?? "")
     }
 
-    private static func parseMetaLiterals(_ bytes: [UInt8]) -> [(key: String, name: String, type: Int)] {
-        var out: [(key: String, name: String, type: Int)] = []
+    private static func parseMetaLiterals(_ bytes: [UInt8]) -> [(key: String, name: String, type: Int, api: String)] {
+        var out: [(key: String, name: String, type: Int, api: String)] = []
         let n = bytes.count
         bytes.withUnsafeBufferPointer { buf in
             guard let p = buf.baseAddress else { return }

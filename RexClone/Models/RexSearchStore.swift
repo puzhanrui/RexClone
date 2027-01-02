@@ -219,6 +219,12 @@ final class RexSearchStore: ObservableObject {
     @Published private(set) var isSearchingModules = false
     @Published private(set) var isSearchingTMDB = false
     @Published private(set) var searchError: String?
+    /// 每个猫源的搜索状态：true = 还在搜（搜索结果页左栏/骨架卡用）
+    @Published private(set) var catSearchStates: [String: Bool] = [:]
+    /// 参与本次搜索的猫源数量（资源库可见且搜索开关开启）
+    @Published private(set) var totalCatCount = 0
+    /// 已完成搜索的猫源数量
+    @Published private(set) var doneCatCount = 0
 
     /// 当前正在展示（或已完成）结果对应的搜索词
     private var activeQuery: String?
@@ -310,6 +316,9 @@ final class RexSearchStore: ObservableObject {
         isSearchingCat = false
         isSearchingModules = false
         isSearchingTMDB = false
+        catSearchStates = [:]
+        totalCatCount = 0
+        doneCatCount = 0
         searchError = nil
     }
 
@@ -343,20 +352,25 @@ final class RexSearchStore: ObservableObject {
         catHits = groups.flatMap(\.hits)
     }
 
-    /// 搜索结束：用最终排序结果更新分组（保持来源首次出现顺序，组内为最终排序）
+    /// 搜索结束：用最终排序结果重建「猫源+站点」分组（保持到达顺序，组内为最终排序）
     private func applyCatFinal(_ hits: [CatSourceHit]) {
         var buckets: [String: [CatSourceHit]] = [:]
         var order: [String] = []
+        var meta: [String: (cat: String, site: String, tag: String)] = [:]
         for hit in hits {
-            if buckets[hit.sourceName] == nil { order.append(hit.sourceName) }
-            buckets[hit.sourceName, default: []].append(hit)
+            let key = "\(hit.sourceName)|\(hit.siteName)"
+            if buckets[key] == nil {
+                order.append(key)
+                meta[key] = (hit.sourceName, hit.siteName, hit.siteTag)
+            }
+            buckets[key, default: []].append(hit)
         }
-        // 沿用流式阶段的来源顺序，最终新增的来源追加在后面
-        var mergedOrder = catGroups.map(\.sourceName).filter { buckets[$0] != nil }
-        for name in order where !mergedOrder.contains(name) { mergedOrder.append(name) }
-        let groups = mergedOrder.compactMap { name -> CatSourceHitGroup? in
-            guard let list = buckets[name], !list.isEmpty else { return nil }
-            return CatSourceHitGroup(sourceName: name, hits: Array(list.prefix(120)))
+        // 沿用流式阶段的分组顺序，最终新增的分组追加在后面
+        var mergedOrder = catGroups.map(\.id).filter { buckets[$0] != nil }
+        for key in order where !mergedOrder.contains(key) { mergedOrder.append(key) }
+        let groups = mergedOrder.compactMap { key -> CatSourceHitGroup? in
+            guard let list = buckets[key], !list.isEmpty, let m = meta[key] else { return nil }
+            return CatSourceHitGroup(catName: m.cat, siteName: m.site, tag: m.tag, hits: Array(list.prefix(120)))
         }
         catGroups = groups
         catHits = hits
@@ -393,6 +407,9 @@ final class RexSearchStore: ObservableObject {
         isSearchingCat = catActive
         isSearchingModules = moduleActive
         isSearchingTMDB = tmdbEnabled
+        catSearchStates = [:]
+        totalCatCount = catActive ? visibleCatCount : 0
+        doneCatCount = 0
         RexLog.info(.search, "搜索 \"\(q)\" 开始（TMDB \(tmdbEnabled ? "开" : "关") · 豆瓣 \(doubanEnabled ? "开" : "关") · 猫源 \(catEnabled ? "开" : "关") · 模块 \(moduleEnabled ? "开" : "关")；资源库可见 猫源 \(visibleCatCount) · 模块 \(visibleModuleCount)）")
         // 独立任务：离开搜索页（进入详情等）时不会被取消，返回时结果已经就绪
         searchTask = Task { [weak self] in
@@ -413,7 +430,13 @@ final class RexSearchStore: ObservableObject {
                 }
                 if catActive {
                     group.addTask {
-                        let cats = await CatSourceService.shared.search(q) { partialGroups in
+                        let cats = await CatSourceService.shared.search(q, onSourceState: { name, searching in
+                            Task { @MainActor [weak self] in
+                                guard let self = self, self.activeQuery == q, !Task.isCancelled else { return }
+                                self.catSearchStates[name] = searching
+                                if !searching { self.doneCatCount = self.catSearchStates.values.filter { !$0 }.count }
+                            }
+                        }) { partialGroups in
                             // 聚合器已按 1 秒节流推送分组快照，这里直接落到主线程，不再额外节流
                             Task { @MainActor [weak self] in
                                 guard let self = self, self.activeQuery == q, self.isSearchingCat, !Task.isCancelled else { return }
